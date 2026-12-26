@@ -30,6 +30,12 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: comparison results take half the registers.**  In a fragment program above 17
+  registers, values that are always whole numbers up to 2048, mostly the 0 or 1 of a comparison, now
+  live in half registers, two to a full one, when the program needs fewer registers that way.  35 of
+  1767 test programs change, from 678 registers to 591 together.  All 35 give the same values.  The
+  time on the PS3 is not measured yet.
+
 - **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays
   were missing from the parameter list of a vertex program, and `a[1]` or `s.x` were flat names that
   PSGL does not find.  The list is a tree now, as on the established compiler, and has only parameters

@@ -62,7 +62,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <initializer_list>
 #include <map>
 #include <numeric>
 
@@ -170,13 +173,30 @@ public:
         collectValues();
         std::vector<int> best;
         int bestCount = attrs_.registerCount;
-        for (int order = 0; order < 3; ++order) {
-            std::vector<int> places;
-            const int count = place(order, places);
-            if (count > 0 && count < bestCount) { bestCount = count; best = std::move(places); }
+        const auto tryOrders = [&] {
+            bool better = false;
+            for (int order = 0; order < 3; ++order) {
+                std::vector<int> places;
+                const int count = place(order, places);
+                if (count > 0 && count < bestCount) { bestCount = count; best = std::move(places); better = true; }
+            }
+            return better;
+        };
+        tryOrders();
+        const int countInFull = bestCount;
+        // Then with the small whole numbers in half registers, when that takes
+        // fewer.  For the tests: RSX_FP_SMALL_HALF=0 leaves this out.
+        const char* small = std::getenv("RSX_FP_SMALL_HALF");
+        if (!(small && small[0] == '0')) {
+            const std::vector<int> moved = smallNumbers();
+            for (int v : moved) values_[static_cast<size_t>(v)].half = true;
+            if (!moved.empty() && !tryOrders())
+                for (int v : moved) values_[static_cast<size_t>(v)].half = false;
         }
         if (best.empty()) return std::nullopt;
-        return rewrite(best, bestCount);
+        auto out = rewrite(best, bestCount);
+        if (out) out->countInFull = countInFull;
+        return out;
     }
 
 private:
@@ -483,6 +503,94 @@ private:
                     for (; w; w &= w - 1) ++v.size;
     }
 
+    // The values in full registers that a half register holds just as well.
+    // Whole numbers up to 2048 are exact in a half: the 0 or 1 of a comparison,
+    // and what selects, products and sums make of such numbers.  Only the place
+    // changes; each instruction keeps its precision, so a comparison does not
+    // round what it compares.
+    //
+    // `bound` is the largest magnitude a value can have, or kOther when it can
+    // be something else.  It starts at 0 and only grows; one that still grows
+    // after a few rounds (a counter in a loop) is given up.
+    std::vector<int> smallNumbers() const
+    {
+        constexpr double kExact = 2048.0, kOther = -1.0;
+        constexpr int kRounds = 16;
+        std::vector<double> bound(values_.size(), 0.0);
+        std::vector<char> stays(values_.size(), 0);
+        for (size_t v = 0; v < values_.size(); ++v) stays[v] = values_[v].half || values_[v].pinned;
+        const auto valueAt = [&](int d) { return static_cast<size_t>(valueOfRoot_[rootOf(d)]); };
+        for (const Instr& in : code_)
+            if (in.info.lanes == Lanes::Fixed)      // a coordinate, or bits to unpack
+                for (int d : in.value)
+                    if (d >= 0) stays[valueAt(d)] = 1;
+        std::vector<char> fromUniform(words_.size() + 1, 0);
+        for (const auto& u : attrs_.embeddedUniforms)
+            for (uint32_t at : u.ucodeByteOffsets)
+                if (at / 4 < fromUniform.size()) fromUniform[at / 4] = 1;
+
+        const auto sourceBound = [&](const Instr& in, int s) {
+            const uint32_t src = words_[in.word + 1 + static_cast<size_t>(s)];
+            const uint32_t type = (src & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT;
+            if (type == NVFX_FP_REG_TYPE_TEMP)
+                return in.value[static_cast<size_t>(s)] < 0 ? kOther : bound[valueAt(in.value[static_cast<size_t>(s)])];
+            if (type != NVFX_FP_REG_TYPE_CONST || fromUniform[in.word + 4]) return kOther;
+            const int lanes = in.info.reads[s] ? in.info.reads[s] : in.mask;
+            double most = 0.0;
+            for (int l = 0; l < 4; ++l) {
+                if (!(lanes & (1 << l))) continue;
+                float x = 0.0f;
+                std::memcpy(&x, &words_[in.word + 4 + static_cast<size_t>(swizzleOf(src, l))], sizeof x);
+                const double size = std::fabs(static_cast<double>(x));
+                if (!(size <= kExact) || size != std::floor(size)) return kOther;
+                most = std::max(most, size);
+            }
+            return most;
+        };
+        const auto resultBound = [&](const Instr& in) {
+            if ((words_[in.word + 2] >> NVFX_FP_OP_DST_SCALE_SHIFT) & 7) return kOther;
+            const auto atMost = [&](double value, std::initializer_list<double> from) {
+                for (double f : from)
+                    if (f < 0.0) return kOther;
+                return value <= kExact ? value : kOther;
+            };
+            if (in.op >= 0x0A && in.op <= 0x0F) return 1.0;                     // the six comparisons
+            if (in.info.arity < 1) return kOther;
+            const double a = sourceBound(in, 0);
+            const double b = in.info.arity > 1 ? sourceBound(in, 1) : 0.0;
+            const double c = in.info.arity > 2 ? sourceBound(in, 2) : 0.0;
+            switch (in.op) {
+            case 0x01: return atMost(a, {a});                                   // MOV
+            case 0x02: return atMost(a * b, {a, b});                            // MUL
+            case 0x03: return atMost(a + b, {a, b});                            // ADD
+            case 0x04: return atMost(a * b + c, {a, b, c});                     // MAD
+            case 0x05: return atMost(3.0 * a * b, {a, b});                      // DP3
+            case 0x06: return atMost(4.0 * a * b, {a, b});                      // DP4
+            case 0x38: return atMost(2.0 * a * b, {a, b});                      // DP2
+            case 0x08: case 0x09: return atMost(std::max(a, b), {a, b});        // MIN MAX
+            default: return kOther;
+            }
+        };
+        bool changed = true;
+        for (int round = 0; changed; ++round) {
+            changed = false;
+            for (size_t i = 0; i < code_.size(); ++i) {
+                if (!code_[i].writes) continue;
+                double& known = bound[valueAt(static_cast<int>(i))];
+                if (known < 0.0) continue;
+                const double now = resultBound(code_[i]);
+                if (now >= 0.0 && now <= known) continue;
+                known = now < 0.0 || round >= kRounds ? kOther : now;
+                changed = true;
+            }
+        }
+        std::vector<int> out;
+        for (size_t v = 0; v < values_.size(); ++v)
+            if (!stays[v] && bound[v] >= 0.0) out.push_back(static_cast<int>(v));
+        return out;
+    }
+    int rootOf(int a) const { while (parent_[static_cast<size_t>(a)] != a) a = parent_[static_cast<size_t>(a)]; return a; }
+
     // First fit in one of three orders.  Fills register * 4 + lane shift per
     // value; returns the register count, or 0 when an index passes the limit.
     int place(int order, std::vector<int>& places) const
@@ -544,15 +652,17 @@ private:
                 if (in.value[s] < 0) continue;
                 const int at = valueOfRoot_[find(in.value[s])];
                 uint32_t& src = hw[s + 1];
-                src = (src & ~(0x3Fu << NVFX_FP_REG_SRC_SHIFT)) |
-                      (static_cast<uint32_t>(places[at] / 4) << NVFX_FP_REG_SRC_SHIFT);
+                src = (src & ~((0x3Fu << NVFX_FP_REG_SRC_SHIFT) | NVFX_FP_REG_SRC_HALF)) |
+                      (static_cast<uint32_t>(places[at] / 4) << NVFX_FP_REG_SRC_SHIFT) |
+                      (values_[at].half ? NVFX_FP_REG_SRC_HALF : 0u);
                 if (firstLane(values_[at]) != places[at] % 4)
                     for (int l = 0; l < 4; ++l) setSwizzle(src, l, places[at] % 4);
             }
             if (!in.writes) continue;
             const int at = valueOfRoot_[find(static_cast<int>(&in - code_.data()))];
-            hw[0] = (hw[0] & ~(0x3Fu << NVFX_FP_OP_OUT_REG_SHIFT)) |
-                    (static_cast<uint32_t>(places[at] / 4) << NVFX_FP_OP_OUT_REG_SHIFT);
+            hw[0] = (hw[0] & ~((0x3Fu << NVFX_FP_OP_OUT_REG_SHIFT) | NVFX_FP_OP_OUT_REG_HALF)) |
+                    (static_cast<uint32_t>(places[at] / 4) << NVFX_FP_OP_OUT_REG_SHIFT) |
+                    (values_[at].half ? NVFX_FP_OP_OUT_REG_HALF : 0u);
             const int from = firstLane(values_[at]), to = places[at] % 4;
             if (from == to) continue;
             hw[0] = (hw[0] & ~(0xFu << NVFX_FP_OP_OUTMASK_SHIFT)) | (1u << (NVFX_FP_OP_OUTMASK_SHIFT + to));

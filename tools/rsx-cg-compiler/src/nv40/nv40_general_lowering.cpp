@@ -16708,6 +16708,9 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         c.attrs.instructionCount -= static_cast<uint32_t>(r->removed);
     };
     Candidate fewLive;
+    // The time after the register step, had it left the small whole numbers in
+    // full registers.
+    uint64_t timeInFull = 0;
     const char* setting = std::getenv("RSX_FP_REASSIGN");
     // byTime: candidates without copies differ in length, so the instructions
     // count too.  Otherwise the registers alone decide, and no candidate that is
@@ -16744,6 +16747,11 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                            programTime(byTime ? length : 1, best->registerCount))) {
                 best.reset();
                 c = &chosen;
+            }
+            if (best && !byTime) {
+                const uint64_t was = programTime(chosen.attrs.instructionCount, chosen.attrs.registerCount);
+                const uint64_t inFull = programTime(length, best->countInFull);
+                timeInFull = savesTime(was, inFull) ? inFull : was;
             }
             if (best && !(setting && setting[0] == 'f')) {
                 c->out.words = std::move(best->words);
@@ -16804,7 +16812,11 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 return static_cast<uint64_t>(k.attrs.instructionCount) *
                        static_cast<uint64_t>(registerTime(k.attrs.registerCount));
             };
-            const uint64_t timeBefore = time(*c);
+            // The register step can have done part of this already by moving
+            // small whole numbers to half registers.  The limit counts from the
+            // program without that, so that the better of the two is not
+            // refused for the little that is left.
+            const uint64_t timeNow = time(*c), timeBefore = std::max(timeNow, timeInFull);
             uint64_t timeKept = timeBefore;
             for (const int variant : {0, 1, 2, 3}) {
                 const bool pack = (variant & 1) == 0, keepReads = variant < 2;
@@ -16823,7 +16835,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                  static_cast<int>(c->attrs.registerCount),
                                  static_cast<int>(c->attrs.instructionCount));
                 const uint64_t after = time(other);
-                if (after * static_cast<uint64_t>(100 + limit) <= timeBefore * 100 &&
+                if (after * static_cast<uint64_t>(100 + limit) <= timeBefore * 100 && after <= timeNow &&
                     (keepReads || after * 115 <= timeKept * 100) &&
                     (c != &fewLive || after < time(*c) ||
                      (after == time(*c) && betterRank(other, *c)))) {

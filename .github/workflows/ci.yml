@@ -3037,6 +3037,8 @@ jobs:
           cmake --build tools/rsx-cg-compiler/build --target fp-register-remap-test --parallel 2
           tools/rsx-cg-compiler/build/fp-register-remap-test
           bash tests/shader-compiler/fp-register-renumber-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Whole numbers up to 2048 move to half registers when that saves registers
+        run: bash tests/shader-compiler/fp-small-half-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Source-register encoders refuse an unmodelled type
         run: |
           cmake --build tools/rsx-cg-compiler/build --target source-encoder-refusal-test --parallel 2
