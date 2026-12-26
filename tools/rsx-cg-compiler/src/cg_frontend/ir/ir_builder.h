@@ -455,6 +455,7 @@ private:
     std::optional<double> numberLane(IRValueID id, size_t lane, LaneSearch& search) const;
     bool numberLanes(IRValueID id, std::vector<double>& out) const;
     IRValueID constantToFixed(IRValueID value);
+    IRValueID choiceToFixed(IRValueID value);
     IRValueID knownToNarrow(const ExprNode* expr, const ExprNode* other, IRValueID value);
     IRValueID foldNarrowArithmetic(IROp op, BaseType type, const IRTypeInfo& resultType, IRValueID left,
                                    IRValueID right, bool narrowOperands = true);

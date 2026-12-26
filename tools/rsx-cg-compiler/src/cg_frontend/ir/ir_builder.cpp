@@ -15080,6 +15080,37 @@ IRValueID IRBuilder::constantToFixed(IRValueID value)
                           : IRTypeInfo::Float4(), result);
 }
 
+// fixed y = c ? 3.0 : 5.0 is 2: a value chosen among numbers that are all known
+// here has each of them limited to -2..2, not rounded.  With one run-time value
+// among them all stay (measured).
+IRValueID IRBuilder::choiceToFixed(IRValueID value)
+{
+    const auto convert = [&](const auto& self, IRValueID id) -> IRValueID {
+        std::vector<double> lanes;
+        if (numberLanes(id, lanes))
+        {
+            std::vector<float> limited;
+            for (const double lane : lanes) limited.push_back(static_cast<float>(std::min(std::max(lane, -2.0), 2.0)));
+            if (limited.size() == 1) return createConstant(limited[0]);
+            return createConstant(limited.size() == 2 ? IRTypeInfo::Float2() : limited.size() == 3 ? IRTypeInfo::Float3()
+                                  : IRTypeInfo::Float4(), limited);
+        }
+        LaneSearch search;
+        const IRInstruction* select = definitionOf(id, search);
+        if (!select || select->op != IROp::Select || select->operands.size() != 3 || select->resultType.isMatrix() ||
+            select->resultType.arraySize != 0) return InvalidIRValue;
+        const std::vector<IRValueID> operands = select->operands;
+        IRTypeInfo type = select->resultType;
+        const SourceLocation loc = select->loc;
+        (type.isVector() ? type.elementType : type.baseType) = IRType::Float32;
+        const IRValueID a = self(self, operands[1]);
+        const IRValueID b = a == InvalidIRValue ? a : self(self, operands[2]);
+        return b == InvalidIRValue ? b : emitInstruction(IROp::Select, type, {operands[0], a, b}, loc);
+    };
+    const IRValueID result = convert(convert, value);
+    return result == InvalidIRValue ? value : result;
+}
+
 // A whole number that is known here becomes a fixed or a half next to such a
 // value: x * k with const int k = 3 is x * 1.99902.  The two sides of a ?: that
 // chooses between known numbers are only limited to -2..2 for a fixed, and not
@@ -15470,7 +15501,8 @@ IRValueID IRBuilder::foldNarrowConstantConversion(TypeNode* target, IRValueID va
         // fixed w = v.x + 1h, with v.x written on its own before.
         std::vector<double> lanes;
         const size_t width = targetType.isVector() ? static_cast<size_t>(targetType.vectorSize) : 1;
-        return numberLanes(value, lanes) && lanes.size() == width ? constantToFixed(value) : value;
+        if (numberLanes(value, lanes)) return lanes.size() == width ? constantToFixed(value) : value;
+        return choiceToFixed(value);
     }
     if (constant->type.isArray()) return value;
     if (targetType.isVector())
