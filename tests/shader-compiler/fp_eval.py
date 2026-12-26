@@ -342,12 +342,39 @@ def with_cuts(blob, cuts):
     return out
 
 
+def _check_regions(prog, at_slot):
+    """Refuse an IF with impossible targets, and an IF or a LOOP that crosses the
+    end of a part around it, also of one that these inputs do not run."""
+    heads, parts = [], []                 # (at, end); [first, end) of each part
+    for at, (w, _, _) in enumerate(prog):
+        op = (w[0] >> 24) & 0x3F
+        if not (w[2] >> 31) & 1 or op not in (0x02, 0x03):
+            continue
+        targets = [t & 0x7FFFFFFF for t in (w[2:4] if op == 0x02 else w[3:4])]
+        if any(t % 4 or t // 4 not in at_slot for t in targets):
+            if op == 0x03:
+                continue                  # refused where it runs
+            raise Unmodelled("IF target %d/%d is not an instruction" % tuple(targets))
+        stops = [at_slot[t // 4] for t in targets]
+        if op == 0x02 and not at < stops[0] <= stops[1]:
+            raise Unmodelled("IF targets out of order")
+        heads.append((at, stops[-1]))
+        parts.append((at + 1, stops[0]))
+        if op == 0x02:
+            parts.append((stops[0], stops[1]))
+    for at, end in heads:
+        if any(first <= at < stop < end for first, stop in parts):
+            raise Unmodelled("IF or LOOP crosses the end of the part around it")
+
+
 def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0, 1, 2, 3), color=0,
-             texture=None, zero_parts=(), lane_ops=None, extra_ops=None):
+             texture=None, zero_parts=(), lane_ops=None, extra_ops=None, output=None):
     """Run the program; `inputs` maps 'TEX0'.. / 'COL0' to 4-float lists. Returns COLOR<color>.
 
     `out_lanes` names the colour lanes the program defines (a float2 output writes
     only x and y); only those are read, and each must have been written."""
+    # output: another place to read the result from than the colour, for example
+    # ('R', 1) with out_lanes=(2,) for the depth.
     # texture: opt-in for TEX, a function (unit, s, t) -> 4 floats that stands for
     # every 2D texture; without it a texture read is Unmodelled.
     # lane_ops: opt-in stand-ins for opcodes this file does not model, for a
@@ -382,6 +409,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
         prog.append((w, const, slot))
         slot += 2 if const is not None else 1
     at_slot = {s: i for i, (_, _, s) in enumerate(prog)}
+    _check_regions(prog, at_slot)
 
     def run():
         # LOOP {count, init, step} repeats the instructions up to its target
@@ -451,14 +479,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                     swz = [(w[1] >> (21 + 2 * i)) & 3 for i in range(4)]
                     if len(set(swz)) != 1:
                         raise Unmodelled("non-scalar IF condition")
-                    els, end = w[2] & 0x7FFFFFFF, w[3] & 0x7FFFFFFF
-                    if any(t % 4 or t // 4 not in at_slot for t in (els, end)):
-                        raise Unmodelled("IF target %d/%d is not an instruction" % (els, end))
-                    els, end = at_slot[els // 4], at_slot[end // 4]
-                    if not pc < els <= end:
-                        raise Unmodelled("IF targets out of order")
-                    if (loops and end > loops[-1][1]) or (ifs and end > ifs[-1][0]):
-                        raise Unmodelled("IF crosses the end of the region around it")
+                    els, end = (at_slot[(t & 0x7FFFFFFF) // 4] for t in w[2:4])   # _check_regions
                     v = cc[swz[0]]
                     if cond not in (0, 7) and v is None:
                         raise UndefinedValue("IF tests unwritten CC")
@@ -578,7 +599,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
         raise Unmodelled("no PROGRAM_END")
     prog = struct.unpack_from(">8I", blob, 0)[5]
     key = ('H', (0, 4, 6, 8)[color]) if blob[prog + 19] else ('R', (0, 2, 3, 4)[color])
-    out = regs.read(key, list(out_lanes), output=True)
+    out = regs.read(output or key, list(out_lanes), output=True)
     return [out[i] for i in out_lanes]
 
 
@@ -671,6 +692,9 @@ def self_test():
     rows.append(('red: IF tests CC never written', _container(mov1 + _if(5, 12, 12) + mov0 + last), None, az, b))
     rows.append(('red: IF without an instruction at the end', _container(mov1 + ccset + _if(5, 20, 20) + mov0 + last), None, az, b))
     rows.append(('red: IF with ELSE behind the end', _container(mov1 + ccset + _if(5, 20, 16) + mov0 + twice + last), None, az, b))
+    for name, outer in (('a part without ELSE', (5, 20, 20)), ('a part that runs when the test fails', (2, 12, 20))):
+        rows.append(('red: inner IF ends behind ' + name,
+                     _container(mov1 + ccset + _if(*outer) + _if(5, 20, 24) + mov0 + twice + last), None, az, b))
     rows.append(('red: inner IF ends behind the outer part',
                  _container(mov1 + ccset + _if(5, 20, 24) + _if(5, 24, 24) + mov0 + twice + last), None, az, b))
     # RCP precision is judged on the lane it READS (review): fx12/fp16

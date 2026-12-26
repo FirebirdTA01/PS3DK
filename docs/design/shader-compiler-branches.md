@@ -52,7 +52,7 @@ Encoding (dwords, after the halfword swap):
             condition 00100000 = GT on lane x of the condition register
             without an else both targets are END
     fence   7e001e7e 1c9dc800 0001c800 0001c800
-            directly after the IF and as the last instruction of each arm
+            directly after the IF, and where ELSE and END point: both land on it
 
 There is no ENDIF instruction. Nested blocks use the same form.
 

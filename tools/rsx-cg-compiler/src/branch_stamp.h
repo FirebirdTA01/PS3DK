@@ -61,11 +61,17 @@ inline void stampBranches(IRFunction& fn)
                     for (auto& inst : arm->instructions)
                         if (inst && readOrDerivative(inst->op)) inst->arms.push_back({number, side == 0});
         }
+        // One value can guard several branches: a select joins the last before it.
+        bool behind = false;
         for (IRBasicBlock* join : blocks)
-            for (auto& inst : join->instructions)
-                if (inst && inst->op == IROp::Select && !inst->operands.empty() &&
-                    inst->operands[0] == brc->operands[0] && inst->branch == 0)
-                    inst->branch = number;
+        {
+            if (behind)
+                for (auto& inst : join->instructions)
+                    if (inst && inst->op == IROp::Select && !inst->operands.empty() &&
+                        inst->operands[0] == brc->operands[0])
+                        inst->branch = number;
+            behind = behind || join == b;
+        }
     }
 }
 

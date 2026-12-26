@@ -1968,7 +1968,23 @@ private:
         constexpr int kLeastWork = 40;
         if (ifBlocks_ < 2 && work[True] + work[False] < kLeastWork) return 0;
 
-        // 4. Write it.
+        // 4. Write it.  An output is not written inside a block: such a join goes
+        // to a register of its own, which is copied behind the end.
+        std::vector<VInstr> stores;
+        for (const size_t j : joins) {
+            if (!code[j].dst.outputPin) continue;
+            VInstr store;
+            store.dst = code[j].dst;
+            store.fpPrecisionOverride = code[j].fpPrecisionOverride;
+            store.srcs[0].kind = VSrcKind::Temp;
+            store.srcs[0].index = nextVReg_++;
+            store.srcs[0].fp16 = code[j].dst.fp16;
+            if (code[j].dst.fp16) program_.vregToFp16[store.srcs[0].index] = true;
+            code[j].dst.index = store.srcs[0].index;
+            code[j].dst.outputPin = false;
+            code[j].dst.preferredPhys = -1;
+            stores.push_back(store);
+        }
         const bool both = count[True] != 0 && count[False] != 0;
         const char first = count[True] != 0 ? True : False, second = first == True ? False : True;
         std::vector<VInstr> out;
@@ -2009,6 +2025,7 @@ private:
             take(second);
         }
         marker(VOp::IfEnd);
+        out.insert(out.end(), stores.begin(), stores.end());
         const size_t was = last + 1 - begin, now = out.size();
         code.erase(code.begin() + static_cast<std::ptrdiff_t>(begin), code.begin() + static_cast<std::ptrdiff_t>(last + 1));
         code.insert(code.begin() + static_cast<std::ptrdiff_t>(begin), out.begin(), out.end());
@@ -2195,6 +2212,22 @@ private:
                 if (barrier) {
                     for (size_t j = (lastBarrier == n ? 0 : lastBarrier); j < i; ++j) link(j, i);
                     lastBarrier = i;
+                }
+            }
+        }
+        // With IF blocks a texture read or a derivative stays on its side of
+        // each discard (shader-compiler-branches.md, section 4).  Programs
+        // without blocks keep the order they have always had.
+        if (ifBlocksFormed_ != 0) {
+            size_t lastKill = n;
+            for (size_t i = 0; i < n; ++i) {
+                const VOp op = program_.instrs[i].op;
+                if (op == VOp::Kil) {
+                    for (size_t j = lastKill == n ? 0 : lastKill; j < i; ++j)
+                        if (readsNeighbours(program_.instrs[j].op)) link(j, i);
+                    lastKill = i;
+                } else if (lastKill != n && readsNeighbours(op)) {
+                    link(lastKill, i);
                 }
             }
         }
@@ -13347,7 +13380,11 @@ private:
     {
         const bool fragment = profile_ == GeneralProfile::Fragment;
         auto& code = program_.instrs;
-        const auto selfMove = [fragment](const VInstr& vi) {
+        // With IF blocks the copy into an output stays: the write it would hand
+        // the mark of the output to can stand in one arm only.
+        const bool blocks = ifBlocksFormed_ != 0;
+        const auto selfMove = [fragment, blocks](const VInstr& vi) {
+            if (blocks && vi.dst.outputPin) return false;
             if (vi.op != VOp::Mov || vi.dst.none || vi.dst.output || vi.dst.address ||
                 vi.sat || vi.ccUpdate || vi.predicate != 0 || vi.stubCoIssuePartner ||
                 vi.stubFenceBefore || vi.stubFenceBrBefore)
@@ -13412,6 +13449,7 @@ private:
                 for (int l = 0; l < 4; ++l)
                     if (copy->dst.writemask & (1 << l)) read |= 1 << copy->srcs[0].swizzle[l];
             while (at-- > 0) {
+                if (ifBlocksFormed_ != 0 && isRegionBoundary(code[at].op)) return false;
                 const VDst& d = code[at].dst;
                 if (!d.none && !d.address && !d.output && d.fp16 == b.srcs[0].fp16 &&
                     d.phys == b.srcs[0].phys && (d.writemask & read))
@@ -16547,8 +16585,11 @@ UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunct
                                            const rsx_cg::CompileOptions& opts, FpAttributes* attrsOut, int* formed)
 {
     // The orders of the program without blocks; the shortest estimated time is
-    // kept, then the fewest registers.  The steps over the finished words
-    // (reassignFragmentRegisters, removeFragmentCopies) do not know an IF yet.
+    // kept, then the fewest registers.  New registers for the finished program
+    // are taken by the rule of lowerFragmentProgramGeneral; the steps that take
+    // instructions out of it do not know an IF yet.
+    const char* setting = std::getenv("RSX_FP_REASSIGN");
+    const bool reassign = opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0');
     UcodeOutput best;
     const auto time = [](const FpAttributes& a) {
         return static_cast<uint64_t>(a.instructionCount) * fpRegisterTime(a.registerCount);
@@ -16564,6 +16605,12 @@ UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunct
         FpAttributes attrs;
         UcodeOutput out = emitFragmentVirtual(program, entry, &attrs);
         appendBuilderDiagnostics(program, out);
+        if (out.ok && reassign)
+            if (auto r = reassignFragmentRegisters(out.words, attrs);
+                r && (setting || fpRegisterTime(attrs.registerCount) * 100 >= fpRegisterTime(r->registerCount) * 115)) {
+                out.words = std::move(r->words);
+                attrs.registerCount = static_cast<uint8_t>(r->registerCount);
+            }
         const bool better = !out.ok ? !best.ok
                                     : !best.ok || time(attrs) < time(*attrsOut) ||
                                           (time(attrs) == time(*attrsOut) &&
