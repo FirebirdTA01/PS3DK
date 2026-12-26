@@ -360,7 +360,7 @@ private:
     void ownUniformElements(ParamDecl* param);
     void forgetRows(ExprNode* row);
     bool aliasesUniformArray(const ExprNode* array) const;
-    IRGlobal* uniformMemberArray(ExprNode* array);
+    std::string uniformMemberArray(ExprNode* array);
     bool copyArrayValue(std::unique_ptr<ExprNode>& target, std::unique_ptr<ExprNode>& source);
     std::vector<IRValueID> buildArrayElements(const VarDecl& decl, TypeNode* element, int size,
                                               ConstructorExpr& ctor);

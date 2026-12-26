@@ -1,6 +1,7 @@
-"""An array member of a file-scope uniform struct is read like a plain uniform array.
+"""An array member of a uniform struct is read like a plain uniform array.
 
-s.q[1], s.i.q[k] and z[1].q[0] were refused.  Each program is compiled twice, with
+s.q[1], s.i.q[k] and z[1].q[0] were refused, at file scope and in a struct
+parameter of the entry.  Each program is compiled twice, with
 the struct and with one uniform per member, and the code compared.  The struct's
 parameters keep the names of its members, as the established compiler lists them.
 """
@@ -63,17 +64,50 @@ ELEMENTS = (
         ('', 'return z[0].q[1]*z[1].x;'),
     ])
 
+# The same with the struct as a uniform parameter of the entry.
+PARAMETERS = [
+    ("struct S{float x;float4 q[3];float2 v;float f[4];};", "uniform S s",
+     "uniform float s_x,uniform float4 s_q[3],uniform float2 s_v,uniform float s_f[4]", [
+        ('', 'return s.q[1];'),
+        ('', 'return s.q[0]+s.q[2];'),
+        ('', 'return s.q[2]*s.x;'),
+        ('', 'return s.q[1].wzyx;'),
+        ('', 'return a*s.q[0].w;'),
+        ('', 'return float4(s.f[0],s.f[1],s.f[2],s.f[3]);'),
+        ('', 'return float4(s.v,s.f[3],s.x);'),
+        ('', 'return float4(dot(s.q[1],a),0,0,1);'),
+        ('', 'return s.q[1+1];'),
+        ('', 'return s.q[2-1]*a;'),
+        ('', 'return (a.x>0)?s.q[0]:s.q[2];'),
+        ('', 'return s.q[true?1:2];'),
+        ('', 'float4 r=0;for(int k=0;k<3;k++)r+=s.q[k];return r;'),
+        ('', 'float4 r=0;for(int k=0;k<4;k++)r+=s.f[k]*a;return r;'),
+        ('', 'float4 r=a;if(a.x>0)r=s.q[1];return r;'),
+        ('', 'float4 r=s.q[1];s.x=a.x;return r*s.x;'),
+        ('', 'const int k=2;return s.q[k];'),
+        ('', 'int k=1;return s.q[k];'),
+        ('float4 g(float4 q[3]){return q[1]+q[2];}', 'return g(s.q);'),
+        ('', 'float4 c[3]=s.q;return c[1];'),
+    ]),
+    ("struct I{float4 q[2];float x;};struct S{I i;float2 v;};", "uniform S s",
+     "uniform float4 s_i_q[2],uniform float s_i_x,uniform float2 s_v", [
+        ('', 'return s.i.q[1];'),
+        ('', 'return s.i.q[0]*s.i.x;'),
+        ('', 'float4 r=0;for(int k=0;k<2;k++)r+=s.i.q[k];return r;'),
+    ]),
+]
+
 
 def separate(text):
     text = re.sub(r"\bz\[(\d)\]\.", r"z\1_", text)
     return text.replace("s.i.", "s_i_").replace("s.", "s_")
 
 
-def build(compiler, stage, scope, helper, body):
+def build(compiler, stage, scope, helper, body, parameters=""):
     with tempfile.TemporaryDirectory() as directory:
         src, output = Path(directory) / "s.cg", Path(directory) / "s.o"
-        src.write_text("%s%s\nfloat4 main(float4 a:TEXCOORD0):%s{%s}\n" % (
-            scope, helper, "COLOR" if stage == "fp" else "POSITION", body), encoding="utf-8")
+        src.write_text("%s%s\nfloat4 main(float4 a:TEXCOORD0%s):%s{%s}\n" % (
+            scope, helper, parameters and "," + parameters, "COLOR" if stage == "fp" else "POSITION", body), encoding="utf-8")
         run = subprocess.run([compiler, "-p", "sce_%s_rsx" % stage, "--emit-container", str(output), str(src)],
                              capture_output=True, text=True, timeout=30)
         return None if run.returncode or not output.exists() else output.read_bytes()
@@ -99,8 +133,9 @@ def names(blob):
 
 
 def job(item):
-    compiler, stage, scope, plain, helper, body = item
-    pair = build(compiler, stage, scope, helper, body), build(compiler, stage, plain, separate(helper), separate(body))
+    compiler, stage, scope, plain, helper, body, *parameters = item
+    pair = (build(compiler, stage, scope, helper, body, *parameters[:1]),
+            build(compiler, stage, plain, separate(helper), separate(body), *parameters[1:]))
     if None in pair:
         return "refused (struct: %s, separate: %s)" % tuple(blob is None for blob in pair)
     if code(pair[0]) != code(pair[1]):
@@ -114,8 +149,10 @@ def main():
     compiler = sys.argv[1]
     jobs = [(compiler, stage, scope, plain, helper, body) for scope, plain, programs in (MEMBERS, NESTED, ELEMENTS)
             for helper, body in programs for stage in ("vp", "fp")]
+    jobs += [(compiler, stage, scope, "", helper, body, struct, plain) for scope, struct, plain, programs in PARAMETERS
+             for helper, body in programs for stage in ("vp", "fp")]
     with ThreadPoolExecutor(2) as pool:
-        failures = ["%s %s %s: %s" % (item[1], *item[4:], problem)
+        failures = ["%s %s %s: %s" % (item[1], " ".join(item[4:7]).strip(), "against separate uniforms", problem)
                     for item, problem in zip(jobs, pool.map(job, jobs)) if problem]
     # Not supported yet, or no element: a message, never a program.
     for body in ("return s.q[3];", "return s.q[-1];", "S t=s;return t.q[1];"):
