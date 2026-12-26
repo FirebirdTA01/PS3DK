@@ -363,6 +363,8 @@ private:
     std::string uniformMemberArray(ExprNode* array);
     bool storeMatrixElements(ExprNode* target, IRValueID value);
     IRValueID constructedLane(IRValueID vector, int lane, const IRTypeInfo& laneType) const;
+    bool isMatrixRow(ExprNode* expr);
+    bool holdsUnwritten(IRValueID value) const;
     bool copyArrayValue(std::unique_ptr<ExprNode>& target, std::unique_ptr<ExprNode>& source);
     std::vector<IRValueID> buildArrayElements(const VarDecl& decl, TypeNode* element, int size,
                                               ConstructorExpr& ctor);

@@ -11139,9 +11139,20 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
             return InvalidIRValue;
         }
         std::vector<IRValueID> lanes;
+        const bool unwritten = holdsUnwritten(matrix);
         for (const auto& rc : expr->matrixSwizzle)
         {
-            IRValueID row = emitInstruction(IROp::VecExtract, rowType,
+            // What was stored in a matrix that is not completely written yet.
+            const IRValueID known = unwritten
+                ? constructedMatrixRow(matrix, static_cast<int>(rc.first), rowType) : InvalidIRValue;
+            const IRValueID number = known == InvalidIRValue ? InvalidIRValue
+                : constructedLane(known, static_cast<int>(rc.second), IRTypeInfo::Float());
+            if (number != InvalidIRValue)
+            {
+                lanes.push_back(number);
+                continue;
+            }
+            IRValueID row = known != InvalidIRValue ? known : emitInstruction(IROp::VecExtract, rowType,
                 {matrix, createConstant(static_cast<int32_t>(rc.first))}, expr->loc);
             if (matrixType.matrixCols != 1)
                 row = emitInstruction(IROp::VecExtract, IRTypeInfo::Float(),
@@ -11156,6 +11167,22 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
     {
         IRValueID objectValue = buildExpr(expr->object.get());
         IRTypeInfo resultType = getExprType(expr);
+        // m[r].yx that was stored in a row whose other elements are not written yet.
+        if (isMatrixRow(expr->object.get()) && holdsUnwritten(objectValue))
+        {
+            IRTypeInfo laneType;
+            laneType.baseType = laneType.elementType = resultType.elementType;
+            laneType.vectorSize = 1;
+            std::vector<IRValueID> lanes;
+            for (int s = 0; s < expr->swizzleLength && s < 4; ++s)
+            {
+                const IRValueID number = constructedLane(objectValue, expr->swizzleIndices[s], laneType);
+                if (number != InvalidIRValue) lanes.push_back(number);
+            }
+            if (lanes.size() == static_cast<size_t>(expr->swizzleLength))
+                return lanes.size() == 1 ? lanes.front()
+                                         : emitInstruction(IROp::VecConstruct, resultType, lanes, expr->loc);
+        }
         bool identityPrefix = true;
         for (int s = 0; s < expr->swizzleLength && s < 4; ++s)
         {
@@ -13160,6 +13187,12 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
             const IRValueID row = constructedMatrixRow(arrayValue, constIdx, resultType);
             if (row != InvalidIRValue) return row;
         }
+        // m[r][c] that was stored in a row whose other elements are not written yet.
+        if (isMatrixRow(expr->array.get()) && holdsUnwritten(arrayValue))
+        {
+            const IRValueID number = constructedLane(arrayValue, constIdx, resultType);
+            if (number != InvalidIRValue) return number;
+        }
         if (constantAggregate && constantAggregate->type.isMatrix())
         {
             // Matrix constants are flat row-major payloads. M[r] selects a
@@ -14710,7 +14743,38 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
     return value;
 }
 
-// The operand that a VecConstruct of single numbers has for this lane.
+// m[r] of a matrix; v[r] of an array of vectors looks the same but is none.
+bool IRBuilder::isMatrixRow(ExprNode* expr)
+{
+    if (expr->kind != ExprKind::Index) return false;
+    const IRTypeInfo type = getExprType(static_cast<IndexExpr*>(expr)->array.get());
+    return type.isMatrix() && !type.isArray();
+}
+
+// Whether a row or matrix that was put together from parts has a part that
+// nothing has written: its value has no definition.
+bool IRBuilder::holdsUnwritten(IRValueID value) const
+{
+    std::vector<IRValueID> pending{value};
+    std::unordered_set<IRValueID> seen;
+    while (!pending.empty())
+    {
+        const IRValueID id = pending.back();
+        pending.pop_back();
+        if (!seen.insert(id).second) continue;
+        if (valueType(id).baseType == IRType::Void) return true;
+        for (const auto& block : currentFunction_->blocks)
+            for (const auto& instruction : block->instructions)
+                if (instruction->result == id &&
+                    (instruction->op == IROp::MatConstruct || instruction->op == IROp::VecConstruct ||
+                     instruction->op == IROp::VecExtract))
+                    pending.insert(pending.end(), instruction->operands.begin(), instruction->operands.end());
+    }
+    return false;
+}
+
+// The operand that a VecConstruct of single numbers has for this lane, if it is
+// one number of exactly this type.
 IRValueID IRBuilder::constructedLane(IRValueID vector, int lane, const IRTypeInfo& laneType) const
 {
     for (const auto& block : currentFunction_->blocks)
@@ -14721,7 +14785,10 @@ IRValueID IRBuilder::constructedLane(IRValueID vector, int lane, const IRTypeInf
                 instruction->resultType.elementType != laneType.baseType ||
                 instruction->operands.size() != static_cast<size_t>(instruction->resultType.vectorSize))
                 return InvalidIRValue;
-            return instruction->operands[static_cast<size_t>(lane)];
+            const IRValueID selected = instruction->operands[static_cast<size_t>(lane)];
+            const IRTypeInfo type = valueType(selected);
+            return type.isScalar() && type.arraySize == 0 && type.baseType == laneType.baseType
+                ? selected : InvalidIRValue;
         }
     return InvalidIRValue;
 }
@@ -14788,6 +14855,25 @@ bool IRBuilder::storeMatrixElements(ExprNode* target, IRValueID value)
     const auto part = [&](const IRTypeInfo& type, IRValueID whole, int index) {
         return emitInstruction(IROp::VecExtract, type, {whole, createConstant(static_cast<int32_t>(index))}, target->loc);
     };
+    // The number for one element, as a float if the matrix has floats.
+    const auto stored = [&](int index) {
+        const IRTypeInfo given = valueType(value);
+        IRTypeInfo type = given;
+        IRValueID number = value;
+        if (elements.size() > 1)
+        {
+            type = laneType;
+            if (given.isVector()) type.baseType = type.elementType = given.elementType;
+            number = part(type, value, index);
+        }
+        if (laneType.baseType != IRType::Float32 || !type.isScalar() || type.arraySize != 0 ||
+            (type.baseType != IRType::Int32 && type.baseType != IRType::UInt32 && type.baseType != IRType::Bool))
+            return number;
+        std::vector<float> known;
+        if (extractFloatComponents(*currentFunction_, number, known) && known.size() == 1)
+            return createConstant(laneType, known[0]);
+        return emitInstruction(IROp::IntToFloat, laneType, {number}, target->loc);
+    };
     const IRValueID current = buildExpr(object);
     std::vector<IRValueID> rows;
     for (int r = 0; r < matrixType.matrixRows; ++r)
@@ -14799,8 +14885,7 @@ bool IRBuilder::storeMatrixElements(ExprNode* target, IRValueID value)
         for (size_t i = 0; i < elements.size(); ++i)
             if (elements[i].first == r)
             {
-                lanes[static_cast<size_t>(elements[i].second)] =
-                    elements.size() == 1 ? value : part(laneType, value, static_cast<int>(i));
+                lanes[static_cast<size_t>(elements[i].second)] = stored(static_cast<int>(i));
                 touched = true;
             }
         if (touched)
@@ -16128,14 +16213,7 @@ IRValueID IRBuilder::constructedMatrixRow(IRValueID matrix, int row,
                 instruction->operands.size() != static_cast<size_t>(type.matrixRows))
                 return InvalidIRValue;
             const IRValueID selected = instruction->operands[static_cast<size_t>(row)];
-            IRTypeInfo selectedType = IRTypeInfo::Void();
-            if (const IRValue* value = currentFunction_->getValue(selected))
-                selectedType = value->type;
-            for (const IRParameter& parameter : currentFunction_->parameters)
-                if (parameter.valueId == selected) selectedType = parameter.type;
-            for (const auto& sourceBlock : currentFunction_->blocks)
-                for (const auto& source : sourceBlock->instructions)
-                    if (source->result == selected) selectedType = source->resultType;
+            const IRTypeInfo selectedType = valueType(selected);
             if (!selectedType.isVector() || selectedType.arraySize != 0 ||
                 selectedType.vectorSize != rowType.vectorSize ||
                 selectedType.elementType != rowType.elementType)

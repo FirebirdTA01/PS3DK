@@ -40,6 +40,15 @@ WRITTEN = [
     ("float2x2 q[2];q[0]=float2x2(a.x,a.y,a.z,a.w);q[1]=q[0];q[1]._m01=b.x;return float4(q[1][0],q[0][0]);", [1, 5, 1, 2]),
     ("float2x2 m;m._m00=a.x;m._m01=a.y;m._m10=a.z;m._m11=a.w;" + R, [1, 2, 3, 4]),
     ("float2x2 m;m[0].y=a.x;m[0].x=a.y;return float4(m[0],0,1);", [2, 1, 0, 1]),
+    # A new matrix gives back what was stored before the rest is written.
+    ("float2x2 m;m._m00=a.x;m._m01=m._m00*2;m._m10=m._m01+1;m._m11=m[1][0];" + R, [1, 2, 3, 3]),
+    ("float2x2 m;m[0].x=1;m[0].y=m[0].x+1;m[1].x=m[0][1];m[1].y=4;" + R, [1, 2, 2, 4]),
+    ("float2x2 m;m[0].x=a.x;m[1].x=m[0].x;return float4(m[0].x,m[1].x,0,1);", [1, 1, 0, 1]),
+    ("float2x2 m;m[1].x=3;float2x2 n=m;n[1].y=4;return float4(n[1],0,1);", [3, 4, 0, 1]),
+    ("float2x2 m;m._m00_m01=int2(5,3);bool c=a.x>0;m[1].x=c;return float4(m._m00_m01/2,m[1].x/2,1);", [2.5, 1.5, 0.5, 1]),
+    ("float2x2 m;int2 i=(int2)b.xy;m[1].yx=i;return float4(m._m11/2,m[1][0]/4,0,1);", [2.5, 1.5, 0, 1]),
+    ("float2x2 m;m._m00_m11=a.xy;return float4(m._m11_m00,0,1);", [2, 1, 0, 1]),
+    ("float2x2 m;int i=(int)b.x;m[0].x=i;m[0].y=2;return float4(m[0].x/2,m[0][0]/2,m._m00/2,m[0].yx.y);", [2.5, 2.5, 2.5, 5]),
     ("float4x4 m=float4x4(a,b,u,v);m._m30_m31_m32=float3(1,2,3);return mul(float4(0,0,0,1),m);", [1, 2, 3, 16]),
 ]
 # Exit 1 and a message.
