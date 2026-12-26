@@ -20,10 +20,10 @@ CASES = [
     # value-checked by implicit-varying); 'semantic' keeps this message's shape.
     ('semantic', 'fp', 'struct Input {float4 shade:TEXUNIT0;}; float4 main(Input data):COLOR {return data.shade;}',
      r"unsupported input semantic.*TEXUNIT0.*entry 'main'.*input 'data.shade'.*vec4"),
-    # A varying matrix inside an array of structs beside an implicit input must
-    # refuse by name (vp-varying-matrix-input), not silently bind the wrong
-    # attributes.  codex: this refusal printed without the error: prefix until
-    # main.cpp routed it through printRefusalLine; pin the prefixed shape here.
+    # An array of varying matrices beside an implicit input must refuse by name
+    # (vp-varying-matrix-input), not silently bind the wrong attributes.  This
+    # refusal printed without the error: prefix until main.cpp routed it through
+    # printRefusalLine; pin the prefixed shape here.
     ('vp_varying_matrix_input', 'vp', 'float4 main(float2x2 m[2],float4 x):POSITION{return x;}',
      r'^rsx-cg-compiler: error: nv40-general: .*vp-varying-matrix-input.*refusing rather than reading the wrong attributes'),
 ]
@@ -31,9 +31,9 @@ CASES = [
 
 def valid(rc, has_output, log, pattern):
     lines = [line.strip() for line in log.splitlines() if line.strip()]
-    # codex: every stderr line must carry the greppable shape, not just the
-    # first.  A line that is a refusal banner, a diagnostic, or an IR summary
-    # is fine; a bare line that names a cause but lost its prefix is not.
+    # Every stderr line must carry the greppable shape, not just the first.  A
+    # line that is a refusal banner, a diagnostic, or an IR summary is fine; a
+    # bare line that names a cause but lost its prefix is not.
     return (rc == 1 and not has_output and bool(lines)
             and all(l.startswith('rsx-cg-compiler: error: nv40-general:')
                     or l.startswith('NV40 ') or l.startswith('Entry point:')
