@@ -2107,8 +2107,9 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 // parameter.  The ordinary parameter path stashes first too.
                 stashShadowedGlobal(param->name);
                 // Nested struct members flatten the same way, named by their
-                // full path (the established compiler lists `IN.in1.a`).  Array members
-                // are not flattened yet and refuse by name.
+                // full path (the established compiler lists `IN.in1.a`).  An array of
+                // scalars or vectors is one member; arrays of structs, matrices or
+                // samplers refuse by name.
                 const auto flatten = [&](const auto& self, const std::vector<StructField>& members,
                                          const std::string& prefix) -> void {
                     for (const auto& field : members)
