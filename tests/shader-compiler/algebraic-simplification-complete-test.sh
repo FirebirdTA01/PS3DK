@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # --simplify-all removes every operation of a fragment program that does nothing
 # (x + 0, x * 1, x - x), however many it has.  Without the option one is removed
-# per round, and the rounds are limited.
+# per round, and the rounds are limited.  The compiler takes the build with all
+# of them removed by itself when that is worth it (fp-simplify-worth-test.sh);
+# RSX_FP_SIMPLIFY_TRIAL=0 turns that off for the one control that looks at the
+# limited pass.
 #
 # Each program here must be byte for byte the program of its twin, which is
 # written without those operations.  Controls: a twin that calculates
-# something else must differ, and so must a scale that is not 1; without the
-# option the program with 12 calls keeps some; and a vertex program is the same
+# something else must differ, and so must a scale that is not 1; the limited
+# pass alone keeps some in the program with 12 calls; and a vertex program is the same
 # with and without it.
 #
 # Usage: algebraic-simplification-complete-test.sh <rsx-cg-compiler>
@@ -50,9 +53,9 @@ for profile in sce_fp_rsx; do
         cmp -s "$TMP/scaled.bin" "$TMP/twin.bin" && fail "$id: control: a scale of 3 gives the same program"
     done
 done
-program many  sce_fp_rsx "(c * scale + add) * c.yzwx" 1.0 12 ""
+RSX_FP_SIMPLIFY_TRIAL=0 program many sce_fp_rsx "(c * scale + add) * c.yzwx" 1.0 12 ""
 program twin  sce_fp_rsx "c * c.yzwx"                 1.0 12
-cmp -s "$TMP/many.bin" "$TMP/twin.bin" && fail "control: the default removes them all as well: the option does nothing here"
+cmp -s "$TMP/many.bin" "$TMP/twin.bin" && fail "control: the limited pass removes them all as well: 12 calls are too few"
 program twin  sce_fp_rsx "c * c.yzwx"                 1.0 12 ""
 program many  sce_fp_rsx "c * c.yzwx"                 1.0 12
 cmp -s "$TMP/many.bin" "$TMP/twin.bin" || fail "a program without such operations changes with the option"

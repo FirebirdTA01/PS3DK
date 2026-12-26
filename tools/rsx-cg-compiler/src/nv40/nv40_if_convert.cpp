@@ -243,6 +243,7 @@ bool tryConvertBlock(IRFunction& fn,
 
     IRInstruction* term = entry->instructions.back().get();
     if (!term || term->op != IROp::CondBranch) return false;
+    const int branch = term->branch;
     if (term->operands.empty()) return false;
     if (entry->successors.size() != 2) return false;
 
@@ -318,6 +319,7 @@ bool tryConvertBlock(IRFunction& fn,
             sel->addOperand(trueVal);
             sel->addOperand(falseVal);
             sel->componentIndex = 1;  // if-else schedule
+            sel->branch = branch;
             entry->addInstruction(std::move(sel));
 
             // stout %sel SEM  (copy the semantic off the then-side stout)
@@ -396,6 +398,7 @@ bool tryConvertBlock(IRFunction& fn,
         sel->addOperand(trueVal);
         sel->addOperand(defaultVal);
         // leave componentIndex = 0 — use ternary schedule
+        sel->branch = branch;
         entry->addInstruction(std::move(sel));
 
         // stout %sel SEM

@@ -15,6 +15,8 @@ struct FpReassigned
 {
     std::vector<uint32_t> words;   // on-disk halfword order, as the input
     int registerCount = 0;
+    // The count without small whole numbers in half registers.
+    int countInFull = 0;
 };
 
 // The last step of the fragment back end: gives the values of a finished

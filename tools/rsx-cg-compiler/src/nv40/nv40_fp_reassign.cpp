@@ -44,8 +44,10 @@
  *    the register of a source that ends there (counted: 23194).  A select is
  *    three instructions in the finished program and needs no rule of its own:
  *    its early write is followed here like any other.
- *  - LOOP and BRK are followed as edges, so a value that reaches the next
- *    iteration is live through the loop.  Any other branch: left alone.
+ *  - LOOP, BRK and IF are followed as edges, so a value that reaches the next
+ *    iteration is live through the loop, and the two parts of an IF may use one
+ *    register for different values.  Any other branch: left alone.  The steps
+ *    that take instructions out leave a program with an IF alone.
  *  - Register indices, also of half registers, stay below 48, the limit of the
  *    allocator.  The declared count is the highest register plus one, at
  *    least two.
@@ -60,7 +62,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <initializer_list>
 #include <map>
 #include <numeric>
 
@@ -169,17 +174,34 @@ public:
         collectValues();
         std::vector<Place> best;
         int bestCount = attrs_.registerCount;
-        for (int order = 0; order < 6; ++order) {
-            // Values of two and three lanes change lanes only when the program
-            // stays above the count from which registers cost time.
-            if (order == 3 && fpRegisterTime(bestCount) <= 1000) break;
-            std::vector<Place> places;
-            const int count = place(order, places);
-            if (count > 0 && count < bestCount) { bestCount = count; best = std::move(places); }
+        const auto tryPlaces = [&] {
+            const int before = bestCount;
+            for (int order = 0; order < 6; ++order) {
+                // Values of two and three lanes change lanes only when the program
+                // stays above the count from which registers cost time.
+                if (order == 3 && fpRegisterTime(bestCount) <= 1000) break;
+                std::vector<Place> places;
+                const int count = place(order, places);
+                if (count > 0 && count < bestCount) { bestCount = count; best = std::move(places); }
+            }
+            placeAgain(best, bestCount);
+            return bestCount < before;
+        };
+        tryPlaces();
+        const int countInFull = bestCount;
+        // Then with the small whole numbers in half registers, when that takes
+        // fewer.  For the tests: RSX_FP_SMALL_HALF=0 leaves this out.
+        const char* small = std::getenv("RSX_FP_SMALL_HALF");
+        if (!(small && small[0] == '0')) {
+            const std::vector<int> moved = smallNumbers();
+            for (int v : moved) values_[static_cast<size_t>(v)].half = true;
+            if (!moved.empty() && !tryPlaces())
+                for (int v : moved) values_[static_cast<size_t>(v)].half = false;
         }
-        placeAgain(best, bestCount);
         if (best.empty()) return std::nullopt;
-        return rewrite(best, bestCount);
+        auto out = rewrite(best, bestCount);
+        if (out) out->countInFull = countInFull;
+        return out;
     }
 
 private:
@@ -204,6 +226,7 @@ private:
     const FpAttributes& attrs_;
     std::vector<uint32_t> words_;
     std::vector<Instr> code_;
+    bool hasIf_ = false;
     std::vector<int> parent_;
     // Per point and cell, the writes that can have put the value there.
     // Sorted, so two sets compare; kClobbered: its other half was written.
@@ -253,6 +276,7 @@ private:
         const int n = static_cast<int>(code_.size());
         if (n == 0 || atWord[words_.size()] != n) return false;
         std::vector<std::pair<int, int>> loops;
+        std::vector<std::array<int, 3>> ifs;       // the IF, its ELSE part, its end
         for (int i = 0; i < n; ++i) {
             Instr& in = code_[i];
             const uint32_t* hw = &words_[in.word];
@@ -264,6 +288,11 @@ private:
                     if ((hw[2] & NV40_FP_OP_LOOP_COUNT_MASK) == 0) return false;
                     if (target >= words_.size() || atWord[target] <= i + 1) return false;
                     loops.push_back({i, atWord[target]});
+                } else if (in.op == 0x02) {   // IF
+                    const uint32_t other = hw[2] & 0x7FFFFFFFu;
+                    if (target >= words_.size() || other > target || atWord[other] <= i + 1 || atWord[target] < 0)
+                        return false;
+                    ifs.push_back({i, atWord[other], atWord[target]});
                 } else if (in.op != 0x00) {
                     return false;
                 }
@@ -299,6 +328,18 @@ private:
         }
         for (const auto& [a, e] : loops)
             code_[e - 1].succ.push_back(a + 1);
+        hasIf_ = !ifs.empty();
+        if (hasIf_ && !loops.empty()) return false;   // not written by this compiler
+        for (const auto& [a, other, end] : ifs) {
+            code_[a].succ.push_back(other);
+            if (other == end) continue;
+            // The first part ends in front of the second one and goes on at the
+            // end.  Another branch that lands there would go on with it.
+            for (const auto& [b, otherB, endB] : ifs)
+                if (b != a && (otherB == other || endB == other)) return false;
+            if (words_[code_[other - 1].word + 2] >> 31) return false;
+            code_[other - 1].succ = {end};
+        }
         for (Instr& in : code_) {
             std::sort(in.succ.begin(), in.succ.end());
             in.succ.erase(std::unique(in.succ.begin(), in.succ.end()), in.succ.end());
@@ -479,6 +520,94 @@ private:
                     for (; w; w &= w - 1) ++v.size;
     }
 
+    // The values in full registers that a half register holds just as well.
+    // Whole numbers up to 2048 are exact in a half: the 0 or 1 of a comparison,
+    // and what selects, products and sums make of such numbers.  Only the place
+    // changes; each instruction keeps its precision, so a comparison does not
+    // round what it compares.
+    //
+    // `bound` is the largest magnitude a value can have, or kOther when it can
+    // be something else.  It starts at 0 and only grows; one that still grows
+    // after a few rounds (a counter in a loop) is given up.
+    std::vector<int> smallNumbers() const
+    {
+        constexpr double kExact = 2048.0, kOther = -1.0;
+        constexpr int kRounds = 16;
+        std::vector<double> bound(values_.size(), 0.0);
+        std::vector<char> stays(values_.size(), 0);
+        for (size_t v = 0; v < values_.size(); ++v) stays[v] = values_[v].half || values_[v].pinned;
+        const auto valueAt = [&](int d) { return static_cast<size_t>(valueOfRoot_[rootOf(d)]); };
+        for (const Instr& in : code_)
+            if (in.info.lanes == Lanes::Fixed)      // a coordinate, or bits to unpack
+                for (int d : in.value)
+                    if (d >= 0) stays[valueAt(d)] = 1;
+        std::vector<char> fromUniform(words_.size() + 1, 0);
+        for (const auto& u : attrs_.embeddedUniforms)
+            for (uint32_t at : u.ucodeByteOffsets)
+                if (at / 4 < fromUniform.size()) fromUniform[at / 4] = 1;
+
+        const auto sourceBound = [&](const Instr& in, int s) {
+            const uint32_t src = words_[in.word + 1 + static_cast<size_t>(s)];
+            const uint32_t type = (src & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT;
+            if (type == NVFX_FP_REG_TYPE_TEMP)
+                return in.value[static_cast<size_t>(s)] < 0 ? kOther : bound[valueAt(in.value[static_cast<size_t>(s)])];
+            if (type != NVFX_FP_REG_TYPE_CONST || fromUniform[in.word + 4]) return kOther;
+            const int lanes = in.info.reads[s] ? in.info.reads[s] : in.mask;
+            double most = 0.0;
+            for (int l = 0; l < 4; ++l) {
+                if (!(lanes & (1 << l))) continue;
+                float x = 0.0f;
+                std::memcpy(&x, &words_[in.word + 4 + static_cast<size_t>(swizzleOf(src, l))], sizeof x);
+                const double size = std::fabs(static_cast<double>(x));
+                if (!(size <= kExact) || size != std::floor(size)) return kOther;
+                most = std::max(most, size);
+            }
+            return most;
+        };
+        const auto resultBound = [&](const Instr& in) {
+            if ((words_[in.word + 2] >> NVFX_FP_OP_DST_SCALE_SHIFT) & 7) return kOther;
+            const auto atMost = [&](double value, std::initializer_list<double> from) {
+                for (double f : from)
+                    if (f < 0.0) return kOther;
+                return value <= kExact ? value : kOther;
+            };
+            if (in.op >= 0x0A && in.op <= 0x0F) return 1.0;                     // the six comparisons
+            if (in.info.arity < 1) return kOther;
+            const double a = sourceBound(in, 0);
+            const double b = in.info.arity > 1 ? sourceBound(in, 1) : 0.0;
+            const double c = in.info.arity > 2 ? sourceBound(in, 2) : 0.0;
+            switch (in.op) {
+            case 0x01: return atMost(a, {a});                                   // MOV
+            case 0x02: return atMost(a * b, {a, b});                            // MUL
+            case 0x03: return atMost(a + b, {a, b});                            // ADD
+            case 0x04: return atMost(a * b + c, {a, b, c});                     // MAD
+            case 0x05: return atMost(3.0 * a * b, {a, b});                      // DP3
+            case 0x06: return atMost(4.0 * a * b, {a, b});                      // DP4
+            case 0x38: return atMost(2.0 * a * b, {a, b});                      // DP2
+            case 0x08: case 0x09: return atMost(std::max(a, b), {a, b});        // MIN MAX
+            default: return kOther;
+            }
+        };
+        bool changed = true;
+        for (int round = 0; changed; ++round) {
+            changed = false;
+            for (size_t i = 0; i < code_.size(); ++i) {
+                if (!code_[i].writes) continue;
+                double& known = bound[valueAt(static_cast<int>(i))];
+                if (known < 0.0) continue;
+                const double now = resultBound(code_[i]);
+                if (now >= 0.0 && now <= known) continue;
+                known = now < 0.0 || round >= kRounds ? kOther : now;
+                changed = true;
+            }
+        }
+        std::vector<int> out;
+        for (size_t v = 0; v < values_.size(); ++v)
+            if (!stays[v] && bound[v] >= 0.0) out.push_back(static_cast<int>(v));
+        return out;
+    }
+    int rootOf(int a) const { while (parent_[static_cast<size_t>(a)] != a) a = parent_[static_cast<size_t>(a)]; return a; }
+
     // Every way to put the lanes of `lanes` into different lanes, the one that
     // moves nothing first, then in rising order.
     static std::vector<std::array<int, 4>> laneMaps(int lanes)
@@ -568,8 +697,8 @@ private:
             const auto& ways = maps[static_cast<size_t>(v.lanes)];
             bool done = false;
             for (int reg = v.pinned ? v.reg : 0; !done; ++reg) {
-                if (reg >= kIndexLimit || (v.pinned && reg != v.reg)) return 0;
-                if ((v.half ? reg / 2 : reg) >= limit) {
+                if (v.pinned && reg != v.reg) return 0;
+                if (reg >= kIndexLimit || (v.half ? reg / 2 : reg) >= limit) {
                     if (without && !v.pinned) *without = at;
                     return 0;
                 }
@@ -615,8 +744,9 @@ private:
                 const int at = valueOfRoot_[find(in.value[s])];
                 const Place& p = places[at];
                 uint32_t& src = hw[s + 1];
-                src = (src & ~(0x3Fu << NVFX_FP_REG_SRC_SHIFT)) |
-                      (static_cast<uint32_t>(p.reg) << NVFX_FP_REG_SRC_SHIFT);
+                src = (src & ~((0x3Fu << NVFX_FP_REG_SRC_SHIFT) | NVFX_FP_REG_SRC_HALF)) |
+                      (static_cast<uint32_t>(p.reg) << NVFX_FP_REG_SRC_SHIFT) |
+                      (values_[at].half ? NVFX_FP_REG_SRC_HALF : 0u);
                 if (p.same) continue;
                 for (int l = 0; l < 4; ++l) {
                     const int had = swizzleOf(src, l);     // a lane it does not have: not needed
@@ -624,9 +754,11 @@ private:
                 }
             }
             if (!in.writes) continue;
-            const Place& p = places[valueOfRoot_[find(static_cast<int>(&in - code_.data()))]];
-            hw[0] = (hw[0] & ~(0x3Fu << NVFX_FP_OP_OUT_REG_SHIFT)) |
-                    (static_cast<uint32_t>(p.reg) << NVFX_FP_OP_OUT_REG_SHIFT);
+            const int written = valueOfRoot_[find(static_cast<int>(&in - code_.data()))];
+            const Place& p = places[written];
+            hw[0] = (hw[0] & ~((0x3Fu << NVFX_FP_OP_OUT_REG_SHIFT) | NVFX_FP_OP_OUT_REG_HALF)) |
+                    (static_cast<uint32_t>(p.reg) << NVFX_FP_OP_OUT_REG_SHIFT) |
+                    (values_[written].half ? NVFX_FP_OP_OUT_REG_HALF : 0u);
             if (p.same) continue;
             int mask = 0;
             std::array<int, 4> from{};
@@ -675,7 +807,7 @@ public:
             const int step = round % 5;
             ++idle;
             if (!(steps & (1 << step))) continue;
-            if (!analyse()) break;
+            if (!analyse() || hasIf_) break;
             const std::vector<uint32_t> before = words_;
             const int removed = step == 0 ? copyRound() : step == 1 ? joinRound()
                               : step == 2 ? constantRound()

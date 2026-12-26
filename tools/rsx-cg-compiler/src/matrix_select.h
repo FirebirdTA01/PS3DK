@@ -42,6 +42,7 @@ inline bool splitMatrixSelects(IRFunction& fn)
                 b->operands = {inst->operands[2], index};
                 auto s = std::make_unique<IRInstruction>(IROp::Select, fn.allocateValueId(), rowType);
                 s->operands = {inst->operands[0], a->result, b->result};
+                s->branch = inst->branch;
                 rowValues.push_back(s->result);
                 added.push_back(std::move(a));
                 added.push_back(std::move(b));

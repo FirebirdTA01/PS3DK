@@ -10,6 +10,11 @@ class IRModule;
 namespace nv40::detail
 {
 
+// The same program with real IF blocks where CompileOptions::ifBlocks asks for
+// them; not ok when no block is formed.  `formed` gets their number.
+UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunction& entry,
+                                           const rsx_cg::CompileOptions& opts, FpAttributes* attrsOut, int* formed);
+
 UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                         const IRFunction& entry,
                                         const rsx_cg::CompileOptions& opts,

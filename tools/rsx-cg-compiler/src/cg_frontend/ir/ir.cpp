@@ -439,6 +439,10 @@ std::string IRInstruction::toString() const
             ss << semanticIndex;
         }
     }
+    if (branch != 0)
+        ss << "  ; branch " << branch;
+    for (size_t i = 0; i < arms.size(); ++i)
+        ss << (i == 0 ? "  ; in " : " ") << arms[i].first << (arms[i].second ? "T" : "F");
 
     return ss.str();
 }

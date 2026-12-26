@@ -69,6 +69,18 @@ The version stamped into builds is generated from the most recent
   then needs no more instructions and registers.  54 of 1021 test programs changed, by up to 52 instructions.
   `RSX_FP_SPLIT_PRODUCTS=0` leaves the step out.
 
+- **`rsx-cg-compiler`: comparison results take half the registers.**  In a fragment program above 17
+  registers, values that are always whole numbers up to 2048, mostly the 0 or 1 of a comparison, now
+  live in half registers, two to a full one, when the program needs fewer registers that way.  35 of
+  1767 test programs change, from 678 registers to 591 together.  All 35 give the same values.  The
+  time on the PS3 is not measured yet.
+- **`rsx-cg-compiler`: more operations that do nothing are removed by default.**  The compiler now also
+  builds a fragment program as with `--simplify-all`, and takes that build when its estimated time is
+  at least 4 percent lower (10 percent when more of its instructions read several registers), it saves
+  more than one instruction and it has more than 8 cycles for each texture read.  20 of 1767 test
+  programs change, from 7627 instructions to 6974 together, most of them upscalers.  All 20 give the
+  same values.  `--simplify-all` still takes that build always.
+
 - **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays
   were missing from the parameter list of a vertex program, and `a[1]` or `s.x` were flat names that
   PSGL does not find.  The list is a tree now, as on the established compiler, and has only parameters

@@ -2952,6 +2952,8 @@ jobs:
         run: bash tests/shader-compiler/uniform-element-write-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A register is kept until its last write
         run: bash tests/shader-compiler/register-lifetime-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Real IF blocks in fragment programs, off by default, keep every value
+        run: bash tests/shader-compiler/fp-if-block-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
         run: bash tests/shader-compiler/fp-normalize-nrm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A fragment write no instruction reads is not emitted
@@ -3063,6 +3065,10 @@ jobs:
           cmake --build tools/rsx-cg-compiler/build --target fp-register-remap-test --parallel 2
           tools/rsx-cg-compiler/build/fp-register-remap-test
           bash tests/shader-compiler/fp-register-renumber-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Whole numbers up to 2048 move to half registers when that saves registers
+        run: bash tests/shader-compiler/fp-small-half-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Operations that do nothing go from the default build when that is worth it
+        run: bash tests/shader-compiler/fp-simplify-worth-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Source-register encoders refuse an unmodelled type
         run: |
           cmake --build tools/rsx-cg-compiler/build --target source-encoder-refusal-test --parallel 2
