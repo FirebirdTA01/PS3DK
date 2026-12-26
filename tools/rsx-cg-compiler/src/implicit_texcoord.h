@@ -40,7 +40,7 @@ namespace rsx_cg {
 // whether anything changed (the caller re-runs dead-code elimination).
 enum class SelectFold { Unchanged, Changed, Failed };
 
-inline SelectFold foldConstantSelects(IRFunction& entry)
+inline SelectFold foldConstantSelects(IRFunction& entry, const std::vector<IRGlobal>& globals)
 {
     // SSA is acyclic, so the number of selects bounds both a replacement
     // chain and the rounds to a fixed point.  Reaching that bound means a
@@ -224,6 +224,23 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
     // To a fixed point: a condition may itself be a select that an earlier
     // round folded to a constant - `bool b = true ? false : (u.x > 0);
     // b ? u : k` (review; measured u UNREAD on the established compiler).
+    // float2 w = true ? v.x : v.xy; repeats v.x.  Such a select becomes that
+    // construction; replacing it by the number would lose the width.
+    std::map<IRValueID, IRValueID> repeated;
+    // Parameters and file-scope variables are read by their bare id.
+    std::map<IRValueID, IRTypeInfo> declared;
+    for (const auto& parameter : entry.parameters)
+        if (parameter.valueId != InvalidIRValue) declared[parameter.valueId] = parameter.type;
+    for (const auto& global : globals)
+        if (global.valueId != InvalidIRValue) declared[global.valueId] = global.type;
+    const auto isOneNumber = [&](IRValueID id) {
+        const auto* value = entry.getValue(id);
+        const auto made = madeAs.find(id);
+        const auto named = declared.find(id);
+        const IRTypeInfo* type = made != madeAs.end() ? &made->second : named != declared.end() ? &named->second
+                               : value ? &value->type : nullptr;
+        return type && type->isScalar() && type->arraySize == 0;
+    };
     bool converged = false;
     for (size_t round = 0; round <= bound && !failed; ++round) {
         bool grew = foldLogic();
@@ -231,7 +248,7 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
             if (!block) continue;
             for (const auto& inst : block->instructions) {
                 if (!inst || inst->op != IROp::Select || inst->operands.size() != 3) continue;
-                if (chosen.count(inst->result)) continue;
+                if (chosen.count(inst->result) || repeated.count(inst->result)) continue;
                 const IRValueID cond = resolve(inst->operands[0]);
                 const auto cmp = constCompare.find(cond);
                 const auto* c = dynamic_cast<const IRConstant*>(entry.getValue(cond));
@@ -244,7 +261,9 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
                 else if (std::holds_alternative<uint32_t>(c->value)) truth = std::get<uint32_t>(c->value) != 0;
                 else if (std::holds_alternative<float>(c->value)) truth = std::get<float>(c->value) != 0.0f;
                 else continue;
-                chosen[inst->result] = truth ? inst->operands[1] : inst->operands[2];
+                const IRValueID arm = truth ? inst->operands[1] : inst->operands[2];
+                const bool repeat = inst->resultType.isVector() && inst->resultType.arraySize == 0 && isOneNumber(arm);
+                (repeat ? repeated : chosen)[inst->result] = arm;
                 grew = true;
             }
         }
@@ -263,7 +282,7 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
             chosen[inst->result] = entry.createConstant(IRTypeInfo::Bool(), it->second)->id;
         }
     }
-    if (chosen.empty()) return SelectFold::Unchanged;
+    if (chosen.empty() && repeated.empty()) return SelectFold::Unchanged;
     // Path-compress every replacement to its final value, then rewrite.
     std::map<IRValueID, IRValueID> finalOf;
     for (const auto& kv : chosen) finalOf[kv.first] = resolve(kv.first);
@@ -272,6 +291,10 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
         if (!block) continue;
         for (auto& inst : block->instructions) {
             if (!inst) continue;
+            if (const auto arm = repeated.find(inst->result); inst->op == IROp::Select && arm != repeated.end()) {
+                inst->op = IROp::VecConstruct;
+                inst->operands.assign(static_cast<size_t>(inst->resultType.vectorSize), arm->second);
+            }
             for (IRValueID& op : inst->operands) {
                 const auto it = finalOf.find(op);
                 if (it != finalOf.end()) op = it->second;

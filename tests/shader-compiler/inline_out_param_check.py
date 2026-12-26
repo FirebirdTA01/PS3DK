@@ -7,8 +7,9 @@ supported").  The established compiler accepts every row below; each expected va
 measured on it and is written as the Cg expression.  Aliasing:
 two(x, x) leaves the last parameter's value (x = 2); see out_argument_order_check.py.
 
-Still refused by name: an out parameter of struct type (the established compiler accepts
-it - a named gap, not a silent drop).
+Structs: see also struct_out_parameter_check.py.  Still refused by name: a uniform
+struct parameter of the entry function as such an argument (the established compiler
+accepts it - a named gap, not a silent drop).
 """
 import argparse
 import subprocess
@@ -46,11 +47,15 @@ float4 main(float4 t : TEXCOORD0) : COLOR { float4 r; float h = firsthalf(t, r);
 void bump(inout float4 v) { v = v + 1.0; }
 float4 main(float4 t : TEXCOORD0) : COLOR { S s; s.v = t; bump(s.v); return s.v; }
 """, lambda t: [v + 1.0 for v in t]),
-}
-REFUSE = {
-    'struct_out': """struct P { float4 a; float4 b; };
+    'struct_out': ("""struct P { float4 a; float4 b; };
 void mk(float4 c, out P p) { p.a = c; p.b = c * 2.0; }
 float4 main(float4 t : TEXCOORD0) : COLOR { P p; mk(t, p); return p.a + p.b; }
+""", lambda t: [v * 3.0 for v in t]),
+}
+REFUSE = {
+    'uniform_struct': """struct P { float4 a; float4 b; };
+void mk(float4 c, inout P p) { p.a = c; }
+float4 main(float4 t : TEXCOORD0, uniform P p) : COLOR { mk(t, p); return p.a + p.b; }
 """,
 }
 # Vertex helpers copy out too; judged by value with the VP evaluator

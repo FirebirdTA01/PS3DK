@@ -544,7 +544,7 @@ Only `for` loops compile, in one of two ways:
   may close the body; a `break` anywhere else, a nested loop that is not
   statically expanded, reading a variable in the body before it has a value,
   reading an iteration-local variable after the loop, an `if` arm with
-  `discard`/`return`, and writes to `out` parameters or file-scope variables
+  `discard`/`return`, and writes to `out` parameters or array elements
   inside the loop are refused by name.
 
 A `for` inside a helper function must be statically expandable; otherwise the
