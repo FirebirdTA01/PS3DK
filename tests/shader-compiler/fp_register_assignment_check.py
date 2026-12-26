@@ -216,6 +216,7 @@ def by_hand(compiler, work):
         assert size > len(code) + 1, size
         return written(start, *code, *[op(1, 3, 15, tex0, bits=first)] * (size - len(code) - 1), op(1, 0, 15, IDENTITY, end=1))
     for what, outer, inner in (('leads to the second part around it', (32, 40), (32, 32)), ('leads into an instruction', (33, 40), (32, 32)),
+                               ('leads behind the program', (4 * size, 4 * size), (32, 32)),
                                ('crosses the end of its part', (32, 40), (36, 36)), ('has its parts out of order', (40, 32), (28, 28))):
         try:
             V.compare(ifs(IDENTITY, outer, inner), ifs(y_for_x, outer, inner))
@@ -232,7 +233,7 @@ def by_hand(compiler, work):
         assert 'IF' not in str(e), e
     else:
         raise AssertionError('planted fault not seen: a lane that only passes an IF')
-    print('PASS: the value check follows IF and refuses four shapes that it does not know')
+    print('PASS: the value check follows IF and refuses five shapes that it does not know')
 
 
 def main(compiler):

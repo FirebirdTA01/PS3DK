@@ -62,7 +62,7 @@ def program(blob):
             succ[end - 1].add(i + 1)
         elif w[2] >> 31 and (w[0] >> 24) & 0x3F == 2:
             targets = [t & 0x7FFFFFFF for t in w[2:4]]
-            if any(t % 4 or t // 4 not in at for t in targets):
+            if any(t % 4 or t // 4 not in at or t // 4 >= slot for t in targets):
                 raise Difference('instruction %d: an IF that leads to no instruction' % i)
             other, end = (at[t // 4] for t in targets)
             if not i + 1 < other <= end:
