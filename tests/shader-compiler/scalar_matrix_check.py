@@ -39,6 +39,7 @@ def cases():
     for name, stmt in [('implicit-int-arithmetic','int j=s+1;float2x2 m=j;'),('implicit-int-increment','float2x2 m=++s;'),
                        ('store-implicit-int-arithmetic','int j=s+1;float2x2 m;m=j;'),('store-implicit-int-increment','float2x2 m;m=++s;')]:
         result.append((name,'int s=p.x;'+stmt+'return float4(m[0],m[1]);',lambda p:[float(int(p[0])+1)]*4,('fp','vp')))
+    result.append(('half-target','half2x2 m=p.x;return float4(m[0],m[1]);',lambda p:[p[0]]*4,('fp','vp')))
     # Every scalar type becomes a float next to a float matrix.
     for kind, of, number in KINDS:
         for form, stmt, value in FORMS:
@@ -60,7 +61,6 @@ HELPERS = [('parameter','int i','m*i',2.), ('left','int i','i*m',2.), ('divide',
 
 REFUSALS = {
     'vector-assignment':'float2x2 m=p;return float4(m[0],m[1]);',
-    'half-target':'half2x2 m=p.x;return float4(m[0],m[1]);',
     'bool-target':'bool2x2 m=p.x;return float4(m[0],m[1]);',
     'int-target':'int2x2 m=p.x;return float4(m[0],m[1]);',
 }

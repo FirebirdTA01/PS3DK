@@ -6616,7 +6616,8 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
             else if (initType.isMatrix() && !declaredType.isMatrix() &&
                 (declaredType.isScalar() || declaredType.isVector()))
                 initValue = emitMatrixComponents(initType, declaredType, initValue, varDecl->loc);
-            else if (declaredType.isMatrix() && declaredType.elementType == IRType::Float32 &&
+            else if (declaredType.isMatrix() &&
+                (declaredType.elementType == IRType::Float32 || declaredType.elementType == IRType::Float16) &&
                 initType.isScalar() && initType.arraySize == 0)
                 initValue = emitScalarMatrixBroadcast(initType, declaredType, initValue, varDecl->loc);
             else if (declaredType.arraySize == 0 && !declaredType.isMatrix() &&
@@ -6970,17 +6971,16 @@ std::vector<IRValueID> IRBuilder::buildArrayElements(const VarDecl& decl, TypeNo
         // Check source types too: fixed is erased to Float32 in IR.
         const auto& sourceType = ctor.arguments[i]->resolvedType;
         const TypeNode* targetType = element;
-        const bool floatMatrix = sourceType && targetType &&
-            sourceType->baseType == BaseType::Float &&
-            targetType->baseType == BaseType::Float &&
+        const bool sameMatrix = sourceType && targetType &&
+            sourceType->baseType == targetType->baseType &&
+            (targetType->baseType == BaseType::Float || targetType->baseType == BaseType::Half) &&
             elementType.isMatrix() && argType.isMatrix() &&
-            elementType.elementType == IRType::Float32 &&
-            argType.elementType == IRType::Float32 && argType.arraySize == 0 &&
+            argType.elementType == elementType.elementType && argType.arraySize == 0 &&
             argType.matrixRows == elementType.matrixRows &&
             argType.matrixCols == elementType.matrixCols;
         if (scalars)
             v = emitScalarConversion(argType, elementType, v, ctor.arguments[i]->loc);
-        else if (floatMatrix)
+        else if (sameMatrix)
         {
             // No conversion: retain the same-shape matrix snapshot.
         }
@@ -7824,7 +7824,8 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
         {
             const IRTypeInfo targetType = getExprType(expr->left.get());
             const IRTypeInfo sourceType = getExprType(expr->right.get());
-            if (targetType.isMatrix() && targetType.elementType == IRType::Float32 && sourceType.isScalar())
+            if (targetType.isMatrix() && sourceType.isScalar() &&
+                (targetType.elementType == IRType::Float32 || targetType.elementType == IRType::Float16))
             {
                 // Preserve the RHS declared type: inferring it from the
                 // current binding alone can hide an untruncated int local.
@@ -13566,7 +13567,8 @@ IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
     {
         if (sourceType.isMatrix() && (targetType.isScalar() || targetType.isVector()))
             return emitMatrixComponents(sourceType, targetType, operandValue, expr->loc);
-        if (targetType.isMatrix() && targetType.elementType == IRType::Float32 && sourceType.isScalar())
+        if (targetType.isMatrix() && sourceType.isScalar() &&
+            (targetType.elementType == IRType::Float32 || targetType.elementType == IRType::Float16))
             return emitScalarMatrixBroadcast(sourceType, targetType, operandValue, expr->loc);
         if (targetType.isMatrix() && targetType.elementType == IRType::Bool && sourceType.isScalar())
         {
@@ -13730,8 +13732,9 @@ IRValueID IRBuilder::buildConstructorExpr(ConstructorExpr* expr)
         {
             if (argType.isMatrix() && (resultType.isScalar() || resultType.isVector()))
                 return emitMatrixComponents(argType, resultType, argValues[0], expr->loc);
-            if (resultType.isMatrix() && resultType.elementType == IRType::Float32 && argType.isScalar() &&
-                (argType.baseType == IRType::Float32 || argType.baseType == IRType::Int32))
+            if (resultType.isMatrix() && argType.isScalar() &&
+                (resultType.elementType == IRType::Float16 || (resultType.elementType == IRType::Float32 &&
+                 (argType.baseType == IRType::Float32 || argType.baseType == IRType::Int32))))
                 return emitScalarMatrixBroadcast(argType, resultType, argValues[0], expr->loc);
             if (resultType.isMatrix() && argType.isMatrix())
             {
@@ -13766,6 +13769,8 @@ IRValueID IRBuilder::buildConstructorExpr(ConstructorExpr* expr)
             if (!argType.isMatrix() && resultType.isMatrix() && argType.isVector() &&
                 argType.vectorSize == resultType.matrixRows * resultType.matrixCols)
             {
+                if (resultType.elementType == IRType::Float16)
+                    argValues[0] = convertComponents(BaseType::Half, argType, argValues[0], expr->loc);
                 IRTypeInfo laneType = IRTypeInfo::Float();
                 laneType.baseType = argType.elementType;
                 if (resultType.elementType == IRType::Bool)
@@ -13906,6 +13911,14 @@ IRValueID IRBuilder::buildConstructorExpr(ConstructorExpr* expr)
                 if (argValues[i] == InvalidIRValue) return InvalidIRValue;
             }
         }
+        // Every number of a half matrix is a half; float2(.1, a.y) as a row
+        // keeps the .1 (measured), as it does for a half2.
+        if (resultType.elementType == IRType::Float16)
+            for (size_t i = 0; i < argValues.size(); ++i)
+            {
+                IRTypeInfo part = getExprType(expr->arguments[i].get());
+                argValues[i] = convertComponents(BaseType::Half, part, argValues[i], expr->loc);
+            }
         // Component widths of the arguments (a matrix argument is not
         // flattened here).
         std::vector<int> widths;
@@ -14678,15 +14691,22 @@ IRValueID IRBuilder::emitScalarMatrixBroadcast(const IRTypeInfo& sourceType,
 {
     if (value == InvalidIRValue) return value;
     if (!sourceType.isScalar() || sourceType.arraySize != 0 || targetType.arraySize != 0 ||
-        !targetType.isMatrix() || targetType.elementType != IRType::Float32 ||
+        !targetType.isMatrix() || (targetType.elementType != IRType::Float32 && targetType.elementType != IRType::Float16) ||
         targetType.matrixRows < 1 || targetType.matrixRows > 4 ||
         targetType.matrixCols < 1 || targetType.matrixCols > 4)
     {
-        error(loc, "scalar-to-matrix conversion requires a scalar and a float matrix (scalar-matrix-broadcast)");
+        error(loc, "scalar-to-matrix conversion requires a scalar and a float or half matrix (scalar-matrix-broadcast)");
         return InvalidIRValue;
     }
-    value = prepareFloatMatrixScalar(sourceType, value, loc);
+    // A half stays one in a half matrix, and a number is rounded.
+    const bool half = targetType.elementType == IRType::Float16;
+    if (!half || sourceType.baseType != IRType::Float16) value = prepareFloatMatrixScalar(sourceType, value, loc);
     if (value == InvalidIRValue) return value;
+    if (half)
+    {
+        IRTypeInfo part = valueType(value);
+        value = convertComponents(BaseType::Half, part, value, loc);
+    }
     return emitInstruction(IROp::MatConstruct, targetType,
         std::vector<IRValueID>(targetType.matrixRows * targetType.matrixCols, value), loc);
 }
