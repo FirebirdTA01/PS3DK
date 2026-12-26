@@ -53,6 +53,8 @@ def program(blob):
     succ, loops = [{i + 1} for i in range(len(raw))], []
     for i, (w, _, _) in enumerate(raw):
         if w[2] >> 31 and (w[0] >> 24) & 0x3F == 3:
+            if not w[2] >> 2 & 0xFF:
+                raise Difference('instruction %d: a loop of no pass' % i)
             end = at[(w[3] & 0x7FFFFFFF) // 4]
             loops.append((i, end))
             succ[end - 1].add(i + 1)
@@ -139,11 +141,18 @@ def arity(op):
     return F.ARITY[op]
 
 
+def targets(blob):
+    """The numbers of the colours it writes, by the resources of its output parameters."""
+    count, table = struct.unpack_from('>2I', blob, 12)
+    rows = [struct.unpack_from('>12I', blob, table + 48 * i) for i in range(count)]
+    return sorted({0} | {r[1] - 2757 for r in rows if r[8] == 0x1002 and 2757 <= r[1] <= 2760})
+
+
 def outputs(blob):
     """The registers the container says a colour or the depth is taken from."""
     sub = struct.unpack_from('>I', blob, 20)[0]
     half, depth = blob[sub + 19], blob[sub + 20]
-    colours = [0] + [n + 1 for n in (1, 2, 3) if b'COLOR%d\0' % n in blob]
+    colours = [n + 1 if n else 0 for n in targets(blob)]
     cells = [(('H', 2 * r, l) if half else ('R', r, l)) for r in colours for l in range(4)]
     return cells + ([('R', 1, 2)] if depth else [])
 
@@ -247,7 +256,7 @@ def compare(old, new):
                     continue
                 va, vb = (f[i].get(('H' if (w[slot] >> 8) & 1 else 'R', (w[slot] >> 2) & 0x3F, k))
                           for f, w, k in ((fa, wa, ka), (fb, wb, kb)))
-                if op in FETCH and (va is None or LOST in va or 'unwritten' in va):
-                    continue        # a lane the fetch cannot be using
+                if op in FETCH and not any(isinstance(d, int) for d in va or ()):
+                    continue        # a lane without a value: the fetch cannot be using it
                 same_value(va, vb, ka, kb, names[i] + ': source %d' % slot)
     return moved

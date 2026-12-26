@@ -258,6 +258,8 @@ private:
             if (hw[2] >> 31) {
                 const uint32_t target = hw[3] & 0x7FFFFFFFu;
                 if (in.op == 0x03) {     // LOOP
+                    // A loop of no pass would need an edge around its body.
+                    if ((hw[2] & NV40_FP_OP_LOOP_COUNT_MASK) == 0) return false;
                     if (target >= words_.size() || atWord[target] <= i + 1) return false;
                     loops.push_back({i, atWord[target]});
                 } else if (in.op != 0x00) {

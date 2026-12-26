@@ -11,6 +11,7 @@ The compiler takes that result only where the program before it takes at least
 down here a second time (register_time) and compared with what it did.
 """
 
+import math
 import os
 import struct
 import subprocess
@@ -55,7 +56,9 @@ SHADERS = {
         return half4(a * p + b, q); }''', 4),
 }
 INPUTS = [([0.25, -0.75, 1.5, -2.125], [-1.25, 0.5, 3.75, 0.125]), ([-3.5, 2.25, -0.0625, 0.875], [0.75, -2.5, 1.125, -1.75]),
-          ([17.5, -40.25, 8.0, 3.375], [-12.75, 6.5, -0.5, 21.0]), ([0.0, 1.0, -1.0, 2.0], [1.0, 0.0, 2.0, -1.0])]
+          ([17.5, -40.25, 8.0, 3.375], [-12.75, 6.5, -0.5, 21.0]), ([0.0, 1.0, -1.0, 2.0], [1.0, 0.0, 2.0, -1.0]),
+          # small enough that the long products stay finite
+          ([.01171875, -.015625, .0234375, -.0078125], [.25, .5, -.375, .125])]
 
 
 def environment(mode):
@@ -117,7 +120,7 @@ def counts(blob):
 
 def numbers(blob):
     return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}, color=colour)
-            for t, u in INPUTS for colour in range(1 + (b'COLOR1\0' in blob))]
+            for t, u in INPUTS for colour in V.targets(blob)]
 
 
 def with_words(blob, words):
@@ -146,11 +149,51 @@ def planted(blob):
             for slot in range(1, V.arity(op) + 1):
                 if w[slot] & 3 == F.TEMP:
                     yield change(slot, w[slot] ^ (1 << 2), 'register of source %d' % slot)
-                if op in V.FETCH:
-                    continue             # which lanes a fetch reads is not in the words
                 for _, lane in V.reads(w, slot)[:1]:
                     yield change(slot, w[slot] ^ (1 << (9 + 2 * lane)), 'lane of source %d' % slot)
         at += 4 if const is None else 8
+
+
+def written(blob, *code):
+    """`blob` with this code, which has to be as long as its own."""
+    code = [w for one in code for w in one]
+    assert len(code) == len(F.ucode_words(blob)), (len(code), len(F.ucode_words(blob)))
+    return with_words(blob, code)
+
+
+IDENTITY = 0xE4 << 9
+
+
+def op(code, reg, mask, source, *, bits=0, test=7, lanes=0xE4, end=0):
+    """One instruction with one source; an input is TEX0 or TEX1 by bits 13 to 16."""
+    return [code << 24 | bits | mask << 9 | reg << 1 | end, source | test << 18 | lanes << 21, IDENTITY, IDENTITY]
+
+
+def by_hand(compiler, work):
+    """Faults in shapes that no shader above has."""
+    tex0, tex1, reg2 = 1 | IDENTITY, 1 | IDENTITY, 2 << 2 | 0x44 << 9     # R2.xyxy
+    y_for_x = 0xE5 << 9
+    # A fetch at a coordinate that one path leaves unwritten.
+    start = build(compiler, work, 'float4 main(float4 t : TEXCOORD0, uniform sampler2D s) : COLOR'
+                                  '{ float2 c = t.xy * t.zw; return tex2D(s, c * c.yx); }', '0')
+    none, cc, first, second = 1 << 30, 1 << 8, 4 << 13, 5 << 13
+    fetch = [written(start, op(1, 0, 1, tex0, bits=none | cc | first), op(1, 2, 3, tex0, bits=first, test=5, lanes=0),
+                     op(0x17, 0, 15, 2 << 2 | s, end=1)) for s in (IDENTITY, y_for_x)]
+    # A loop of no pass keeps what was there before it.
+    start = build(compiler, work, HEAD + 'float4 a = t * u; a = a * a.yxwz + t; a = a * a.zwxy + u; return a * a.wzyx; }', '0')
+    size = len(F.ucode_words(start)) // 4
+    loop = lambda count: [3 << 24, IDENTITY, 1 << 31 | 1 << 19 | count << 2, 12]
+    loops = [[op(1, 2, 3, 1 | s, bits=first), loop(count), op(1, 2, 3, tex1, bits=second)] for count in (0, 1) for s in (IDENTITY, y_for_x)]
+    tail = [op(1, 3, 15, tex0, bits=first)] * (size - 4) + [op(1, 0, 15, reg2, end=1)]
+    loops = [written(start, *code, *tail) for code in loops]
+    assert V.compare(fetch[0], fetch[0]) == 0 and V.compare(loops[2], loops[2]) == 0
+    for what, a, b in (('a coordinate unwritten on one path', *fetch), ('a loop of no pass', *loops[:2])):
+        try:
+            V.compare(a, b)
+        except V.Difference:
+            continue
+        raise AssertionError('planted fault not seen: ' + what)
+    print('PASS: the value check knows a half written coordinate and refuses a loop of no pass')
 
 
 def main(compiler):
@@ -179,6 +222,18 @@ def main(compiler):
             print('PASS: %s, %d registers instead of %d, %d instructions' % (name, b[1], a[1], b[0]), flush=True)
         assert not missed and faults > 200, '%d of %d planted faults not seen' % (missed, faults)
         print('PASS: the value check reports all %d planted faults' % faults)
+        by_hand(compiler, work)
+        for name in ('COL1', 'COL2', 'COL3', 'COLOR1', 'COLOR01', 'COLOR[1]', 'color1'):
+            for kind in ('float4', 'half4'):
+                blob = build(compiler, work, 'void main(float4 a : TEXCOORD0, out %s c : COLOR0, out %s d : %s) { c = a; d = a.yxwz; }' % (kind, kind, name), '0')
+                assert blob and len(V.targets(blob)) == 2, name + ': the second colour is not known'
+                for wrong, what in planted(blob):
+                    try:
+                        V.compare(blob, wrong)
+                    except V.Difference:
+                        continue
+                    raise AssertionError('%s %s: planted fault not seen, %s' % (kind, name, what))
+        print('PASS: every name of a second colour is followed')
 
         taken = {}
         for n in range(6, 31, 2):
@@ -201,6 +256,7 @@ def main(compiler):
             a, b = counts(without), counts(made)
             assert b[1] <= most and b[0] <= a[0], '%d float%d: %s became %s, at most %d registers' % (n, size, a, b, most)
             assert numbers(made) == numbers(without), '%d float%d: other numbers' % (n, size)
+            assert all(map(math.isfinite, numbers(made)[-1])), '%d float%d: no finite number to compare' % (n, size)
             print('PASS: %d float%d, %d registers instead of %d' % (n, size, b[1], a[1]), flush=True)
 
         corpus = Path(__file__).resolve().parents[2] / 'tools/rsx-cg-compiler/tests/shaders'

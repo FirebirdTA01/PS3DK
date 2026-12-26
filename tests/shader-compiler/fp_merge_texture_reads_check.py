@@ -5,7 +5,8 @@ A source often reads one texture at one coordinate several times:
 `tex2D(t, c).r + ...` and later `tex2D(t, c).g`, or a helper called with the
 same position.  The compiler builds the program as before, then once more
 with equal reads merged, and takes that form when it is not longer and needs
-no more registers.
+no more registers.  Above 17 registers it may need more of them when it is 5
+percent faster by the measured cost of a register.
 
 Two reads are equal only when the kind of read, the sampler, the coordinate
 value (with its swizzle, sign and abs) and every further operand (the bias,
@@ -15,7 +16,7 @@ that differs in exactly ONE of these points: each such pair must stay two
 reads.  Each merged case is also compiled with RSX_FP_TEX_MERGE=0, which must
 give the number of reads the source has, and the plain `tex2D` cases are
 evaluated by value with and without the step.  A merged form that needs a
-register more is not taken, and one that is as long as the plain program is.
+register more is not taken below that count, and one that is as long as the plain program is.
 """
 import argparse
 import os
@@ -264,6 +265,34 @@ def run_checks(compiler, work):
             failures.append("%s: a trial ran: %s" % (name, p.stderr.strip().splitlines()[-1]))
         else:
             print("alphakill sampler: two reads, the step is left out")
+
+    # Above 17 registers a register has a price: the same program with eight
+    # repeated reads is worth one more, with four it is not.
+    def chain(repeats):
+        lanes = ("xxxx", "yyyy", "zzzz", "wwww")
+        return ("float4 z0 = tex2D(s, p.xy);\n" +
+                "".join("float4 z%d = tex2D(s, z%d.xy * .25 + p.zw);\n" % (i, i - 1) for i in range(1, 16)) +
+                "float4 r = tex2D(s, c); r = r * q + p; r = r * v + q;\n" +
+                "".join("r = (r + z%d) * .5;\n" % i for i in range(15, -1, -1)) +
+                "".join("r += tex2D(s, c) * q.%s; r *= .5;\n" % lanes[i % 4] for i in range(repeats)) + "return r;")
+
+    def time(blob):
+        _, instructions, registers = shape(blob)
+        return instructions * max(1000, 21640 // (384 // registers))
+
+    for repeats, wanted in ((8, True), (4, False)):
+        name = "register_price_%d_repeats" % repeats
+        plain, forced, chosen = (build(name + tag, chain(repeats), setting)
+                                 for tag, setting in (("-plain", "0"), ("-forced", "2"), ("-chosen", None)))
+        if not (plain and forced and chosen):
+            continue
+        if shape(forced)[2] <= max(17, shape(plain)[2]) or (time(forced) * 105 <= time(plain) * 100) != wanted:
+            failures.append("%s: %s against %s does not test the rule" % (name, shape(forced), shape(plain)))
+        if chosen != (forced if wanted else plain):
+            failures.append("%s: %s chosen out of %s and %s" % (name, shape(chosen), shape(plain), shape(forced)))
+        if any(fp_eval.evaluate(plain, i, texture=texture) != fp_eval.evaluate(chosen, i, texture=texture) for i in INPUTS):
+            failures.append("%s: another value" % name)
+        print("%s: %s, merged %s, %s" % (name, shape(plain), shape(forced), "taken" if chosen == forced else "not taken"))
 
     # -O0 leaves the step out: the program is the one with the switch at 0.
     name, body = "same_read_twice_at_O0", MERGED[0][1]
