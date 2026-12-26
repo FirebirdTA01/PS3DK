@@ -409,7 +409,7 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 		iss >> cmd;
 		if(cmd.empty())
 		{
-			throw std::runtime_error("Invalid preprocessor directive: " + directive);
+			cmd = "line"; // bare `#` form, handled as a line marker
 		}
 	}
 
@@ -432,8 +432,12 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 	// it gives for `#frobnicate`.  The name is parsed the same way in every
 	// case; what differs is that `#ifdef` then requires an identifier and
 	// `(N)` is not one.  Splitting the name off here reproduces both: the
-	// expression directives get their `(`, and processIfdef's own regex
-	// still refuses `(N)` by name.
+	// directive name is recognised, and arguments that are not valid for that
+	// directive are rejected downstream.
+	//
+	// The bare `# N` and `# N "file"` line-marker forms are recognised here as
+	// a directive named "line" so they take the same path as `#line`.  The name
+	// extraction below would otherwise see an empty or numeric cmd and throw.
 	{
 		size_t n = 0;
 		while (n < cmd.size() &&
@@ -441,9 +445,13 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 			++n;
 		if (n == 0)
 		{
-			throw std::runtime_error("Invalid preprocessor directive: " + directive);
+			// `# 30` or `# 30 "file"` - a bare line-marker form
+			cmd = "line";
 		}
-		cmd.resize(n);
+		else
+		{
+			cmd.resize(n);
+		}
 	}
 
 	// From here on, 'cmd' is the directive name 
