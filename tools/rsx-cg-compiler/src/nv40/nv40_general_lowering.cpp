@@ -1975,7 +1975,6 @@ private:
             if (!code[j].dst.outputPin) continue;
             VInstr store;
             store.dst = code[j].dst;
-            store.fpPrecisionOverride = code[j].fpPrecisionOverride;
             store.srcs[0].kind = VSrcKind::Temp;
             store.srcs[0].index = nextVReg_++;
             store.srcs[0].fp16 = code[j].dst.fp16;
@@ -1994,11 +1993,12 @@ private:
         };
         const auto take = [&](char side) {
             for (const size_t j : joins) {
-                VInstr mov = code[j];
-                mov.op = VOp::Mov;
-                mov.srcs = {code[j].srcs[side == True ? 1 : 2], VSrc{}, VSrc{}};
-                mov.joinCond = InvalidIRValue;
-                mov.branch = 0;
+                // Only what the emission of a select uses: it does not round a
+                // half value that lies in a full register, so this does not.
+                VInstr mov;
+                mov.dst = code[j].dst;
+                mov.sat = code[j].sat;
+                mov.srcs[0] = code[j].srcs[side == True ? 1 : 2];
                 out.push_back(mov);
             }
         };

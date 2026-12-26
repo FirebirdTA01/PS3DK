@@ -109,11 +109,15 @@ block.
 - With one arm, every default stands before the IF, also for a select whose
   other side has no calculation of its own.
 
-**Outputs.** A register that is pinned to an output counts as an output.
-`dropSelfMoves` and `mergeFragmentLaneMoves` look backwards for the writer of a
-register and do not know a boundary today. Both stop there: a pinned copy after
-END stays when its writer is inside an arm, because the last writer in the text
-is the writer of one arm only.
+**Outputs.** No arm writes an output. A join that is an output goes to a register
+of its own, and a copy behind END fills the output. `dropSelfMoves` and
+`mergeFragmentLaneMoves` look backwards for the writer of a register; in a
+program with blocks the first keeps every copy into an output and the second
+stops at a boundary, because the last writer in the text can be the writer of one
+arm only.
+
+**Precision.** The copies in the arms do what the select did, no more: a select
+does not round a half value that lies in a full register, so neither do they.
 
 **The end.** END must point to an instruction. When the last copy after a block
 is removed, one is kept or added.
@@ -127,12 +131,11 @@ off, or where no block is formed, the program is the same in every byte.
 
 **Two variants.** Lowering already builds several versions of a program and
 takes the best one. The version with blocks is one more, and it is priced after
-the last pass. That matters because the passes on the finished words
-(`removeFragmentCopies`, `reassignFragmentRegisters`) know only LOOP and BRK and
-give up for the whole program when they see an IF. At first that stays so, and
-the price of the version with blocks includes everything it loses by that. A
-later step teaches them the IF: both edges of the IF, the edge from the end of
-the first arm to END, the live ranges at the join, and moving both targets
+the last pass. That matters because the passes on the finished words do not all
+know an IF. `reassignFragmentRegisters` follows it: both edges of the IF, and the
+edge from the end of the first arm to END. `removeFragmentCopies` and the removal
+of loads of 0 leave a program with an IF alone, and the price of the version with
+blocks includes what it loses by that. They need, in addition, both targets moved
 together with the fences and the inline constants.
 
 IF, ELSE and END are barriers for the ordering, like LoopBegin, Brk and LoopEnd

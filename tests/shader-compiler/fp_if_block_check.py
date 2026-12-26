@@ -39,6 +39,8 @@ BODIES = {
     'one condition twice': ('if(a.x>0){' + M * 22 + '}q=q*r;if(a.x>0){' + N * 22 + '}r+=q;', 2, 2),
     'component writes': ('if(a.x>0){' + M * 21 + 'r.x=a.y;q.z=r.y;}r.y+=q.z;', 1, 1),
     'half': ('half4 h=a;if(a.x>0){' + 'h=h*(half4)b.yzwx+(half4)a;' * 24 + '}r=h;', 1, 1),
+    # a select does not round a half in a full register, nor may the block
+    'half in a full register': ('bool c=a.x>0;half4 t=tex2D(s,b.zw),g=tex2D(s,a.zw);if(c){' + M * 22 + '}half4 h=c?t:g;r+=h;', 1, 1),
     # its own condition code keeps atan2, and what it reads, out of the arm
     'atan2 in an arm': ('if(a.x>0){' + M * 21 + 'r.x=atan2(r.y,b.x);}', 0, 1),
     'discard behind': ('if(a.x>0){' + M * 21 + '}if(b.y>0)discard;', 1, 1),
@@ -150,8 +152,11 @@ def values(blob, color=0):
             block = struct.pack('>4f', u, 0, 0, 0)
             patched[start + at:start + at + 16] = b''.join(block[k + 2:k + 4] + block[k:k + 2] for k in range(0, 16, 4))
         for i in inputs():
-            out.append(E.evaluate(bytes(patched), i, texture=texture, scalar_kill=True,
-                                  lane_ops=STAND_INS, **where))
+            try:
+                out.append(E.evaluate(bytes(patched), i, texture=texture, scalar_kill=True,
+                                      lane_ops=STAND_INS, **where))
+            except (E.Unmodelled, E.UndefinedValue) as e:
+                out.append(str(e))
     return out
 
 
@@ -183,6 +188,9 @@ def main():
         if blobs[None] != blobs[0] or any(k not in ('read', 'kill', 'derivative') for k, _ in branches(blobs[0])):
             bad.append(name + ': the default is not the program without blocks')
         want = [values(blobs[0], c) for c in colours]
+        for v in want:
+            if any(isinstance(x, str) for x in v):
+                bad.append('%s: not evaluated without blocks: %s' % (name, next(x for x in v if isinstance(x, str))))
         done += 1
         fewer += register_count(after) < register_count(before)
         if register_count(after) > register_count(before):
@@ -212,11 +220,7 @@ def main():
     }
     for name, change in faults.items():
         done += 1
-        try:
-            seen = values(poke(both[1], change)) != good
-        except (E.Unmodelled, E.UndefinedValue):
-            seen = True
-        if not seen:
+        if values(poke(both[1], change)) == good:
             bad.append('planted fault not seen: ' + name)
     for line in bad:
         print('FAIL: ' + line)
