@@ -133,6 +133,32 @@ def pairs(compiler, bad):
           % (registers(half), registers(full), registers(start), moved))
 
 
+def neighbours(compiler, bad):
+    """float3 values, and half2 values that fit into the lane each of them leaves free."""
+    count = 16
+    text = 'float4 main(float4 a:TEXCOORD0,float4 b:TEXCOORD1):COLOR{float4 r=0;'
+    text += ''.join('float3 f%d=a.xyz*b.wzy+%d*.25;half2 h%d=(half2)(a.zw*%d*.125);' % (i, i, i, i + 1) for i in range(count))
+    text += ''.join('r=r*.5+f%d.xyzx*b;' % i for i in range(count)) + ''.join('r=r*.5+h%d.xyyx*b;' % i for i in range(count))
+    text += ''.join('r=r*.5+f%d.zxyz*b.yzwx;' % ((i * 7 + 3) % count) for i in range(count))
+    text += ''.join('r=r*.5+h%d.yxyx*b.yzwx;' % ((i * 5 + 3) % count) for i in range(count)) + 'return r;}'
+    with tempfile.TemporaryDirectory(prefix='fp-small-half-') as folder:
+        start, now = (assignment.build(compiler, Path(folder), text, mode) for mode in ('from', '1'))
+    code = E.instructions(E.ucode_words(now))
+    full, half = set(), set()
+    for w, _ in code:
+        if not w[2] >> 31 and not w[0] >> 30 & 1 and w[0] >> 9 & 15:
+            (half if w[0] & HALF else full).add((w[0] >> 1 & 63) // (2 if w[0] & HALF else 1))
+    try:
+        assignment.V.compare(start, now)
+    except assignment.V.Difference as e:
+        bad.append('neighbours: %s' % e)
+    if values(start, INPUTS + NEAR) != values(now, INPUTS + NEAR):
+        bad.append('neighbours: other values')
+    print('neighbours: registers %d, before %d; %d hold values of both sizes' % (registers(now), registers(start), len(full & half)))
+    if registers(now) > count + 2:
+        bad.append('neighbours: %d registers for %d float3 and half2' % (registers(now), count))
+
+
 def main():
     compiler = sys.argv[1]
     with contextlib.redirect_stdout(io.StringIO()):
@@ -163,9 +189,10 @@ def main():
         print('%s: registers %d, without the step %d; half writes %d'
               % (name, registers(on), registers(off), found))
     pairs(compiler, bad)
+    neighbours(compiler, bad)
     for line in bad:
         print('FAIL:', line)
-    print('fp-small-half: %d programs, %d failures' % (programs + 1, len(bad)))
+    print('fp-small-half: %d programs, %d failures' % (programs + 2, len(bad)))
     return 1 if bad else 0
 
 

@@ -28,10 +28,12 @@
  *  - How many lanes a fetch reads of its coordinate depends on the texture,
  *    which the words do not say: all four are kept together.
  *  - H(2k) and H(2k+1) are the two halves of R(k).  The halves are independent
- *    of each other (counted: 6288 writes of one half while the other is live),
- *    but which lanes of R(k) a half covers is not assumed: a value in R(k)
- *    excludes every value in both halves, in all lanes.  A program that reads
- *    through the overlap is left alone.
+ *    of each other (counted: 6288 writes of one half while the other is live).
+ *    Two lanes of a half lie in one lane of R(k): H(2k).xy in x, H(2k).zw in y,
+ *    H(2k+1).xy in z, H(2k+1).zw in w.  Counted in 329 programs: a lane of R(k)
+ *    is read after a write of a half, or the other way round, 10483 times
+ *    outside these pairs and never inside one.  A program that reads through
+ *    the overlap is left alone.
  *  - Colour leaves in R0 R2 R3 R4 or H0 H4 H6 H8 and depth in R1.z: a value
  *    that the program ends with keeps its register and lane.
  *  - A write of the condition code writes the lanes of its mask, and a later
@@ -123,6 +125,17 @@ constexpr int kCells = 2 * kRegs * 4;    // R lanes, then H lanes
 constexpr int kIndexLimit = 48;
 constexpr int kPlaceRounds = 60;
 int cellOf(bool half, int reg, int lane) { return (half ? kRegs * 4 : 0) + reg * 4 + lane; }
+
+// The lane of the full register that a lane of a half register lies in, and
+// the two lanes of a half register that lie in a lane of a full one (-1 when
+// there are no such registers).
+int cellAround(int reg, int lane) { return cellOf(false, reg / 2, 2 * (reg & 1) + lane / 2); }
+std::array<int, 2> cellsInside(int reg, int lane)
+{
+    const int half = 2 * reg + lane / 2;
+    if (2 * reg + 1 >= kRegs) return {{-1, -1}};
+    return {{cellOf(true, half, 2 * (lane & 1)), cellOf(true, half, 2 * (lane & 1) + 1)}};
+}
 bool cellHalf(int cell) { return cell >= kRegs * 4; }
 int cellReg(int cell) { return (cell % (kRegs * 4)) / 4; }
 
@@ -365,13 +378,10 @@ private:
                 Reach out = reach_[i];
                 const Instr& in = code_[i];
                 if (in.writes) {
-                    if (in.half) clobber(out, false, in.reg / 2);
-                    else if (2 * in.reg + 1 < kRegs) {
-                        clobber(out, true, 2 * in.reg);
-                        clobber(out, true, 2 * in.reg + 1);
-                    }
                     for (int l = 0; l < 4; ++l) {
                         if (!(in.mask & (1 << l))) continue;
+                        if (in.half) clobber(out, cellAround(in.reg, l));
+                        else for (int c : cellsInside(in.reg, l)) clobber(out, c);
                         auto& cell = out[cellOf(in.half, in.reg, l)];
                         if (!in.conditional) cell = 0;
                         insert(cell, i);
@@ -408,12 +418,9 @@ private:
         set = at->second;
         return grew;
     }
-    void clobber(Reach& out, bool half, int reg)
+    void clobber(Reach& out, int c)
     {
-        for (int l = 0; l < 4; ++l) {
-            int& cell = out[cellOf(half, reg, l)];
-            if (cell != 0) cell = numberOf({kClobbered});
-        }
+        if (c >= 0 && out[static_cast<size_t>(c)] != 0) out[static_cast<size_t>(c)] = numberOf({kClobbered});
     }
 
     // Backward: where each cell is still needed, and which writes one read
@@ -688,7 +695,15 @@ private:
         std::array<std::vector<std::array<int, 4>>, 16> maps;
         for (int lanes = 1; lanes < 16; ++lanes) maps[static_cast<size_t>(lanes)] = laneMaps(lanes);
         const Bits none(code_.size() / 64 + 1, 0);
-        std::vector<Bits> busy(kCells, none), any(2 * kRegs, none);   // per lane, and per register over its lanes
+        std::vector<Bits> busy(kCells, none);
+        const auto free = [&](const Value& v, int lane, int reg, int to) {
+            const Bits& at = v.at[static_cast<size_t>(lane)];
+            if (meets(at, busy[cellOf(v.half, reg, to)])) return false;
+            if (v.half) return !meets(at, busy[cellAround(reg, to)]);
+            for (int c : cellsInside(reg, to))
+                if (c >= 0 && meets(at, busy[c])) return false;
+            return true;
+        };
         places.assign(values_.size(), Place{});
         int count = 2;
         for (int at : turn) {
@@ -702,29 +717,20 @@ private:
                     if (without && !v.pinned) *without = at;
                     return 0;
                 }
-                bool alone = true;           // no value of the other size in the way
-                for (int l = 0; l < 4 && alone; ++l) {
-                    if (!(v.lanes & (1 << l))) continue;
-                    if (v.half) alone = !meets(v.at[l], any[reg / 2]);
-                    else if (2 * reg + 1 < kRegs)
-                        alone = !meets(v.at[l], any[kRegs + 2 * reg]) && !meets(v.at[l], any[kRegs + 2 * reg + 1]);
-                }
-                if (!alone) continue;
                 std::array<int, 4> fits{};   // the lanes of the register each lane can have
                 for (int l = 0; l < 4; ++l)
                     if (v.lanes & (1 << l))
                         for (int to = 0; to < 4; ++to)
-                            if ((moves || to == l) && !meets(v.at[l], busy[cellOf(v.half, reg, to)])) fits[static_cast<size_t>(l)] |= 1 << to;
+                            if ((moves || to == l) && free(v, l, reg, to)) fits[static_cast<size_t>(l)] |= 1 << to;
                 // The lanes the value has today first, then the others.
                 for (size_t way = 0; way < (moves ? ways.size() : 1) && !done; ++way) {
-                    bool free = true;
-                    for (size_t l = 0; l < 4 && free; ++l)
-                        free = !(v.lanes & (1 << l)) || (fits[l] & (1 << ways[way][l]));
-                    if (!free) continue;
+                    bool fit = true;
+                    for (size_t l = 0; l < 4 && fit; ++l)
+                        fit = !(v.lanes & (1 << l)) || (fits[l] & (1 << ways[way][l]));
+                    if (!fit) continue;
                     for (int l = 0; l < 4; ++l) {
                         if (!(v.lanes & (1 << l))) continue;
                         merge(busy[cellOf(v.half, reg, ways[way][static_cast<size_t>(l)])], v.at[l]);
-                        merge(any[(v.half ? kRegs : 0) + reg], v.at[l]);
                     }
                     places[at] = {reg, ways[way], way == 0};
                     count = std::max(count, (v.half ? reg / 2 : reg) + 1);
@@ -1031,11 +1037,9 @@ private:
         constexpr uint32_t testSwizzles = 0xFFu << NVFX_FP_OP_COND_SWZ_X_SHIFT;
         const auto shared = [](int c) {
             std::vector<int> r{c};
-            const int reg = cellReg(c);
-            for (int l = 0; l < 4; ++l) {
-                if (cellHalf(c)) r.push_back(cellOf(false, reg / 2, l));
-                else if (2 * reg + 1 < kRegs) { r.push_back(cellOf(true, 2 * reg, l)); r.push_back(cellOf(true, 2 * reg + 1, l)); }
-            }
+            if (cellHalf(c)) r.push_back(cellAround(cellReg(c), c % 4));
+            else for (int inside : cellsInside(cellReg(c), c % 4))
+                if (inside >= 0) r.push_back(inside);
             return r;
         };
         int removed = 0;
@@ -1669,19 +1673,13 @@ private:
         for (const Value& v : values_)
             for (int l = 0; l < 4; ++l)
                 if (v.lanes & (1 << l)) merge(busy[cellOf(v.half, v.reg, l)], v.at[l]);
-        // The cells that share storage with a cell: itself, and every lane of
-        // the registers that overlap it.
+        // The cells that share storage with a cell: itself, and those of the
+        // other size that overlap it.
         const auto clashes = [&](const std::vector<Bits>& table, int cell, const Bits& at) {
             if (meets(table[cell], at)) return true;
-            const int reg = cellReg(cell);
-            for (int l = 0; l < 4; ++l) {
-                if (cellHalf(cell)) {
-                    if (meets(table[cellOf(false, reg / 2, l)], at)) return true;
-                } else if (2 * reg + 1 < kRegs) {
-                    if (meets(table[cellOf(true, 2 * reg, l)], at) || meets(table[cellOf(true, 2 * reg + 1, l)], at))
-                        return true;
-                }
-            }
+            if (cellHalf(cell)) return meets(table[cellAround(cellReg(cell), cell % 4)], at);
+            for (int c : cellsInside(cellReg(cell), cell % 4))
+                if (c >= 0 && meets(table[c], at)) return true;
             return false;
         };
         const auto span = [&](int a, int b) {
@@ -1842,9 +1840,13 @@ private:
             const bool half = a.value->half;
             if (half == b.value->half ? a.reg != b.reg
                                       : half ? a.reg / 2 != b.reg : b.reg / 2 != a.reg) return false;
+            const auto oneBit = [&](int l, int q) {
+                if (half == b.value->half) return l == q;
+                return half ? cellAround(a.reg, l) == cellOf(false, b.reg, q) : cellAround(b.reg, q) == cellOf(false, a.reg, l);
+            };
             for (int l = 0; l < 4; ++l)
                 for (int q = 0; q < 4; ++q)
-                    if ((l == q || half != b.value->half) && a.own[l] >= 0 && b.own[q] >= 0 &&
+                    if (oneBit(l, q) && a.own[l] >= 0 && b.own[q] >= 0 &&
                         meets(a.value->at[a.own[l]], b.value->at[b.own[q]]))
                         return true;
             return false;

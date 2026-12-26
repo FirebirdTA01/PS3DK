@@ -53,6 +53,9 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: full and half values share a fragment register.**  A half register lies in two of the four
+  lanes of a full one (H0.xy in R0.x, H0.zw in R0.y, H1.xy in R0.z, H1.zw in R0.w).  The compiler kept all four
+  lanes free for it and now only those it uses: 16 `float3` and 16 `half2` values need 18 registers instead of 22.
 - **`rsx-cg-compiler`: fragment programs that end with a conditional colour need fewer registers.**  When the last
   colour was written and then written again under a condition (`if (c) r = z; return r;`), the step that saves
   registers gave up on the whole program.  Of 1021 test programs 31 need fewer registers now, for example 24 instead

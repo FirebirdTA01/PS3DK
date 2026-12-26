@@ -17,7 +17,8 @@ the ends of the program: the colours, the depth, the tests and the texture reads
 fixed lanes, and each read hands its pair of lanes to the writes it gets its value from.
 Every such pair has to agree with all others.  A lane that no end needs is not compared.
 
-A write to R(k) destroys both halves H(2k) and H(2k+1) and the other way round.
+A write to a lane of R(k) destroys the two lanes of H(2k) or H(2k+1) in the same bits
+(fp_sources.shared_lanes), and the other way round.
 Nothing here is taken from the compiler's step.
 """
 
@@ -44,7 +45,7 @@ class Difference(Exception):
 
 
 def program(blob):
-    """Instructions as (words, constant, successors); LOOP and BRK become edges."""
+    """Instructions as (words, constant, successors); LOOP, BRK and IF become edges."""
     raw, slot = [], 0
     for w, const in F.instructions(F.ucode_words(blob)):
         raw.append((list(w), const, slot))
@@ -59,6 +60,13 @@ def program(blob):
             end = at[(w[3] & 0x7FFFFFFF) // 4]
             loops.append((i, end))
             succ[end - 1].add(i + 1)
+        elif w[2] >> 31 and (w[0] >> 24) & 0x3F == 2:
+            other, end = at[(w[2] & 0x7FFFFFFF) // 4], at[(w[3] & 0x7FFFFFFF) // 4]
+            if not i + 1 < other <= end:
+                raise Difference('instruction %d: an IF whose parts are out of order' % i)
+            succ[i].add(other)
+            if other != end:             # the first part ends with a jump over the second
+                succ[other - 1] = {end}
         elif w[2] >> 31 and (w[0] >> 24) & 0x3F != 0:
             raise Difference('instruction %d: a branch this check does not know' % i)
     for i, (w, _, _) in enumerate(raw):
@@ -98,11 +106,10 @@ def flow(code):
         dst = destination(w)
         if dst:
             bank, reg, lanes = dst
-            over = [('R', reg // 2)] if bank == 'H' else [('H', 2 * reg), ('H', 2 * reg + 1)]
-            for b, r in over:
-                for l in range(4):
-                    if (b, r, l) in now:
-                        now[b, r, l] = frozenset([LOST])
+            for l in lanes:
+                for other in F.shared_lanes(bank, reg, l):
+                    if other in now:
+                        now[other] = frozenset([LOST])
             conditional = (w[1] >> 18) & 7 != 7
             for l in lanes:
                 mine = frozenset([i])

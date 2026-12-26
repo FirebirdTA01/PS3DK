@@ -44,7 +44,7 @@ import math
 import os
 import struct
 
-from fp_sources import CONST, INPUT, TEMP, ARITY, instructions, source, ucode_words
+from fp_sources import CONST, INPUT, TEMP, ARITY, instructions, shared_lanes, source, ucode_words
 
 MOV, MUL, ADD, MAD, DP3, DP4, MIN, MAX = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x08, 0x09
 SLT, SGE, SLE, SGT, SNE, SEQ = 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F
@@ -118,7 +118,7 @@ class _Regs:
         start = self.zero_from.get((key[0], key[1], lane))
         if start is None or self.at < start:
             return False
-        if any(other in self.written for other in self._other_views(key)):
+        if any(other in self.written for other in self._other_views(key)):   # in any lane: not measured closer
             raise Unmodelled('%s%d.%s read unwritten after the other view of the register was written'
                              % (key + ('xyzw'[lane],)))
         return True
@@ -142,10 +142,10 @@ class _Regs:
             return
         self.written.add(key)
         bank, reg = key
-        others = [('R', reg // 2)] if bank == 'H' else [('H', 2 * reg), ('H', 2 * reg + 1)]
-        for other in others:
-            if self.defined.get(other):
-                self.stale.setdefault(other, set()).update(range(4))
+        for lane in lanes:
+            for other, r, l in shared_lanes(bank, reg, lane):
+                if self.defined.get((other, r)):
+                    self.stale.setdefault((other, r), set()).add(l)
 
 
 def _read(w, slot, regs, inputs, const, lanes):
