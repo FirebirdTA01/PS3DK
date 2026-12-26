@@ -12742,9 +12742,14 @@ private:
         while (changed) {
             changed = false;
             std::unordered_map<int, int> reads, writes;
-            for (const VInstr& vi : code) {
+            std::unordered_map<int, size_t> firstRead;
+            for (size_t i = 0; i < code.size(); ++i) {
+                const VInstr& vi = code[i];
                 for (const VSrc& s : vi.srcs)
-                    if (s.kind == VSrcKind::Temp) ++reads[s.index];
+                    if (s.kind == VSrcKind::Temp) {
+                        ++reads[s.index];
+                        firstRead.emplace(s.index, i);
+                    }
                 if (!vi.dst.none && !vi.dst.output && !vi.dst.address) ++writes[vi.dst.index];
             }
             for (size_t i = 0; i < code.size() && !changed; ++i) {
@@ -12761,7 +12766,10 @@ private:
                         changed = true;
                         continue;
                     }
-                    if (!fragment || !fuse(i, k, j, mad)) continue;
+                    // All its reads are looked at once, from the first.
+                    if (!fragment || firstRead[p.index] != i || (productSplit_ && !splitProducts_) ||
+                        !fuse(i, k, j, mad))
+                        continue;
                     // A product of a constant that several adds read: v * c is
                     // not kept for them if each can compute it itself.
                     const auto constant = [](const VSrc& s) {
