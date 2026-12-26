@@ -88,6 +88,10 @@ VALUES = [
      "float3 q[2] = {float3(7, 8, 9), float3(4, 5, 6)}; int i = 1; h(q[i].zx, q[0].y); r = q[0].y*1000+q[1].x*100+q[1].y*10+q[1].z;", 3251),
     ("matrix row", "void h(out float2 s) { s = float2(1, 2); }",
      "float2x2 m = float2x2(a); int i = 1; h(m[i]); r = m[1].x*10+m[1].y+m[0].x*100;", 162),
+    ("matrix element selector", "void h(out float s) { s = 5; }",
+     "float2x2 m = float2x2(a); h(m._m00); r = m[0].x;", 5),
+    ("component of matrix elements", "void h(out float s, out float c) { s = 5; c = 6; }",
+     "float2x2 m = float2x2(a); h(m._m00_m01.x, m._m00_m11.y); r = m[0].x*10+m[1].y;", 56),
     ("member of a member", "struct A{ float x; float y; }; struct S{ A a; }; void h(out float s, out float c) { s = 1; c = 2; }",
      "S s; h(s.a.x, s.a.y); r = s.a.x*10+s.a.y;", 12),
     ("one array twice", "void h(inout float s[2], inout float c[2]) { s[0]+=1; c[1]+=2; }",
@@ -132,9 +136,7 @@ REFUSALS = [
     ("one component twice", "void h(out float2 s) { s = float2(1, 2); }", "float2 v = 3; h(v.xx); r = v.x;", "C1111"),
     ("component of a repeated one", ELEMENT, "float4 v = a; h(v.xx[0]); r = v.x;", "C1111"),
     ("repeated components of an element", ELEMENT, "float4 q[2] = {a, a}; h(q[0].rr[0]); r = q[0].x;", "C1111"),
-    # Not lowered yet; the write was lost without a message.
-    ("matrix element selector", ELEMENT, "float2x2 m = float2x2(a); h(m._m00); r = m[0].x;", "C1111"),
-    ("component of matrix elements", ELEMENT, "float2x2 m = float2x2(a); h(m._m00_m01.x); r = m[0].x;", "C1111"),
+    ("one matrix element twice", "void h(out float2 s) { s = 5; }", "float2x2 m = float2x2(a); h(m._m00_m00); r = m[0].x;", "C1111"),
     ("a sum", ELEMENT, "float v = 1; h(v + 1); r = v;", "C1111"),
     # The established compiler ignores such a write.
     ("element after the last", ELEMENT, "float q[2] = {7, 8}; h(q[2]); r = q[0];", "member-array-storage"),

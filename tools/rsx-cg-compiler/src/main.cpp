@@ -666,7 +666,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             for (auto& fn : irModule->functions)
             {
                 if (!fn->isEntryPoint) continue;
-                const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn);
+                const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn, irModule->globals);
                 if (fold == rsx_cg::SelectFold::Failed && (simplified || texTrial))
                 {
                     gaveUp = true;
@@ -710,7 +710,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             for (auto& fn : irModule->functions)
             {
                 if (!fn->isEntryPoint) continue;
-                const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn);
+                const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn, irModule->globals);
                 if (fold == rsx_cg::SelectFold::Failed)
                 {
                     printRefusalLine("nv40-general: constant select folding did not converge "
