@@ -116,6 +116,7 @@ OpInfo opInfo(unsigned op)
 constexpr int kRegs = 64;                // what the field can name
 constexpr int kCells = 2 * kRegs * 4;    // R lanes, then H lanes
 constexpr int kIndexLimit = 48;
+constexpr int kPlaceRounds = 60;
 int cellOf(bool half, int reg, int lane) { return (half ? kRegs * 4 : 0) + reg * 4 + lane; }
 bool cellHalf(int cell) { return cell >= kRegs * 4; }
 int cellReg(int cell) { return (cell % (kRegs * 4)) / 4; }
@@ -176,6 +177,7 @@ public:
             const int count = place(order, places);
             if (count > 0 && count < bestCount) { bestCount = count; best = std::move(places); }
         }
+        placeAgain(best, bestCount);
         if (best.empty()) return std::nullopt;
         return rewrite(best, bestCount);
     }
@@ -499,10 +501,46 @@ private:
         return maps;
     }
 
+    // The registers the values need at once, whatever their places are.
+    int leastCount() const
+    {
+        int most = 0;
+        for (size_t p = 0; p <= code_.size(); ++p) {
+            int halves = 0;
+            for (const Value& v : values_)
+                for (const Bits& lane : v.at)
+                    if (lane[p / 64] >> (p % 64) & 1) halves += v.half ? 1 : 2;
+            most = std::max(most, halves);
+        }
+        return std::max(2, (most + 7) / 8);
+    }
+
+    // First fit once more with one register less, as long as registers cost
+    // time: a value that finds no place goes before all others the next time.
+    void placeAgain(std::vector<Place>& best, int& bestCount) const
+    {
+        const char* setting = std::getenv("RSX_FP_PLACE_AGAIN");   // for the tests: the number of rounds
+        const int rounds = setting ? std::atoi(setting) : kPlaceRounds;
+        if (rounds <= 0 || fpRegisterTime(bestCount) <= 1000) return;
+        const int least = leastCount();
+        std::vector<int> before(values_.size(), 0);
+        for (int round = 1; round <= rounds && bestCount > least && fpRegisterTime(bestCount) > 1000; ++round) {
+            std::vector<Place> places;
+            int without = -1;
+            const int count = place(3 + round % 3, places, &before, bestCount - 1, &without);
+            if (count > 0) { bestCount = count; best = std::move(places); }
+            else if (without >= 0) before[static_cast<size_t>(without)] = round;
+            else return;
+        }
+    }
+
     // First fit in one of three orders, returns the register count, or 0 when an
     // index passes the limit.  In orders 0 to 2 only values of one lane change
     // their lane, in 3 to 5, the same orders, also those of two and three.
-    int place(int order, std::vector<Place>& places) const
+    // `before`: values with a higher number come first.  `limit`: the registers
+    // there are; `without` gets the value that found no place in them.
+    int place(int order, std::vector<Place>& places, const std::vector<int>* before = nullptr,
+              int limit = kIndexLimit, int* without = nullptr) const
     {
         const bool wide = order >= 3;
         order %= 3;
@@ -512,6 +550,7 @@ private:
         std::stable_sort(turn.begin(), turn.end(), [&](int a, int b) {
             const Value &x = values_[a], &y = values_[b];
             if (x.pinned != y.pinned) return x.pinned;
+            if (before && (*before)[a] != (*before)[b]) return (*before)[a] > (*before)[b];
             if (order == 1 && (width(x) > 1) != (width(y) > 1)) return width(x) > 1;
             if (order == 2 && x.size != y.size) return x.size > y.size;
             if (x.first != y.first) return x.first < y.first;
@@ -530,6 +569,10 @@ private:
             bool done = false;
             for (int reg = v.pinned ? v.reg : 0; !done; ++reg) {
                 if (reg >= kIndexLimit || (v.pinned && reg != v.reg)) return 0;
+                if ((v.half ? reg / 2 : reg) >= limit) {
+                    if (without && !v.pinned) *without = at;
+                    return 0;
+                }
                 bool alone = true;           // no value of the other size in the way
                 for (int l = 0; l < 4 && alone; ++l) {
                     if (!(v.lanes & (1 << l))) continue;
