@@ -10,8 +10,10 @@ import struct
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 import fp_eval as E
+import fp_register_assignment_check as assignment
 
 COUNT = 22
 HALF = 1 << 7
@@ -106,6 +108,31 @@ def wanted(i):
     return r
 
 
+def pairs(compiler, bad):
+    """Vectors of two lanes that go into half registers and into other lanes at once."""
+    count = 32
+    text = 'float4 main(float4 a:TEXCOORD0,float4 b:TEXCOORD1):COLOR{float4 r=0;'
+    text += ''.join('float2 s%d=(float2)(a.xy>%d*.0625);' % (i, i) for i in range(count))
+    text += ''.join('r=r*.5+s%d.xyyx*b;' % i for i in range(count))
+    text += ''.join('r=r*.5+s%d.yxyx*b.yzwx;' % ((i * 7 + 3) % count) for i in range(count)) + 'return r;}'
+    built = {}
+    with tempfile.TemporaryDirectory(prefix='fp-small-half-') as folder:
+        for small, mode in (('0', 'from'), ('0', '1'), ('1', '1')):
+            os.environ['RSX_FP_SMALL_HALF'] = small
+            built[small, mode] = assignment.build(compiler, Path(folder), text, mode)
+    del os.environ['RSX_FP_SMALL_HALF']
+    start, full, half = built.values()
+    moved = sum((w[0] ^ v[0]) & HALF != 0 and (w[0] ^ v[0]) >> 9 & 15 != 0 for (w, _), (v, _) in
+                zip(E.instructions(E.ucode_words(start)), E.instructions(E.ucode_words(half))))
+    if not values(start, INPUTS + NEAR) == values(full, INPUTS + NEAR) == values(half, INPUTS + NEAR):
+        bad.append('two lanes: other values')
+    if not registers(half) < registers(full) < registers(start) or not moved:
+        bad.append('two lanes: %d, %d and %d registers, %d writes moved both ways'
+                   % (registers(start), registers(full), registers(half), moved))
+    print('two lanes: registers %d, in full registers %d, before %d; %d writes go to a half register and another lane'
+          % (registers(half), registers(full), registers(start), moved))
+
+
 def main():
     compiler = sys.argv[1]
     with contextlib.redirect_stdout(io.StringIO()):
@@ -135,9 +162,10 @@ def main():
             bad.append('%s: %d registers, %d without the step' % (name, registers(on), registers(off)))
         print('%s: registers %d, without the step %d; half writes %d'
               % (name, registers(on), registers(off), found))
+    pairs(compiler, bad)
     for line in bad:
         print('FAIL:', line)
-    print('fp-small-half: %d programs, %d failures' % (programs, len(bad)))
+    print('fp-small-half: %d programs, %d failures' % (programs + 1, len(bad)))
     return 1 if bad else 0
 
 
