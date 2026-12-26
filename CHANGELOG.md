@@ -136,6 +136,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: a vector filled by index.**  `float2 t; t[0] = 5; t[1] = v.y;` and
+  `t[0] = v.x; t.y = v.y;` were refused, and so was `t[0]` stored in both branches of an `if`.  They work
+  like `t.x = 5;` now.  A known whole number in a component, `int2 t; t.x = -1;`, stays known: `t.x < 1u`
+  gave true, and `q[t.x]` was refused.  Arrays of vectors filled by index are still refused.
+
 - **`rsx-cg-compiler`: local half matrices.**  `half2x2 m; m[0] = v.xy;` was refused unless the matrix
   had a start value, and so were `if (c) m._11 = x;` and reading `m._11`.  They work like float
   matrices now, and storing one element costs no conversion: 1 instruction instead of 5 for
