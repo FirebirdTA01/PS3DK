@@ -196,17 +196,18 @@ static void addDefine(CompilerContext& ctx, const std::string& spec)
 
 // One greppable refusal shape.  Diagnostic lines that travel as plain
 // strings through the back end are prefixed `rsx-cg-compiler: error: ` only
-// when the line is not already shaped as an error or a warning; a line that
-// compiles never gains the prefix.
-static void printRefusalLine(const std::string& line)
+// when the compile is being refused and the line is not already shaped as an
+// error or a warning; a line that compiles never gains the prefix.
+static void printRefusalLine(const std::string& line, bool refused)
 {
-    if (line.find("error:") != std::string::npos ||
-        line.find("warning:") != std::string::npos)
+    if (refused &&
+        line.find("error:") == std::string::npos &&
+        line.find("warning:") == std::string::npos)
     {
-        std::fprintf(stderr, "%s\n", line.c_str());
+        std::fprintf(stderr, "rsx-cg-compiler: error: %s\n", line.c_str());
         return;
     }
-    std::fprintf(stderr, "rsx-cg-compiler: error: %s\n", line.c_str());
+    std::fprintf(stderr, "%s\n", line.c_str());
 }
 
 std::string slurpFile(const std::string& path)
@@ -640,7 +641,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             if (!dg.ok && (simplified || texTrial))
                 break;
             for (const auto& diag : dg.diagnostics)
-                printRefusalLine(diag);
+                printRefusalLine(diag, !dg.ok);
             if (!dg.ok)
             {
                 std::fprintf(stderr, "NV40 discard guards failed: bailing out.\n");
@@ -886,7 +887,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
 
     for (const auto& diag : ucode.diagnostics)
     {
-        printRefusalLine(diag);
+        printRefusalLine(diag, !ucode.ok);
     }
 
     if (!ucode.ok)
@@ -941,7 +942,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         }
 
         for (const auto& d : diagnostics)
-            printRefusalLine(d);
+            printRefusalLine(d, !containerOk);
 
         if (!containerOk)
         {
