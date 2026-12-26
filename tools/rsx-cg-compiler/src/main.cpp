@@ -837,9 +837,16 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     }
     const bool force = texMergeSetting && texMergeSetting[0] == '2';
     const bool built = texMerged > 0 && irModule && ucode.ok;
+    // Above 17 registers a register has a known price (nv40::fpRegisterTime): there
+    // the merged program may need more of them when it is still 5 percent faster.
+    const auto estimate = [](const nv40::FpAttributes& a) {
+        return static_cast<uint64_t>(a.instructionCount) * nv40::fpRegisterTime(a.registerCount);
+    };
+    const bool worthRegisters = built && nv40::fpRegisterTime(fpAttrs.registerCount) > 1000 &&
+                                estimate(fpAttrs) * 105 <= estimate(plain->fpAttrs) * 100;
     const bool taken = built &&
                        (force || (fpAttrs.instructionCount <= plain->fpAttrs.instructionCount &&
-                                  fpAttrs.registerCount <= plain->fpAttrs.registerCount));
+                                  (fpAttrs.registerCount <= plain->fpAttrs.registerCount || worthRegisters)));
     // One line for whoever looks for it.  A trial that FAILED is the case to
     // watch: the merged program is the same program with fewer reads, so it
     // should build wherever the plain one does.

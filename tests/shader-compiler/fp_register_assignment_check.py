@@ -88,6 +88,15 @@ def wide(n):
     return HEAD + v + 'float3 s = 0; float q = 0; ' + ''.join('s += a%d * p%d; q = q * 0.5 + p%d; ' % (i, n - 1 - i, i) for i in range(n)) + 'return float4(s, q); }'
 
 
+def small_vectors(size, n):
+    """`n` float2 or float3 values that all live at the same time"""
+    lanes = ('xy yz zw wx' if size == 2 else 'xyz yzw zwx wxy').split()
+    v = ''.join('float%d v%d = t.%s * %d.5 + u.%s; ' % (size, i, lanes[i % 4], i + 1, lanes[(i * 3 + 1) % 4]) for i in range(n))
+    v += 'float%d r = 0; ' % size
+    v += ''.join('r = r * v%d + v%d; ' % (i, (i * 7 + 3) % n) for i in range(n))
+    return HEAD + v + 'return r.%s; }' % ('xyyx' if size == 2 else 'xyzx')
+
+
 def build(compiler, work, text, mode, *more):
     src, out = work / 's.cg', work / 's.bin'
     src.write_text(text, encoding='utf-8')
@@ -131,6 +140,9 @@ def planted(blob):
                 lanes = V.destination(w)[2]
                 if len(lanes) == 1:
                     yield change(0, (w[0] & ~(0xF << 9)) | 1 << (9 + (lanes[0] + 1) % 4), 'written lane')
+                elif len(lanes) < 4:
+                    turned = sum(1 << (lane + 1) % 4 for lane in lanes)
+                    yield change(0, (w[0] & ~(0xF << 9)) | turned << 9, 'written lanes')
             for slot in range(1, V.arity(op) + 1):
                 if w[slot] & 3 == F.TEMP:
                     yield change(slot, w[slot] ^ (1 << 2), 'register of source %d' % slot)
@@ -181,6 +193,15 @@ def main(compiler):
                 taken.setdefault(want == made, []).append(n)
         assert len(taken) == 2, 'the rule was not tested both ways: %s' % taken
         print('PASS: new registers only where the rule for the count asks for them: taken for %d programs, left for %d' % (len(taken[True]), len(taken[False])))
+
+        # Two float2 share a register, two float3 do not fit into one.
+        for size, n, most in ((2, 36, 19), (2, 44, 23), (3, 28, 29)):
+            without, start, made = (build(compiler, work, small_vectors(size, n), mode) for mode in ('0', 'from', '1'))
+            V.compare(start, made)
+            a, b = counts(without), counts(made)
+            assert b[1] <= most and b[0] <= a[0], '%d float%d: %s became %s, at most %d registers' % (n, size, a, b, most)
+            assert numbers(made) == numbers(without), '%d float%d: other numbers' % (n, size)
+            print('PASS: %d float%d, %d registers instead of %d' % (n, size, b[1], a[1]), flush=True)
 
         corpus = Path(__file__).resolve().parents[2] / 'tools/rsx-cg-compiler/tests/shaders'
         seen = 0

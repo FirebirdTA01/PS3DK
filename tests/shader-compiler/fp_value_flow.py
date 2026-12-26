@@ -12,6 +12,11 @@ Difference unless
   - each lane of a varying or a constant it reads is the same lane;
   - the colours and the depth hold the same values at the end.
 
+A result may be written to other lanes.  Which old lane is which new one follows from
+the ends of the program: the colours, the depth, the tests and the texture reads have
+fixed lanes, and each read hands its pair of lanes to the writes it gets its value from.
+Every such pair has to agree with all others.  A lane that no end needs is not compared.
+
 A write to R(k) destroys both halves H(2k) and H(2k+1) and the other way round.
 Nothing here is taken from the compiler's step.
 """
@@ -71,8 +76,12 @@ def destination(w):
     return ('H' if (w[0] >> 7) & 1 else 'R', (w[0] >> 1) & 0x3F, lanes) if lanes else None
 
 
+def lanes_of(w):
+    return [l for l in range(4) if (w[0] >> 9) >> l & 1]
+
+
 def flow(code):
-    """Per instruction and at the end: (bank, register, lane) -> set of (instruction, which result)."""
+    """Per instruction and at the end: (bank, register, lane) -> set of the instructions that wrote it."""
     states = [None] * (len(code) + 1)
     states[0] = {}
     work = [0]
@@ -93,7 +102,7 @@ def flow(code):
                         now[b, r, l] = frozenset([LOST])
             conditional = (w[1] >> 18) & 7 != 7
             for l in lanes:
-                mine = frozenset([(i, 0 if len(lanes) == 1 else l)])
+                mine = frozenset([i])
                 now[bank, reg, l] = mine | (now.get((bank, reg, l), frozenset(['unwritten'])) if conditional else frozenset())
         for s in succ:
             if states[s] is None:
@@ -145,8 +154,12 @@ def compare(old, new):
     if len(a) != len(b):
         raise Difference('%d instructions against %d' % (len(a), len(b)))
     fa, fb, moved = flow(a), flow(b), 0
+    names, fixed = [], []          # fixed: why the lanes of a result cannot change, or None
+    ends = []                      # (instruction, lane) that have to be right by themselves
     for i, ((wa, ca, sa), (wb, cb, sb)) in enumerate(zip(a, b)):
         name = 'instruction %d (%s / %s)' % (i, F.render(wa, i), F.render(wb, i)) if not branch(wa) else 'instruction %d' % i
+        names.append(name)
+        fixed.append(None)
         if ca != cb or sa != sb or branch(wa) != branch(wb):
             raise Difference(name + ': another constant or another path')
         if fa[i] is None:
@@ -166,39 +179,75 @@ def compare(old, new):
             raise Difference(name + ': more than registers, mask and swizzles changed')
         if (da is None) != (db is None) or (da and da[0] != db[0]):
             raise Difference(name + ': another kind of destination')
-        la, lb = [l for l in range(4) if (wa[0] >> 9) >> l & 1], [l for l in range(4) if (wb[0] >> 9) >> l & 1]
-        if la != lb:
-            if len(la) != 1 or len(lb) != 1:
-                raise Difference(name + ': a result of several lanes moved')
-            if op not in COMPONENT and op not in DOT and op not in SCALAR and op not in DIVIDE:
-                raise Difference(name + ': the lanes of this result have a meaning')
-            if (wa[0] >> 8) & 1:
-                raise Difference(name + ': a write of the condition code moved')
-            test = (wa[1] >> 21) & 0xFF
-            if (wa[1] >> 18) & 7 != 7 and len({(test >> 2 * l) & 3 for l in range(4)}) != 1:
-                raise Difference(name + ': a write with a test per lane moved')
+        la, lb = lanes_of(wa), lanes_of(wb)
+        if len(la) != len(lb):
+            raise Difference(name + ': another number of lanes')
+        test = (wa[1] >> 21) & 0xFF
+        if op not in COMPONENT and op not in DOT and op not in SCALAR and op not in DIVIDE:
+            fixed[i] = ': the lanes of this result have a meaning'
+        elif (wa[0] >> 8) & 1:
+            fixed[i] = ': a write of the condition code moved'
+        elif (wa[1] >> 18) & 7 != 7 and len({(test >> 2 * l) & 3 for l in range(4)}) != 1:
+            fixed[i] = ': a write with a test per lane moved'
+        if la != lb and fixed[i]:
+            raise Difference(name + fixed[i])
         moved += da != db
-        for slot in range(1, n + 1):
+        if op in FETCH or (wa[0] >> 8) & 1 or da is None:
+            ends += [(i, l) for l in la]
+
+    became, work = {}, []           # (instruction, old lane) -> new lane
+
+    def pair(i, old_lane, new_lane, why):
+        if (i, old_lane) in became:
+            if became[i, old_lane] != new_lane:
+                raise Difference(why + ': lane %s of the result of %s is lane %s here and %s elsewhere' % (
+                    'xyzw'[old_lane], names[i], 'xyzw'[new_lane], 'xyzw'[became[i, old_lane]]))
+            return
+        if old_lane != new_lane and fixed[i]:
+            raise Difference(names[i] + fixed[i])
+        if old_lane not in lanes_of(a[i][0]) or new_lane not in lanes_of(b[i][0]):
+            raise Difference(why + ': reads a lane that %s does not write' % names[i])
+        if any((i, l) in became and became[i, l] == new_lane for l in range(4)):
+            raise Difference(why + ': two lanes of the result of %s became one' % names[i])
+        became[i, old_lane] = new_lane
+        work.append((i, old_lane))
+
+    def same_value(va, vb, ka, kb, why):
+        if va is None or va != vb or LOST in va:
+            raise Difference('%s gets %s instead of %s' % (why, vb and sorted(vb, key=str), va and sorted(va, key=str)))
+        for d in va:
+            if d == 'unwritten':
+                if ka != kb:
+                    raise Difference(why + ': reads another lane that is not written on every path')
+            else:
+                pair(d, ka, kb, why)
+
+    for cell in outputs(old):
+        va, vb = fa[-1].get(cell), fb[-1].get(cell)
+        if va is not None and LOST not in va:
+            same_value(va, vb, cell[2], cell[2], '%s%d.%s at the end' % (cell[0], cell[1], 'xyzw'[cell[2]]))
+    if outputs(old) != outputs(new):
+        raise Difference('the colour or the depth is taken from another register')
+    for i, l in ends:
+        pair(i, l, l, names[i])
+    while work:
+        i, lane = work.pop()
+        wa, wb = a[i][0], b[i][0]
+        op = (wa[0] >> 24) & 0x3F
+        for slot in range(1, arity(op) + 1):
             ra, rb = reads(wa, slot), reads(wb, slot)
             if len(ra) != len(rb):
-                raise Difference(name + ': source %d reads another number of lanes' % slot)
+                raise Difference(names[i] + ': source %d reads another number of lanes' % slot)
+            if op in COMPONENT or op in (0x15, 0x16) or (op in DIVIDE and slot == 1):
+                ra, rb = [q for q in ra if q[1] == lane], [q for q in rb if q[1] == became[i, lane]]
             for (ka, _), (kb, _) in zip(ra, rb):
                 if wa[slot] & 3 != F.TEMP:
                     if ka != kb:
-                        raise Difference(name + ': source %d reads another lane' % slot)
+                        raise Difference(names[i] + ': source %d reads another lane' % slot)
                     continue
                 va, vb = (f[i].get(('H' if (w[slot] >> 8) & 1 else 'R', (w[slot] >> 2) & 0x3F, k))
                           for f, w, k in ((fa, wa, ka), (fb, wb, kb)))
                 if op in FETCH and (va is None or LOST in va or 'unwritten' in va):
                     continue        # a lane the fetch cannot be using
-                if va is None or va != vb or LOST in va:
-                    raise Difference(name + ': source %d gets %s instead of %s' % (
-                        slot, vb and sorted(vb, key=str), va and sorted(va, key=str)))
-    for cell in outputs(old):
-        va, vb = fa[-1].get(cell), fb[-1].get(cell)
-        if va is not None and LOST not in va and va != vb:
-            raise Difference('%s%d.%s at the end holds %s instead of %s' % (
-                cell[0], cell[1], 'xyzw'[cell[2]], vb and sorted(vb, key=str), sorted(va, key=str)))
-    if outputs(old) != outputs(new):
-        raise Difference('the colour or the depth is taken from another register')
+                same_value(va, vb, ka, kb, names[i] + ': source %d' % slot)
     return moved

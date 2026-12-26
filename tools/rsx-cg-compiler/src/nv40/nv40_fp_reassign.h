@@ -18,7 +18,7 @@ struct FpReassigned
 };
 
 // The last step of the fragment back end: gives the values of a finished
-// program new registers, and single-lane values also another lane, so that a
+// program new registers, and values of one to three lanes also other lanes, so that a
 // scalar can use the free lane of a register that holds a vector.  It changes
 // no opcode, no constant, no order and no instruction count.  Empty when the
 // program holds something this step does not know, or when the register count

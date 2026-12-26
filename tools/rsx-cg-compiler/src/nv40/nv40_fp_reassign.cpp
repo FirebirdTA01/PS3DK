@@ -166,10 +166,13 @@ public:
     {
         if (!decode() || !followWrites() || !followReads()) return std::nullopt;
         collectValues();
-        std::vector<int> best;
+        std::vector<Place> best;
         int bestCount = attrs_.registerCount;
-        for (int order = 0; order < 3; ++order) {
-            std::vector<int> places;
+        for (int order = 0; order < 6; ++order) {
+            // Values of two and three lanes change lanes only when the program
+            // stays above the count from which registers cost time.
+            if (order == 3 && fpRegisterTime(bestCount) <= 1000) break;
+            std::vector<Place> places;
             const int count = place(order, places);
             if (count > 0 && count < bestCount) { bestCount = count; best = std::move(places); }
         }
@@ -187,6 +190,13 @@ private:
         std::array<Bits, 4> at;          // points where each lane is taken
         int lanes = 0;
         size_t size = 0;
+    };
+
+    struct Place
+    {
+        int reg = -1;
+        std::array<int, 4> lane{{0, 1, 2, 3}};   // the new lane of each lane the value has
+        bool same = true;                        // every lane stays
     };
 
     const FpAttributes& attrs_;
@@ -462,10 +472,35 @@ private:
                     for (; w; w &= w - 1) ++v.size;
     }
 
-    // First fit in one of three orders.  Fills register * 4 + lane shift per
-    // value; returns the register count, or 0 when an index passes the limit.
-    int place(int order, std::vector<int>& places) const
+    // Every way to put the lanes of `lanes` into different lanes, the one that
+    // moves nothing first, then in rising order.
+    static std::vector<std::array<int, 4>> laneMaps(int lanes)
     {
+        std::vector<std::array<int, 4>> maps{{{0, 1, 2, 3}}};
+        for (int code = 0; code < 256; ++code) {
+            std::array<int, 4> map{{0, 1, 2, 3}};
+            int taken = 0;
+            bool good = true, same = true;
+            for (int l = 0; l < 4; ++l) {
+                const int to = code >> (2 * (3 - l)) & 3;
+                if (!(lanes & (1 << l))) { good &= to == 0; continue; }
+                good &= !(taken & (1 << to));
+                taken |= 1 << to;
+                map[static_cast<size_t>(l)] = to;
+                same &= to == l;
+            }
+            if (good && !same) maps.push_back(map);
+        }
+        return maps;
+    }
+
+    // First fit in one of three orders, returns the register count, or 0 when an
+    // index passes the limit.  In orders 0 to 2 only values of one lane change
+    // their lane, in 3 to 5, the same orders, also those of two and three.
+    int place(int order, std::vector<Place>& places) const
+    {
+        const bool wide = order >= 3;
+        order %= 3;
         std::vector<int> turn(values_.size());
         std::iota(turn.begin(), turn.end(), 0);
         const auto width = [](const Value& v) { return (v.lanes & 1) + (v.lanes >> 1 & 1) + (v.lanes >> 2 & 1) + (v.lanes >> 3 & 1); };
@@ -477,36 +512,44 @@ private:
             if (x.first != y.first) return x.first < y.first;
             return a < b;
         });
+        std::array<std::vector<std::array<int, 4>>, 16> maps;
+        for (int lanes = 1; lanes < 16; ++lanes) maps[static_cast<size_t>(lanes)] = laneMaps(lanes);
         const Bits none(code_.size() / 64 + 1, 0);
         std::vector<Bits> busy(kCells, none), any(2 * kRegs, none);   // per lane, and per register over its lanes
-        places.assign(values_.size(), -1);
+        places.assign(values_.size(), Place{});
         int count = 2;
         for (int at : turn) {
             const Value& v = values_[at];
-            const bool moves = v.laneFree && width(v) == 1 && !v.pinned;
-            int from = 0;
-            while (!(v.lanes & (1 << from))) ++from;
+            const bool moves = v.laneFree && !v.pinned && (width(v) == 1 || (wide && width(v) < 4));
+            const auto& ways = maps[static_cast<size_t>(v.lanes)];
             bool done = false;
             for (int reg = v.pinned ? v.reg : 0; !done; ++reg) {
                 if (reg >= kIndexLimit || (v.pinned && reg != v.reg)) return 0;
-                // The lane the value has today first, then the others.
-                for (int step = 0; step < (moves ? 4 : 1) && !done; ++step) {
-                    const int shift = moves ? (step == 0 ? from : step <= from ? step - 1 : step) - from : 0;
+                bool alone = true;           // no value of the other size in the way
+                for (int l = 0; l < 4 && alone; ++l) {
+                    if (!(v.lanes & (1 << l))) continue;
+                    if (v.half) alone = !meets(v.at[l], any[reg / 2]);
+                    else if (2 * reg + 1 < kRegs)
+                        alone = !meets(v.at[l], any[kRegs + 2 * reg]) && !meets(v.at[l], any[kRegs + 2 * reg + 1]);
+                }
+                if (!alone) continue;
+                std::array<int, 4> fits{};   // the lanes of the register each lane can have
+                for (int l = 0; l < 4; ++l)
+                    if (v.lanes & (1 << l))
+                        for (int to = 0; to < 4; ++to)
+                            if ((moves || to == l) && !meets(v.at[l], busy[cellOf(v.half, reg, to)])) fits[static_cast<size_t>(l)] |= 1 << to;
+                // The lanes the value has today first, then the others.
+                for (size_t way = 0; way < (moves ? ways.size() : 1) && !done; ++way) {
                     bool free = true;
-                    for (int l = 0; l < 4 && free; ++l) {
-                        if (!(v.lanes & (1 << l))) continue;
-                        free = !meets(v.at[l], busy[cellOf(v.half, reg, l + shift)]);
-                        if (v.half) free = free && !meets(v.at[l], any[reg / 2]);
-                        else if (2 * reg + 1 < kRegs)
-                            free = free && !meets(v.at[l], any[kRegs + 2 * reg]) && !meets(v.at[l], any[kRegs + 2 * reg + 1]);
-                    }
+                    for (size_t l = 0; l < 4 && free; ++l)
+                        free = !(v.lanes & (1 << l)) || (fits[l] & (1 << ways[way][l]));
                     if (!free) continue;
                     for (int l = 0; l < 4; ++l) {
                         if (!(v.lanes & (1 << l))) continue;
-                        merge(busy[cellOf(v.half, reg, l + shift)], v.at[l]);
+                        merge(busy[cellOf(v.half, reg, ways[way][static_cast<size_t>(l)])], v.at[l]);
                         merge(any[(v.half ? kRegs : 0) + reg], v.at[l]);
                     }
-                    places[at] = reg * 4 + (from + shift);
+                    places[at] = {reg, ways[way], way == 0};
                     count = std::max(count, (v.half ? reg / 2 : reg) + 1);
                     done = true;
                 }
@@ -515,30 +558,36 @@ private:
         return count;
     }
 
-    std::optional<FpReassigned> rewrite(const std::vector<int>& places, int count)
+    std::optional<FpReassigned> rewrite(const std::vector<Place>& places, int count)
     {
         for (const Instr& in : code_) {
             uint32_t* hw = &words_[in.word];
             for (int s = 0; s < in.info.arity; ++s) {
                 if (in.value[s] < 0) continue;
                 const int at = valueOfRoot_[find(in.value[s])];
+                const Place& p = places[at];
                 uint32_t& src = hw[s + 1];
                 src = (src & ~(0x3Fu << NVFX_FP_REG_SRC_SHIFT)) |
-                      (static_cast<uint32_t>(places[at] / 4) << NVFX_FP_REG_SRC_SHIFT);
-                if (firstLane(values_[at]) != places[at] % 4)
-                    for (int l = 0; l < 4; ++l) setSwizzle(src, l, places[at] % 4);
+                      (static_cast<uint32_t>(p.reg) << NVFX_FP_REG_SRC_SHIFT);
+                if (p.same) continue;
+                for (int l = 0; l < 4; ++l) {
+                    const int had = swizzleOf(src, l);     // a lane it does not have: not needed
+                    setSwizzle(src, l, p.lane[static_cast<size_t>((values_[at].lanes & (1 << had)) ? had : firstLane(values_[at]))]);
+                }
             }
             if (!in.writes) continue;
-            const int at = valueOfRoot_[find(static_cast<int>(&in - code_.data()))];
+            const Place& p = places[valueOfRoot_[find(static_cast<int>(&in - code_.data()))]];
             hw[0] = (hw[0] & ~(0x3Fu << NVFX_FP_OP_OUT_REG_SHIFT)) |
-                    (static_cast<uint32_t>(places[at] / 4) << NVFX_FP_OP_OUT_REG_SHIFT);
-            const int from = firstLane(values_[at]), to = places[at] % 4;
-            if (from == to) continue;
-            hw[0] = (hw[0] & ~(0xFu << NVFX_FP_OP_OUTMASK_SHIFT)) | (1u << (NVFX_FP_OP_OUTMASK_SHIFT + to));
-            const int laneSources = in.info.lanes == Lanes::Componentwise ? in.info.arity
-                                  : in.info.lanes == Lanes::Divide ? 1 : 0;
-            for (int s = 0; s < laneSources; ++s)
-                setSwizzle(hw[s + 1], to, swizzleOf(hw[s + 1], from));
+                    (static_cast<uint32_t>(p.reg) << NVFX_FP_OP_OUT_REG_SHIFT);
+            if (p.same) continue;
+            int mask = 0;
+            std::array<int, 4> from{};
+            for (int l = 0; l < 4; ++l)
+                if (in.mask & (1 << l)) {
+                    mask |= 1 << p.lane[static_cast<size_t>(l)];
+                    from[static_cast<size_t>(p.lane[static_cast<size_t>(l)])] = l;
+                }
+            moveLanes(hw, in, mask, from);
         }
         FpReassigned out;
         out.registerCount = count;

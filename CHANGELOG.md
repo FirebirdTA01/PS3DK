@@ -53,6 +53,12 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: two small vectors share a register in fragment programs with many registers.**  The last
+  register step moved single numbers into free parts of registers; when a program stays above 17 registers it now
+  moves values of two and three parts as well.  20 of 1021 test programs changed; a program that keeps 36 `float2`
+  values needs 19 registers instead of 37.  Equal texture reads are also merged when that costs a register but is
+  at least 5 percent faster by the measured cost of registers.
+
 - **`rsx-cg-compiler`: fragment programs that read a texture at `uv + d * k` and `uv - d * k` are shorter.**  The
   product was kept in a register for all adds that read it; now each add takes it as one MAD when the program
   then needs no more instructions and registers.  54 of 1021 test programs changed, by up to 52 instructions.
