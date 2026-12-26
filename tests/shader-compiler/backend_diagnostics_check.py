@@ -15,18 +15,31 @@ CASES = [
     # fmod and VP atan2 are lowered now; keep the remaining authored VP and FP
     # refusal diagnostics so the first line still names the cause.
     ('vp_derivative', 'vp', 'void main(float4 p:POSITION,out float4 o:POSITION,out float4 c:COLOR) {o=p;c=ddx(p);}',
-     r'^nv40-general: screen-space derivatives are fragment-only'),
+     r'^rsx-cg-compiler: error: nv40-general: screen-space derivatives are fragment-only'),
     # A semantic-less struct member now takes an implicit TEXCOORD (measured;
     # value-checked by implicit-varying); 'semantic' keeps this message's shape.
     ('semantic', 'fp', 'struct Input {float4 shade:TEXUNIT0;}; float4 main(Input data):COLOR {return data.shade;}',
      r"unsupported input semantic.*TEXUNIT0.*entry 'main'.*input 'data.shade'.*vec4"),
+    # An array of varying matrices beside an implicit input must refuse by name
+    # (vp-varying-matrix-input), not silently bind the wrong attributes.  This
+    # refusal printed without the error: prefix until main.cpp routed it through
+    # printRefusalLine; pin the prefixed shape here.
+    ('vp_varying_matrix_input', 'vp', 'float4 main(float2x2 m[2],float4 x):POSITION{return x;}',
+     r'^rsx-cg-compiler: error: nv40-general: .*vp-varying-matrix-input.*refusing rather than reading the wrong attributes'),
 ]
 
 
 def valid(rc, has_output, log, pattern):
     lines = [line.strip() for line in log.splitlines() if line.strip()]
+    # Every stderr line must carry the greppable shape, not just the first.  A
+    # line that is a refusal banner, a diagnostic, or an IR summary is fine; a
+    # bare line that names a cause but lost its prefix is not.
     return (rc == 1 and not has_output and bool(lines)
-            and lines[0].startswith('nv40-general:')
+            and all(l.startswith('rsx-cg-compiler: error: nv40-general:')
+                    or l.startswith('NV40 ') or l.startswith('Entry point:')
+                    or l.startswith('Stage:') or l.startswith('IR functions:')
+                    for l in lines)
+            and lines[0].startswith('rsx-cg-compiler: error: nv40-general:')
             and re.search(pattern, lines[0]) is not None)
 
 
@@ -34,9 +47,9 @@ def main():
     compiler = sys.argv[1]
     # A crash, stale output or a name mentioned only after the generic banner
     # cannot stand in for a useful first diagnostic.
-    good = 'nv40-general: unsupported IR op call @fmod'
+    good = 'rsx-cg-compiler: error: nv40-general: unsupported IR op call @fmod'
     controls = [(124, False, good), (1, True, good),
-                (1, False, 'nv40-general: refusing to emit - the program did not lower completely\n' + good)]
+                (1, False, 'rsx-cg-compiler: error: nv40-general: refusing to emit - the program did not lower completely\n' + good)]
     for args in controls:
         assert not valid(*args, r'unsupported IR op call.*@fmod')
     assert valid(1, False, good, r'unsupported IR op call.*@fmod')
