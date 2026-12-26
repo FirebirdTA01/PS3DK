@@ -180,7 +180,12 @@ std::string Preprocessor::process(const std::string& source, const std::string& 
 			processDirective(trimmedLine, output, logicalFile, logicalLine);
 			if (isMarker && active)
 			{
-				logicalLine = markerLine;
+				// A marker WITH a file name names the line of the text that
+				// follows it (the C rule).  A marker WITHOUT one names the line
+				// of the directive itself on the established compiler, so the
+				// next line is one less than the marker says - `#line 7` gives
+				// __LINE__ 6 on the next line.  Match it.
+				logicalLine = markerFile.empty() ? markerLine - 1 : markerLine;
 				if (!markerFile.empty())
 					logicalFile = markerFile;
 				splicedIndex++;
