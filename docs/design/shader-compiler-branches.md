@@ -215,6 +215,12 @@ A uniform condition is the best case for a branch because no group is ever cut;
 if the measurement confirms that, we write blocks there although the established
 compiler does not.
 
+The switch is the environment variable `RSX_FP_IF`: 0 or not set is off, 1 is on,
+2 is force.  Turn it on to measure, or for a program that spends most of its time
+in a branch that whole areas of the picture do not take; compare the frame time on
+the console, since a program with blocks is longer.  `RSX_FP_IF_REPORT=1` prints
+how many blocks were formed and both sizes.  Force is for the tests.
+
 **Choosing the version.** The complete best program without blocks is always
 kept and is the answer when no block pays. Two trials in `main.cpp` (the
 simplification and the merging of texture reads) compare finished programs by
