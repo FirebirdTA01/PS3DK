@@ -36,11 +36,11 @@ The version stamped into builds is generated from the most recent
   1767 test programs change, from 678 registers to 591 together.  All 35 give the same values.  The
   time on the PS3 is not measured yet.
 - **`rsx-cg-compiler`: more operations that do nothing are removed by default.**  The compiler now also
-  builds a fragment program as with `--simplify-all`, and takes that build when it is at least 4 percent
-  shorter in estimated time, saves more than one instruction and has more than 8 cycles for each texture
-  read.  20 of 1767 test programs change, from 7627 instructions to 6974 together, most of them
-  upscalers.  15 give the same values, 5 differ in the last digit of a 32-bit float.  `--simplify-all`
-  still takes that build always.
+  builds a fragment program as with `--simplify-all`, and takes that build when its estimated time is
+  at least 4 percent lower (10 percent when more of its instructions read several registers), it saves
+  more than one instruction and it has more than 8 cycles for each texture read.  20 of 1767 test
+  programs change, from 7627 instructions to 6974 together, most of them upscalers.  All 20 give the
+  same values.  `--simplify-all` still takes that build always.
 
 - **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays
   were missing from the parameter list of a vertex program, and `a[1]` or `s.x` were flat names that

@@ -887,10 +887,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     }
     if (simplifyTrial)
     {
-        const auto time = [](const nv40::FpAttributes& a) {
-            return static_cast<uint64_t>(a.instructionCount) * nv40::fpRegisterTime(a.registerCount);
-        };
-        if (!irModule || !ucode.ok || time(fpAttrs) + 1000 >= time(unsimplified->fpAttrs) ||
+        if (!irModule || !ucode.ok || fpAttrs.instructionCount + 1 >= unsimplified->fpAttrs.instructionCount ||
             !nv40::fragmentWorthIt(unsimplified->ucode, unsimplified->fpAttrs, ucode, fpAttrs))
         {
             irModule = std::move(unsimplified->irModule);

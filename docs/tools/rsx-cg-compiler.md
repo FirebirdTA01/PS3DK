@@ -200,9 +200,10 @@ lowest estimated time. In a set of 1020 fragment programs the option changed
 202; for the others both builds are the same file, and there is nothing to
 measure.
 
-Without the option the compiler takes that build by itself when it is at least
-4 percent shorter in estimated time, saves more than one instruction and has
-more than 8 cycles for each texture read. For such a program the option changes
+Without the option the compiler takes that build by itself when its estimated
+time is at least 4 percent lower (10 percent when more of its instructions read
+several registers), it saves more than one instruction and it has more than 8
+cycles for each texture read. For such a program the option changes
 nothing. The table below is older than this rule: its "default" never had it.
 
 Measured on a PS3 on 2026-12-16: 199 of these 202 programs, each drawn over
