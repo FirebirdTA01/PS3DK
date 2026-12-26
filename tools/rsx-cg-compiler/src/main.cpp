@@ -858,6 +858,24 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     break;
     }
 
+    // Real IF blocks: once more for the program that won, since the choices
+    // above compare lengths and a program with a block is longer.
+    if (stage == ShaderStage::Fragment && ctx.compileOpts.ifBlocks != 0 && irModule && ucode.ok)
+    {
+        nv40::FpEmitResult r = nv40::emitFragmentProgramWithBlocks(*irModule, ctx.entryName, ctx.compileOpts);
+        if (std::getenv("RSX_FP_IF_REPORT") != nullptr)
+            std::fprintf(stderr, "if blocks: %d%s%s, %u instructions and %u registers against %u and %u\n", r.ifBlocks,
+                         r.ucode.ok || r.ifBlocks == 0 ? "" : ", not built: ",
+                         r.ucode.ok || r.ifBlocks == 0 || r.ucode.diagnostics.empty() ? "" : r.ucode.diagnostics.front().c_str(),
+                         unsigned(r.attrs.instructionCount), unsigned(r.attrs.registerCount),
+                         unsigned(fpAttrs.instructionCount), unsigned(fpAttrs.registerCount));
+        if (r.ucode.ok)
+        {
+            ucode   = std::move(r.ucode);
+            fpAttrs = r.attrs;
+        }
+    }
+
     if (flags.dumpIr)
     {
         std::cout << "-- IR -----------------------------------------------------------\n";
