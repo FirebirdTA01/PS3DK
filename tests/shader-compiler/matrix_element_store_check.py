@@ -32,6 +32,14 @@ WRITTEN = [
     (M + "if(a.x>2)m[0].y=b.x;else m[1].y=b.y;" + R, [1, 2, 3, 6]),
     (M + "for(int k=0;k<2;k++)m[k].x=b.x+k;" + R, [5, 2, 6, 4]),
     (M + "for(int k=0;k<2;k++)m._m11+=b.x;" + R, [1, 2, 3, 14]),
+    # A component of the selected elements; such a write must not get lost.
+    (M + "m._m00_m01.x=b.x;" + R, [5, 2, 3, 4]),
+    (M + "m._m00_m11_m10.zx=b.xy;" + R, [6, 2, 5, 4]),
+    (M + "m._m00_m11[1]=b.x;" + R, [1, 2, 3, 5]),
+    (M + "m[0].yx.x=b.x;" + R, [1, 5, 3, 4]),
+    (M + "m._m00_m01.x+=b.x;m._m10_m01.y++;" + R, [6, 3, 3, 4]),
+    (M + "S(m._m00_m11.y,b.x);" + R, [1, 2, 3, 10]),
+    (M + "I(m._m00_m11_m10.zx);" + R, [2, 2, 4, 4]),
     (M + "S(m._m01,b.x);" + R, [1, 10, 3, 4]),
     (M + "S(m[1].x,b.x);" + R, [1, 2, 10, 4]),
     (M + "I(m._m01_m10);" + R, [1, 3, 4, 4]),
@@ -102,7 +110,11 @@ def random_program(rng, branches=False):
                                                                          else LANES[c] for c in lanes)))
         else:
             places = rng.sample(everywhere, rng.randint(1, min(4, len(everywhere))))
-            store(places, selector(places))
+            target = selector(places)
+            if rng.random() < 0.3:
+                part = rng.sample(range(len(places)), rng.randint(1, len(places)))
+                places, target = [places[i] for i in part], target + "." + "".join(LANES[i] for i in part)
+            store(places, target)
     for place in everywhere:
         if place not in kept:
             store([place], rng.choice(["m[%d][%d]" % place, selector([place]), "m[%d].%s" % (place[0], LANES[place[1]])]))

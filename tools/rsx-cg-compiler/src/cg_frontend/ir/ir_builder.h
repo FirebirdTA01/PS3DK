@@ -362,6 +362,7 @@ private:
     bool aliasesUniformArray(const ExprNode* array) const;
     std::string uniformMemberArray(ExprNode* array);
     bool storeMatrixElements(ExprNode* target, IRValueID value);
+    bool matrixElements(ExprNode* target, ExprNode*& matrix, std::vector<std::pair<int, int>>& elements);
     IRValueID constructedLane(IRValueID vector, int lane, const IRTypeInfo& laneType) const;
     bool isMatrixRow(ExprNode* expr);
     bool holdsUnwritten(IRValueID value) const;

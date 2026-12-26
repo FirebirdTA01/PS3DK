@@ -14265,6 +14265,23 @@ static bool exprHasSideEffects(const ExprNode* e)
     }
 }
 
+// Whether an expression goes through a matrix selector: m._m00_m01.x
+static bool usesMatrixSelector(const ExprNode* expr)
+{
+    for (;;)
+    {
+        if (expr->kind == ExprKind::Index)
+            expr = static_cast<const IndexExpr*>(expr)->array.get();
+        else if (expr->kind == ExprKind::MemberAccess)
+        {
+            if (static_cast<const MemberAccessExpr*>(expr)->isMatrixSwizzle) return true;
+            expr = static_cast<const MemberAccessExpr*>(expr)->object.get();
+        }
+        else
+            return false;
+    }
+}
+
 IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const ExprNode* from)
 {
     if (value == InvalidIRValue || value != elementStore_) value = coerceAssignmentValue(target, value, from);
@@ -14298,7 +14315,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
     }
 
     // Handle struct member assignment
-    if (target->kind == ExprKind::MemberAccess && static_cast<MemberAccessExpr*>(target)->isMatrixSwizzle)
+    if (usesMatrixSelector(target))
     {
         if (!storeMatrixElements(target, value))
             error(target->loc, "store to these matrix elements is not supported (matrix-element-store); refusing");
@@ -14856,6 +14873,53 @@ IRValueID IRBuilder::constructedLane(IRValueID vector, int lane, const IRTypeInf
     return InvalidIRValue;
 }
 
+// The matrix and the elements of it that an expression names, in its order:
+// m[1], m[1].yx, m[1][2], m._m01_m10 and any swizzle or index of these.  False
+// for anything else and for an index that is not known.
+bool IRBuilder::matrixElements(ExprNode* target, ExprNode*& matrix, std::vector<std::pair<int, int>>& elements)
+{
+    if (target->kind == ExprKind::MemberAccess)
+    {
+        auto* member = static_cast<MemberAccessExpr*>(target);
+        if (member->isMatrixSwizzle)
+        {
+            matrix = member->object.get();
+            for (const auto& element : member->matrixSwizzle)
+                elements.emplace_back(static_cast<int>(element.first), static_cast<int>(element.second));
+            return true;
+        }
+        std::vector<std::pair<int, int>> whole;
+        if (!member->isSwizzle || !matrixElements(member->object.get(), matrix, whole)) return false;
+        for (int i = 0; i < member->swizzleLength; ++i)
+        {
+            const size_t lane = static_cast<size_t>(member->swizzleIndices[i]);
+            if (lane >= whole.size()) return false;
+            elements.push_back(whole[lane]);
+        }
+        return true;
+    }
+    if (target->kind != ExprKind::Index) return false;
+    auto* index = static_cast<IndexExpr*>(target);
+    ExprNode* array = index->array.get();
+    const IRTypeInfo type = getExprType(array);
+    std::vector<std::pair<int, int>> whole;
+    const bool row = type.isMatrix() && !type.isArray();
+    if (!row && !matrixElements(array, matrix, whole)) return false;
+    int32_t at = 0;
+    if (exprHasSideEffects(index->index.get()) ||
+        !extractIntScalar(*currentFunction_, buildExpr(index->index.get()), at) || at < 0) return false;
+    if (!row)
+    {
+        if (static_cast<size_t>(at) >= whole.size()) return false;
+        elements.push_back(whole[static_cast<size_t>(at)]);
+        return true;
+    }
+    if (at >= type.matrixRows) return false;
+    matrix = array;
+    for (int c = 0; c < type.matrixCols; ++c) elements.emplace_back(static_cast<int>(at), c);
+    return true;
+}
+
 // A store to single elements of a matrix: m[1][2], m[1].yx, m._m01_m10.  The rows
 // that it touches are rebuilt from their elements and the matrix is assigned as a
 // whole.  Elements known from an earlier store are taken over directly, so a new
@@ -14865,43 +14929,10 @@ bool IRBuilder::storeMatrixElements(ExprNode* target, IRValueID value)
 {
     ExprNode* object = nullptr;
     std::vector<std::pair<int, int>> elements;
-    if (target->kind == ExprKind::MemberAccess && static_cast<MemberAccessExpr*>(target)->isMatrixSwizzle)
-    {
-        auto* selector = static_cast<MemberAccessExpr*>(target);
-        object = selector->object.get();
-        for (const auto& element : selector->matrixSwizzle)
-            elements.emplace_back(static_cast<int>(element.first), static_cast<int>(element.second));
-    }
-    else
-    {
-        ExprNode* row = nullptr;
-        ExprNode* lane = nullptr;
-        if (target->kind == ExprKind::Index)
-        {
-            row = static_cast<IndexExpr*>(target)->array.get();
-            lane = static_cast<IndexExpr*>(target)->index.get();
-        }
-        else if (target->kind == ExprKind::MemberAccess && static_cast<MemberAccessExpr*>(target)->isSwizzle)
-            row = static_cast<MemberAccessExpr*>(target)->object.get();
-        if (!row || row->kind != ExprKind::Index) return false;
-        object = static_cast<IndexExpr*>(row)->array.get();
-        ExprNode* rowIndex = static_cast<IndexExpr*>(row)->index.get();
-        const IRTypeInfo type = getExprType(object);
-        if (!type.isMatrix() || type.isArray() || exprHasSideEffects(rowIndex) ||
-            (lane && exprHasSideEffects(lane))) return false;
-        int32_t r = 0, c = 0;
-        if (!extractIntScalar(*currentFunction_, buildExpr(rowIndex), r)) return false;
-        if (lane)
-        {
-            if (!extractIntScalar(*currentFunction_, buildExpr(lane), c)) return false;
-            elements.emplace_back(r, c);
-        }
-        else
-        {
-            const auto* swizzle = static_cast<MemberAccessExpr*>(target);
-            for (int i = 0; i < swizzle->swizzleLength; ++i) elements.emplace_back(r, swizzle->swizzleIndices[i]);
-        }
-    }
+    // A whole row is assigned as one part of the matrix, not by elements.
+    if (target->kind == ExprKind::Index && getExprType(static_cast<IndexExpr*>(target)->array.get()).isMatrix())
+        return false;
+    if (!matrixElements(target, object, elements)) return false;
     const IRTypeInfo matrixType = getExprType(object);
     if (!matrixType.isMatrix() || matrixType.isArray() || matrixType.matrixCols < 2 || exprHasSideEffects(object))
         return false;
