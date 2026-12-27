@@ -465,10 +465,16 @@ void Parser::moveStructDefinitions()
                     is(k - 1, TokenType::DOT) || (k < hidden && !is(k - 1, TokenType::KW_STRUCT))) continue;
                 // A semantic; behind the ':' of `c ? x : V(..)` it is the struct.
                 if (is(k - 1, TokenType::COLON) && !is(k + 1, TokenType::LPAREN)) continue;
+                // Qualifiers can stand behind the type, float4 uniform V, and the
+                // type can be a definition: struct I { .. } V.
+                size_t type = k - 1;
+                while (type > i && isIn(type, {TokenType::KW_CONST, TokenType::KW_STATIC, TokenType::KW_UNIFORM,
+                                               TokenType::KW_EXTERN, TokenType::KW_INLINE, TokenType::KW_IN,
+                                               TokenType::KW_OUT, TokenType::KW_INOUT})) --type;
                 const bool declared = isIn(k + 1, {TokenType::SEMICOLON, TokenType::COMMA, TokenType::OP_ASSIGN,
                                                    TokenType::LBRACKET, TokenType::COLON}) &&
-                    (isIn(k - 1, {TokenType::IDENTIFIER, TokenType::COMMA, TokenType::KW_CONST, TokenType::KW_STATIC}) ||
-                     k - 1 == i || typeNames.count(tokens[k - 1].lexeme));
+                    (isIn(type, {TokenType::IDENTIFIER, TokenType::RBRACE}) || is(k - 1, TokenType::COMMA) ||
+                     typeNames.count(tokens[type].lexeme));
                 if (!declared)
                 {
                     tokens[k].lexeme = tag.lexeme;
@@ -1569,6 +1575,10 @@ std::unique_ptr<StructDecl> Parser::parseStructBody()
 
     consume(TokenType::LBRACE, "Expected '{' after struct name");
 
+    // One set for the whole body: `float4 p; float4 p;` are two member
+    // statements, and the second one is the fault.
+    std::set<std::string> memberNames;
+
     while (!check(TokenType::RBRACE) && !isAtEnd())
     {
         // A member may lead with a storage/interface qualifier.  The
@@ -1615,8 +1625,12 @@ std::unique_ptr<StructDecl> Parser::parseStructBody()
             }
 
             StructField field;
-            field.name = advance().lexeme;
+            const Token& nameToken = advance();
+            field.name = withSourceNames(nameToken.lexeme);  // never a tag that moveStructDefinitions renamed
             field.type = type;
+            // Two members of one name in a struct are refused (C1002 there).
+            if (!memberNames.insert(field.name).second)
+                error(tokenLocation(nameToken), "the name '" + field.name + "' is already defined");
             // On a member `uniform` decides where the value comes from, also
             // next to const or static.
             field.storage = qualifiers_.isUniform ? StorageQualifier::Uniform : memberStorage;
