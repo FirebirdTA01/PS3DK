@@ -1403,7 +1403,9 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
     if (expr->op == BinaryOp::Comma)
         return rightType;
 
-    if (expr->op != BinaryOp::Assign && !TypeOperations::isLogicalOp(expr->op))
+    // The count of a shift does not change the left side: 2049 << 1h is 4098.
+    if (expr->op != BinaryOp::Assign && !TypeOperations::isLogicalOp(expr->op) &&
+        !TypeOperations::isBitwiseOp(expr->op))
     {
         const bool divides = expr->op == BinaryOp::Div || expr->op == BinaryOp::DivAssign;
         takeTypeOf(leftType, expr->right, rightType, divides);

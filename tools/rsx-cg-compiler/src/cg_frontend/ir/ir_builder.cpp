@@ -704,9 +704,12 @@ bool foldBinaryScalar(BinaryOp op, const ConstEvalScalar& a, const ConstEvalScal
     if (TypeOperations::isBitwiseOp(op))
     {
         const bool shift = op == BinaryOp::ShiftLeft || op == BinaryOp::ShiftRight;
-        if (a.kind == K::Float || b.kind == K::Float || (shift && a.kind == K::Bool)) return false;
+        if (a.kind == K::Float || (b.kind == K::Float && !shift) || (shift && a.kind == K::Bool)) return false;
         const bool isUnsigned = a.kind == K::UInt || (b.kind == K::UInt && !shift);
-        const auto bits = foldBits(op, a.asInt64(), b.asInt64(), isUnsigned);
+        // 3 << 1.9 shifts by 1.
+        ConstEvalScalar count = b;
+        if (b.kind == K::Float && !convertScalar(b, BaseType::Int, count)) return false;
+        const auto bits = foldBits(op, a.asInt64(), count.asInt64(), isUnsigned);
         if (!bits) return false;
         out = isUnsigned ? ConstEvalScalar::fromUInt(static_cast<uint64_t>(*bits)) : ConstEvalScalar::fromInt(*bits);
         // true ^ true is a bool.
@@ -1007,11 +1010,23 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
             ConstEvalScalar a = l[l.size() == 1 ? 0 : i];
             ConstEvalScalar c = r[r.size() == 1 ? 0 : i];
             ConstEvalScalar v;
+            // An unsigned short or char counts as an int next to an int:
+            // (-8 | (unsigned short)0) >> 1 is -4.
+            const auto promote = [](const ExprNode* side, ConstEvalScalar& number) {
+                if (number.kind == ConstEvalScalar::Kind::UInt && side->resolvedType && isSmallInteger(side->resolvedType->baseType))
+                    number = ConstEvalScalar::fromInt(number.asInt64());
+            };
+            promote(b->left.get(), a);
+            promote(b->right.get(), c);
             const bool narrow = isNarrowExpr(e);
             const BaseType type = narrow ? e->resolvedType->baseType : BaseType::Fixed;
             if ((narrow || comparesAsFixed(b)) && !(convertScalar(ConstEvalScalar(a), type, a) &&
                            convertScalar(ConstEvalScalar(c), type, c))) return false;
             if (!foldBinaryScalar(b->op, a, c, v)) return false;
+            // Two shorts give a short, and so does a shifted one: (short)16384 << 1
+            // is -32768.
+            if (e->resolvedType && isSmallInteger(e->resolvedType->baseType) &&
+                !convertScalar(ConstEvalScalar(v), e->resolvedType->baseType, v)) return false;
             // A division by 0 keeps its infinity.
             if (narrow && std::isfinite(v.asDouble())) convertScalar(ConstEvalScalar(v), type, v);
             out.push_back(v);
@@ -1116,7 +1131,7 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
                 context.validated.insert(decl);
             }
         }
-        const IRType bt = g->type.baseType;
+        const IRType bt = g->type.isVector() || g->type.isMatrix() ? g->type.elementType : g->type.baseType;
         const bool useInts = !g->initialIntValues.empty() &&
                              (bt == IRType::Int32 || bt == IRType::UInt32 || bt == IRType::Bool);
         if (useInts)
@@ -8798,7 +8813,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
     if (shortCircuit)
         --shortCircuitRhsDepth_;
 
-    if (!logical)
+    if (!logical && !TypeOperations::isBitwiseOp(expr->op))
     {
         leftValue = knownToNarrow(expr->left.get(), expr->right.get(), leftValue);
         rightValue = knownToNarrow(expr->right.get(), expr->left.get(), rightValue);
