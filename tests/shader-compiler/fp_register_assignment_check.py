@@ -236,6 +236,17 @@ def by_hand(compiler, work):
     print('PASS: the value check follows IF and refuses five shapes that it does not know')
 
 
+def undeclared(blob):
+    """(instruction, register, half) of every source that is no declared register, or one from 48 on"""
+    declared, bad = counts(blob)[1], []
+    for i, (w, _, _) in enumerate(V.program(blob)):
+        for q in w[1:1 + V.arity((w[0] >> 24) & 63)] if not w[2] >> 31 else ():
+            reg, half = (q >> 2) & 63, bool(q & 256)
+            if q & 3 == 0 and (reg >= 48 or (reg // 2 if half else reg) >= declared):
+                bad.append((i, reg, half))
+    return bad
+
+
 def over_the_limit(compiler, work, n=56):
     """`n` float2 values that live together: more registers than there are in the
     first assignment, which gives each value one, and few after the last step."""
@@ -263,6 +274,34 @@ def over_the_limit(compiler, work, n=56):
             want = [w * a + b for w, a, b in zip(want, value[i], value[(i * 7 + 3) % n])]
         got = fp_eval.evaluate(blob, {'TEX0': list(t), 'TEX1': list(u)})
         assert all(abs(got[k] - want[(0, 1, 1, 0)[k]]) < 1e-5 * (1 + abs(got[k])) for k in range(4)), (got, want)
+    # Coordinates that nothing ever set have no register: refused, with few
+    # values and with many, instead of naming one the program does not declare.
+    few = HEAD + 'return t; }'
+    for body in (few, text):
+        src.write_text(body.replace('float4 u : TEXCOORD1)', 'float4 u : TEXCOORD1, uniform sampler2D s)')
+                           .replace(': COLOR { ', ': COLOR { float4 c; c.x = t.x; ')
+                           .replace('; }', ' + tex2D(s, c.zw); }'), encoding='utf-8')
+        out.unlink(missing_ok=True)
+        done = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
+                              capture_output=True, text=True, timeout=120, env=env)
+        assert done.returncode == 1 and not out.exists() and 'fp-unwritten-source' in done.stderr, \
+            'coordinates nothing wrote: %d %s' % (done.returncode, done.stderr[-300:])
+    # The same with a part that is written and read: the value has a register, and
+    # the last step may not leave the read of the other part at its old number.
+    # Refused, or every register the program names is one it declares.
+    v = ''.join('float2 s%d = t.xy * %d.0 + u.zw; ' % (i, i + 1 if i % 4 < 2 else -i - 1) for i in range(53))
+    v += 'float2 r = 0; ' + ''.join('r += s%d; ' % i for i in range(53))
+    v += ''.join('r += s%d.yx * 0.5; ' % i for i in reversed(range(53)))
+    src.write_text(HEAD.replace('float4 u : TEXCOORD1)', 'float4 u : TEXCOORD1, uniform sampler2D s)') +
+                   'float4 c; c.xy = t.xy; float4 a = tex2D(s, c.zw); ' + v + 'return r.xyyx + a + c.xyxy; }', encoding='utf-8')
+    out.unlink(missing_ok=True)
+    done = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
+                          capture_output=True, text=True, timeout=120, env=env)
+    assert done.returncode in (0, 1) and (done.returncode == 0) == out.exists(), done.stderr[-300:]
+    if out.exists():
+        assert not undeclared(out.read_bytes()), 'registers it does not declare: %s' % undeclared(out.read_bytes())[:3]
+    else:
+        assert 'register' in done.stderr, done.stderr[-300:]
     print('PASS: %d float2 that the first registers do not hold, %d registers' % (n, counts(blob)[1]))
 
 

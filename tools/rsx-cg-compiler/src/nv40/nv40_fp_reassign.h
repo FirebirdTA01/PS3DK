@@ -56,6 +56,10 @@ std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>&
 std::optional<FpWithoutCopies> removeFragmentZeroLoads(const std::vector<uint32_t>& diskWords,
                                                        const FpAttributes& attrs);
 
+// Whether every register the program reads or writes is one of the `count` it
+// declares, with a number below 48.
+bool fragmentRegistersDeclared(const std::vector<uint32_t>& diskWords, int count);
+
 // The texture reads in a finished program, each counted where it stands.
 int fragmentTextureReads(const std::vector<uint32_t>& diskWords);
 
