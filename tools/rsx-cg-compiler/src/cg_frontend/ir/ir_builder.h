@@ -268,6 +268,19 @@ private:
     // Mutable statics whose initialiser the constant evaluator could not
     // fold; built at the entry's start instead (buildFunction).
     std::vector<VarDecl*> runtimeStaticInits_;
+    // Where the start value of an element of a static array of structs is.
+    std::unordered_map<const VarDecl*, std::unique_ptr<ExprNode>*> startValueSlots_;
+    class BorrowedStartValue
+    {
+    public:
+        BorrowedStartValue(IRBuilder& builder, VarDecl& element);
+        ~BorrowedStartValue();
+        BorrowedStartValue(const BorrowedStartValue&) = delete;
+        BorrowedStartValue& operator=(const BorrowedStartValue&) = delete;
+    private:
+        VarDecl& element_;
+        std::unique_ptr<ExprNode>* slot_ = nullptr;
+    };
     std::vector<std::string> depthDecodeUniforms_;
     // Source text is the wrong boundary for short-circuit hazards:
     // a precomputed sqrt predicate is already eager, while an inlined
@@ -361,6 +374,12 @@ private:
     std::vector<std::unique_ptr<VarDecl>> unknownElements_;   // z[i] with no known i
     TypeNode* structArrayElement(TypeNode* type);
     void makeStructElements(const DeclNode* declaration, TypeNode* type);
+    void declareStaticStructArray(VarDecl& decl);
+    static std::string structElementPrefix(const std::vector<std::unique_ptr<VarDecl>>& elements);
+    IRValueID buildStartValue(VarDecl& decl);
+    std::vector<const ExprNode*> memberDefaults(const ExprNode* value, const std::vector<StructField>& members,
+                                                const std::string& name);
+    void setUniformDefault(IRGlobal& global, TypeNode* type, const ExprNode* value);
     void declareStructElements(const DeclNode* declaration, TypeNode* type, ExprNode* initializer);
     std::vector<std::unique_ptr<VarDecl>>* structElementsOf(const ExprNode* expr);
     std::unique_ptr<ExprNode> structElementName(VarDecl* element, const SourceLocation& loc);

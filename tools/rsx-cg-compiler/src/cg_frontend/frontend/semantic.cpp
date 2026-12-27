@@ -2326,8 +2326,8 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
         return failed ? CgType::Error() : constructedType;
     }
 
-    // A local array of structs: one struct for each element.
-    if (constructedType.isArray() && constructedType.elementType().isStruct() && currentFunction_)
+    // An array of structs: one struct for each element.
+    if (constructedType.isArray() && constructedType.elementType().isStruct())
     {
         const CgType element = constructedType.elementType();
         bool failed = static_cast<int>(expr->arguments.size()) != constructedType.arraySize();

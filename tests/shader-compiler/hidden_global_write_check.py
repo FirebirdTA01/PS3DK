@@ -17,6 +17,7 @@ KINDS = {
     "array": ("static float4 %s[2]={V,V};", "%s[0]"),
     "struct": ("static P %s={V,0};", "%s.p"),
     "struct array": ("static S %s={{V,V},0};", "%s.q[0]"),
+    "array of structs": ("static P %s[2]={{V,0},{V,0}};", "%s[1].p"),
 }
 
 
