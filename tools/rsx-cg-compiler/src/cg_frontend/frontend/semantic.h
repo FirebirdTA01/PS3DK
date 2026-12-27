@@ -335,6 +335,7 @@ private:
     void validateVertexShader();
     void validateFragmentShader();
     void collectShaderIO(FunctionDecl* entryPoint);
+    void checkEntrySemantics(FunctionDecl* entryPoint);
 };
 
 // ============================================================================
