@@ -746,6 +746,11 @@ public:
     // program, not only in one that is over the register budget.
     void setPackScalarsAlways(bool always) { packScalarsAlways_ = always; }
     void setKeepLoweredOrder(bool keep) { keepLoweredOrder_ = keep; }
+    void setRematerialize(bool remat) { rematerialize_ = remat; }
+    // Set by run() when rematerializeFragmentValues found a value to
+    // recompute: a build with setRematerialize(true) may then emit fewer
+    // registers.
+    bool rematerializeAvailable() const { return rematerializeAvailable_; }
     // Order the fragment program so that few values are live at once
     // (orderForFewLive) instead of by latency.
     void setOrderForFewLive(bool few, bool keepReads)
@@ -804,6 +809,7 @@ public:
         legalizeInputOperands();
         renumberSourceIndices();
         applyOrderingPass();
+        rematerializeFragmentValues();
         foldVertexHomogeneousDots();
         writeVertexOutputsDirectly();
         shareFragmentSelectConditions();
@@ -2351,6 +2357,125 @@ private:
         }
 
         program_.instrs = std::move(ordered);
+    }
+
+    // FRAGMENT, straight-line programs: recompute a cheap value next to a
+    // distant read instead of keeping it live across the gap.  Common
+    // subexpression elimination shares a value between every place the
+    // source computes it, so one computed early and read again much later
+    // occupies a register the whole way: two blurs over the same tap
+    // coordinates kept every coordinate of the first blur live until the
+    // second one read it (an SDK motion-blur post effect).
+    //
+    // A value qualifies when it has one definition, by a MOV/ADD/MUL/MAD
+    // with no condition-code write, predicate or register pin, and every
+    // temp it reads has one definition and is still read at or after the
+    // later use - so the copy extends no other value's life.  A read more
+    // than kRematGap instructions after the previous read of the value gets
+    // a fresh copy of the definition just before it.
+    //
+    // The pass only reports what it would do unless rematerialize_ is set:
+    // lowerFragmentProgramGeneral builds the program both ways and keeps
+    // the copy only where it emits no more registers and no more
+    // instructions.
+    void rematerializeFragmentValues()
+    {
+        if (profile_ != GeneralProfile::Fragment || program_.loweringFailed)
+            return;
+        auto& instrs = program_.instrs;
+        for (const VInstr& vi : instrs)
+            if (vi.op == VOp::LoopBegin || vi.op == VOp::LoopEnd || vi.op == VOp::Brk)
+                return;
+        static constexpr size_t kRematGap = 8;
+        // Ordered: copies are numbered and inserted in this map's order, and
+        // the output must not depend on the standard library's hashing.
+        std::map<int, int> defCount;
+        std::unordered_map<int, size_t> defAt, lastUse;
+        std::unordered_map<int, std::vector<size_t>> uses;
+        for (size_t i = 0; i < instrs.size(); ++i) {
+            const VInstr& vi = instrs[i];
+            for (const VSrc& src : vi.srcs)
+                if (src.kind == VSrcKind::Temp) {
+                    auto& u = uses[src.index];
+                    if (u.empty() || u.back() != i)
+                        u.push_back(i);
+                    lastUse[src.index] = i;
+                }
+            if (!vi.dst.none && !vi.dst.output && !vi.dst.address) {
+                ++defCount[vi.dst.index];
+                defAt[vi.dst.index] = i;
+            }
+        }
+        const auto cheap = [&](const VInstr& d) {
+            if (d.op != VOp::Mov && d.op != VOp::Add && d.op != VOp::Mul && d.op != VOp::Mad)
+                return false;
+            return !d.ccUpdate && d.predicate == 0 && !d.dst.outputPin &&
+                   d.dst.preferredPhys < 0 && !d.stubCoIssuePartner &&
+                   !d.stubFenceBefore && !d.stubFenceBrBefore;
+        };
+        // (position to insert before, vreg it replaces, new vreg) per copy,
+        // and the rewrite of each read that moves to a copy.
+        std::map<size_t, std::vector<std::pair<int, int>>> copiesBefore;
+        std::map<std::pair<size_t, int>, int> rewrite;
+        for (const auto& [v, count] : defCount) {
+            if (count != 1)
+                continue;
+            const auto useIt = uses.find(v);
+            if (useIt == uses.end() || useIt->second.size() < 2)
+                continue;
+            const size_t d = defAt[v];
+            const VInstr& def = instrs[d];
+            if (!cheap(def))
+                continue;
+            int current = v;
+            size_t prev = d;
+            for (size_t u : useIt->second) {
+                if (u <= d)
+                    continue;
+                bool ok = u - prev > kRematGap;
+                for (const VSrc& src : def.srcs) {
+                    if (!ok || src.kind != VSrcKind::Temp)
+                        continue;
+                    const auto c = defCount.find(src.index);
+                    const auto l = lastUse.find(src.index);
+                    ok = c != defCount.end() && c->second == 1 &&
+                         l != lastUse.end() && l->second >= u;
+                }
+                if (ok) {
+                    rematerializeAvailable_ = true;
+                    if (!rematerialize_)
+                        return;
+                    current = nextVReg_++;
+                    program_.vregToFp16[current] = def.dst.fp16;
+                    copiesBefore[u].push_back({v, current});
+                }
+                if (current != v)
+                    rewrite[{u, v}] = current;
+                prev = u;
+            }
+        }
+        if (copiesBefore.empty())
+            return;
+        std::vector<VInstr> out;
+        out.reserve(instrs.size() + rewrite.size());
+        for (size_t i = 0; i < instrs.size(); ++i) {
+            const auto c = copiesBefore.find(i);
+            if (c != copiesBefore.end())
+                for (const auto& [v, copy] : c->second) {
+                    VInstr dup = instrs[defAt[v]];
+                    dup.dst.index = copy;
+                    out.push_back(dup);
+                }
+            VInstr vi = instrs[i];
+            for (VSrc& src : vi.srcs)
+                if (src.kind == VSrcKind::Temp) {
+                    const auto r = rewrite.find({i, src.index});
+                    if (r != rewrite.end())
+                        src.index = r->second;
+                }
+            out.push_back(std::move(vi));
+        }
+        instrs = std::move(out);
     }
 
     // FP temp registers the encoding can address (the bound
@@ -13430,6 +13555,8 @@ private:
     bool orderForFewLive_ = false;
     bool keepReads_ = false;
     bool loweredOrderFewerLive_ = false;
+    bool rematerialize_ = false;
+    bool rematerializeAvailable_ = false;
     void packFragmentScalarsWhenOverBudget()
     {
         if (profile_ != GeneralProfile::Fragment) return;
@@ -16295,14 +16422,18 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                         FpAttributes* attrsOut)
 {
     const auto buildOrder = [&](bool packAlways, bool keepLowered, FpAttributes* attrs,
-                                bool* loweredFewerLive, bool fewLive = false, bool keepReads = false) {
+                                bool* loweredFewerLive, bool fewLive = false, bool keepReads = false,
+                                bool remat = false, bool* rematAvailable = nullptr) {
         GeneralBuilder builder(GeneralProfile::Fragment, entry, module);
         builder.setPackScalarsAlways(packAlways);
         builder.setKeepLoweredOrder(keepLowered);
         builder.setOrderForFewLive(fewLive, keepReads);
+        builder.setRematerialize(remat);
         VirtualProgram program = builder.run();
         if (loweredFewerLive)
             *loweredFewerLive = builder.loweredOrderFewerLive();
+        if (rematAvailable)
+            *rematAvailable = builder.rematerializeAvailable();
         UcodeOutput out = emitFragmentVirtual(program, entry, attrs);
         appendBuilderDiagnostics(program, out);
         return out;
@@ -16310,10 +16441,12 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     struct Candidate {
         UcodeOutput out;
         FpAttributes attrs;
+        bool rematAvailable = false;         // a build that recalculates values would differ
     };
     const auto make = [&](bool packAlways, bool keepLowered, bool* loweredFewerLive) {
         Candidate c;
-        c.out = buildOrder(packAlways, keepLowered, &c.attrs, loweredFewerLive);
+        c.out = buildOrder(packAlways, keepLowered, &c.attrs, loweredFewerLive, false, false, false,
+                           &c.rematAvailable);
         return c;
     };
     // Fewer registers, then fewer instructions.
@@ -16493,7 +16626,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         }
         return c;
     };
-    const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
+    const auto finishTo = [&](Candidate& chosen, const std::vector<Candidate*>& others) -> Candidate {
         const char* copies = std::getenv("RSX_FP_COPIES");
         std::vector<Candidate> second;       // the same programs, to be built without copies
         if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && !(copies && copies[0] == '0')) {
@@ -16501,7 +16634,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             for (Candidate* other : others)
                 if (other != &chosen && other->out.ok) second.push_back(*other);
         }
-        Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false));
+        Candidate* c = orderStep(registerStep(chosen, others, false));
         // First with every step.  The shortest program can miss the rule above
         // when one with fewer steps meets it: 8 instructions with one read stay
         // as they were, 9 do not.  Then the one with fewer steps is taken, with
@@ -16555,8 +16688,12 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 c->attrs.instructionCount -= static_cast<uint32_t>(r->removed);
             }
         }
-        if (attrsOut) *attrsOut = c->attrs;
-        return std::move(c->out);
+        return std::move(*c);
+    };
+    const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
+        Candidate c = finishTo(chosen, std::vector<Candidate*>(others));
+        if (attrsOut) *attrsOut = c.attrs;
+        return std::move(c.out);
     };
 
     // `c` is no worse than `bound` on either count (an unemitted bound
@@ -16640,7 +16777,45 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     Candidate* best = pick(all, {});
     if (!best)
         best = plainBest;
-    return finish(*best, {&plainSched, &plainLowered, &packedSched, &packedLowered});
+    if (opts.opt != rsx_cg::OptLevel::O4)
+        return finish(*best, {&plainSched, &plainLowered, &packedSched, &packedLowered});
+
+    // -O4: searches that cost compile time.  The program of the default level
+    // is finished first, on copies, since the steps of finishTo change the
+    // candidates they look at.  Then every build that can calculate a cheap
+    // value again next to a distant read, instead of holding it in a register
+    // (rematerializeFragmentValues), is built and finished the same way.  Such
+    // a build may be longer: it is taken only when its estimated time
+    // (instructions times the time for its registers) is below that of the
+    // default level's program, so -O4 is never worse by that estimate.
+    // For the tests: RSX_FP_REMAT=0 leaves the search out.
+    Candidate kinds[4] = {plainSched, plainLowered, packedSched, packedLowered};
+    Candidate chosenCopy = *best;
+    Candidate result = finishTo(chosenCopy, {&kinds[0], &kinds[1], &kinds[2], &kinds[3]});
+    const char* rematSetting = std::getenv("RSX_FP_REMAT");
+    if (result.out.ok && !(rematSetting && rematSetting[0] == '0')) {
+        const Candidate* sources[4] = {&plainSched, &plainLowered, &packedSched, &packedLowered};
+        const bool packs[4] = {false, false, true, true}, lowered[4] = {false, true, false, true};
+        for (int i = 0; i < 4; ++i) {
+            if (!sources[i]->out.ok || !sources[i]->rematAvailable)
+                continue;
+            Candidate again;
+            again.out = buildOrder(packs[i], lowered[i], &again.attrs, nullptr, false, false, true, nullptr);
+            if (!again.out.ok)
+                continue;
+            Candidate finished = finishTo(again, {});
+            if (std::getenv("RSX_DUMP_ORDER") != nullptr)
+                std::fprintf(stderr, "candidate recalculated %d: registers=%d instructions=%d\n", i,
+                             static_cast<int>(finished.attrs.registerCount),
+                             static_cast<int>(finished.attrs.instructionCount));
+            if (finished.out.ok &&
+                programTime(finished.attrs.instructionCount, finished.attrs.registerCount) <
+                    programTime(result.attrs.instructionCount, result.attrs.registerCount))
+                result = std::move(finished);
+        }
+    }
+    if (attrsOut) *attrsOut = result.attrs;
+    return std::move(result.out);
 }
 
 UcodeOutput lowerVertexProgramGeneral(const IRModule& module,
