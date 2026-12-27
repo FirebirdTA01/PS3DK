@@ -170,6 +170,9 @@ The version stamped into builds is generated from the most recent
   `v.x > 16777216` could be wrong for such a number when another component of `v` was written on its own.
   Numbers that are known when the program is compiled keep all digits now; only the result is a float.
 
+- **`rsx-cg-compiler`: two members of one name in a struct are refused.**  `struct S { float4 p; float4 p; };`
+  was accepted.  It is an error now that names the member.
+
 - **`rsx-cg-compiler`: functions that return a struct.**  `S f(S s) { s.x += 1; return s; }` was refused,
   as were `return other(s);`, `return s.inner;`, a result passed on, `g(f(s))`, and `s = f(s);` for a
   struct with an array.  A result that depends on a run-time `return` in a branch is still refused.
