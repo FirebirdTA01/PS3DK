@@ -16787,7 +16787,11 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // (rematerializeFragmentValues), is built and finished the same way.  Such
     // a build may be longer: it is taken only when its estimated time
     // (instructions times the time for its registers) is below that of the
-    // default level's program, so -O4 is never worse by that estimate.
+    // default level's program, so -O4 is never worse by that estimate.  The
+    // estimate is flat up to 17 registers, where what a register costs is not
+    // settled: there a build with more registers is not taken (of 1020 test
+    // programs twelve would have been, one with 11 registers for 5 to save one
+    // instruction).
     // For the tests: RSX_FP_REMAT=0 leaves the search out.
     Candidate kinds[4] = {plainSched, plainLowered, packedSched, packedLowered};
     Candidate chosenCopy = *best;
@@ -16809,6 +16813,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                              static_cast<int>(finished.attrs.registerCount),
                              static_cast<int>(finished.attrs.instructionCount));
             if (finished.out.ok &&
+                (finished.attrs.registerCount <= result.attrs.registerCount ||
+                 registerTime(result.attrs.registerCount) > 1000) &&
                 programTime(finished.attrs.instructionCount, finished.attrs.registerCount) <
                     programTime(result.attrs.instructionCount, result.attrs.registerCount))
                 result = std::move(finished);
