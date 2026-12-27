@@ -71,7 +71,7 @@ def build(compiler, text, join, profile='sce_fp_rsx'):
 
 
 def length(blob):
-    return len(E.instructions(E.ucode_words(blob)))
+    return len(list(E.instructions(E.ucode_words(blob))))
 
 
 def main():
