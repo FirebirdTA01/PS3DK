@@ -11,6 +11,7 @@
 #include <set>
 #include <unordered_set>
 #include <functional>
+#include <utility>
 
 static bool exprHasSideEffects(const ExprNode* e);
 namespace
@@ -1324,6 +1325,12 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
             // default, blocks stay zero-filled, exactly as before.
             std::vector<float> constInit;
             std::vector<int64_t> constIntInit;
+            // A struct is its members.  The writes to a `const` one have been
+            // refused by now; what is left is a variable with a start value
+            // (static) or uniforms with defaults (not static).
+            const bool isStruct = getStructFields(varDecl->type.get()) != nullptr;
+            if (isStruct && varDecl->storage == StorageQualifier::Const)
+                varDecl->storage = varDecl->isStatic ? StorageQualifier::Static : StorageQualifier::Uniform;
             const bool isFileScopeConst =
                 varDecl->storage == StorageQualifier::Const;
             const bool isInitialisedUniform =
@@ -1342,7 +1349,11 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
             // currently materializes literals instead of a patchable default.
             // Do not newly accept builtin expressions in that context until
             // the binding path is corrected. Explicit uniforms remain allowed.
-            if (isFileScopeConst || isInitialisedUniform || isInitialisedStatic)
+            if (isStruct)
+            {
+                if (isInitialisedStatic) runtimeStaticInits_.push_back(varDecl);
+            }
+            else if (isFileScopeConst || isInitialisedUniform || isInitialisedStatic)
             {
                 if (!evaluateConstInitializerTyped(varDecl->initializer.get(),
                                                    varDecl->type.get(),
@@ -1380,8 +1391,7 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
 
             IRGlobal global;
             globalDeclarations_.insert(varDecl);
-            if (varDecl->storage == StorageQualifier::Static && !varDecl->initializer &&
-                hasPlainLeaves(varDecl->type.get()))
+            if (varDecl->storage == StorageQualifier::Static && isStruct)
                 staticStructs_[varDecl->name] = varDecl->type.get();
             global.name = varDecl->name;
             global.type = getIRType(varDecl->type.get());
@@ -1536,16 +1546,26 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                     // this the inner struct became one struct-typed global no
                     // read could use, and the program was refused.
                     const auto flatten = [&](const auto& self, const std::vector<StructField>& members,
-                                             const std::string& prefix) -> void {
-                        for (const auto& field : members)
+                                             const std::string& prefix, const ExprNode* value) -> void {
+                        const auto* values = value && value->kind == ExprKind::Constructor
+                            ? static_cast<const ConstructorExpr*>(value) : nullptr;
+                        const ExprNode* all = scalarOfStructCast(value);   // `S g = (S)0;`
+                        if (value && !all && (!values || values->arguments.size() != members.size()))
                         {
+                            error(value->loc, "the default of uniform '" + prefix + "' is not a list of its members");
+                            return;
+                        }
+                        for (size_t i = 0; i < members.size(); ++i)
+                        {
+                            const auto& field = members[i];
+                            const ExprNode* given = values ? values->arguments[i].get() : all ? value : nullptr;
                             std::string qualifiedName = prefix + "." + field.name;
                             if (field.type && field.type->baseType == BaseType::Struct &&
                                 !field.type->isArray())
                             {
                                 if (const auto* inner = getStructFields(field.type.get()))
                                 {
-                                    self(self, *inner, qualifiedName);
+                                    self(self, *inner, qualifiedName, given);
                                     continue;
                                 }
                             }
@@ -1557,12 +1577,17 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                             memberGlobal.valueId = module_->allocateGlobalId();
                             memberGlobal.storage = StorageQualifier::Uniform;
                             carrySamplerFieldBinding(memberGlobal, field);
+                            if (given && all) given = all;
+                            if (given && !evaluateConstInitializerTyped(given, field.type.get(), memberGlobal.initialValue,
+                                                                        memberGlobal.initialIntValues, module_.get(), true))
+                                error(given->loc, "the default of uniform '" + qualifiedName + "' cannot be evaluated; "
+                                                  "refusing rather than compiling it as zero");
 
                             module_->addGlobal(memberGlobal);
                             nameToValue_[qualifiedName] = memberGlobal.valueId;
                         }
                     };
-                    flatten(flatten, *fields, varDecl->name);
+                    flatten(flatten, *fields, varDecl->name, varDecl->initializer.get());
                 }
             }
             // A uniform ARRAY of structs flattens per element and member,
@@ -2489,6 +2514,15 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
         // not on the parameter.  Before this the entry function's parameter
         // was the one binding the flat map could not tell from the global.
         stashShadowedGlobal(param->name);
+        // The members of a file-scope struct are hidden with it.
+        const std::string members = param->name + ".";
+        for (auto it = nameToValue_.begin(); it != nameToValue_.end();)
+        {
+            const auto global = it->first.compare(0, members.size(), members) == 0
+                ? shadowedGlobals_.find(it->first) : shadowedGlobals_.end();
+            if (global != shadowedGlobals_.end() && global->second == it->second) it = nameToValue_.erase(it);
+            else ++it;
+        }
         // Map parameter to value
         declToValue_[param.get()] = irParam.valueId;
         nameToValue_[param->name] = irParam.valueId;
@@ -2523,6 +2557,8 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
     // Create entry block
     currentBlock_ = currentFunction_->createBlock("entry");
 
+    if (currentFunction_->isEntryPoint) bindStaticStructs();
+
     // A mutable static whose initialiser the constant evaluator cannot fold
     // (`static float g = f(0.25);`) starts at that initialiser BUILT here,
     // at program start: the established compiler folds the call (measured: a read of g
@@ -2537,8 +2573,9 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
         {
             const IRTypeInfo declared = getIRType(decl->type.get());
             const IRTypeInfo built = getExprType(decl->initializer.get());
-            if (built.baseType != declared.baseType || built.vectorSize != declared.vectorSize ||
-                built.matrixRows != declared.matrixRows || built.isArray() || declared.isArray())
+            const bool isStruct = getStructFields(decl->type.get()) != nullptr;
+            if (!isStruct && (built.baseType != declared.baseType || built.vectorSize != declared.vectorSize ||
+                built.matrixRows != declared.matrixRows || built.isArray() || declared.isArray()))
                 continue;
             // The initialiser is FILE-SCOPE code: build it with the file-scope
             // bindings, not the entry's parameters that have since shadowed
@@ -2560,7 +2597,12 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             }
             const auto fileNames = nameToValue_;
             const auto fileArrays = localArrayValues_;
-            const IRValueID value = buildExpr(decl->initializer.get());
+            // Nothing is hidden in this view.  With the entry's stash still in
+            // place, a write two calls deep went there and was lost.
+            auto entryStash = std::exchange(shadowedGlobals_, {});
+            auto entryStashArrays = std::exchange(shadowedGlobalArrays_, {});
+            const IRValueID value = isStruct ? InvalidIRValue : buildExpr(decl->initializer.get());
+            if (isStruct) buildStaticStruct(*decl);
             // A helper the initialiser calls may WRITE file-scope state, and
             // the write persists (review; measured: `g = .75` inside
             // f() of `static float y = f();` reads 0.75 afterwards - scalar,
@@ -2569,6 +2611,8 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             // carry it back, into the stash where the entry shadows it.
             const auto changedNames = nameToValue_;
             const auto changedArrays = localArrayValues_;
+            shadowedGlobals_ = std::move(entryStash);
+            shadowedGlobalArrays_ = std::move(entryStashArrays);
             nameToValue_ = entryNames;
             localArrayValues_ = entryArrays;
             for (const auto& kv : changedNames)
@@ -2764,14 +2808,6 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             }
         }
     }
-
-    // A file-scope `static` struct starts without a value.  Its members are
-    // bound here so that a component written first in a helper is kept.
-    if (currentFunction_->isEntryPoint)
-        for (const auto& [name, type] : staticStructs_)
-            if (std::none_of(decl->parameters.begin(), decl->parameters.end(),
-                             [&, &name = name](const auto& param) { return param && param->name == name; }))
-                bindUndefinedLeaves(name, type);
 
     // An `out` struct whose members are all stored as they are is a local
     // struct until the entry function ends (storeOutStructs).
@@ -6491,6 +6527,13 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
         }
         if (currentFunctionDecl_)
             retValue = narrowToScalar(currentFunctionDecl_->returnType.get(), stmt->value.get(), retValue);
+        // `return (int)a.x;` as a float4: the number is in one lane only.  A
+        // constant fills them all as it is.
+        if (const IRTypeInfo from = getExprType(stmt->value.get()), to = currentFunction_->returnType;
+            retValue != InvalidIRValue && currentFunction_->isEntryPoint && inlineStack_.empty() && from.isScalar() &&
+            (from.baseType == IRType::Int32 || from.baseType == IRType::UInt32) && to.isVector() && !to.isArray() &&
+            !dynamic_cast<IRConstant*>(currentFunction_->getValue(retValue)))
+            retValue = emitScalarVectorBroadcast(from, to, retValue, stmt->loc);
 
         // Non-struct return with a semantic on the return type itself
         // (e.g. `float4 main(...) : COLOR { return color; }`) — emit a
@@ -6904,12 +6947,108 @@ void IRBuilder::stashShadowedGlobal(const std::string& name)
     }
 }
 
+// The members of the file-scope `static` structs at the start of the program,
+// before any start value is computed: a function called for one can already
+// write a component or an element of another.  A struct that a parameter of the
+// entry function hides has its members in the stash.
+void IRBuilder::bindStaticStructs()
+{
+    for (const auto& [name, type] : staticStructs_)
+    {
+        const auto names = nameToValue_;
+        bindUndefinedLeaves(name, type);
+        const auto bound = std::exchange(nameToValue_, names);
+        for (const auto& [key, value] : bound)
+        {
+            const auto before = names.find(key);
+            if (before != names.end() && before->second == value) continue;
+            const auto hidden = shadowedGlobals_.find(key);
+            (hidden != shadowedGlobals_.end() ? hidden->second : nameToValue_[key]) = value;
+        }
+        const std::function<void(TypeNode*, const std::string&)> arrays = [&](TypeNode* of, const std::string& path) {
+            for (const auto& field : *getStructFields(of))
+            {
+                const std::string key = path + "." + field.name;
+                if (getStructFields(field.type.get()))
+                {
+                    arrays(field.type.get(), key);
+                    continue;
+                }
+                if (!field.type->isArray() || field.type->arraySize <= 0) continue;
+                const auto hidden = shadowedGlobalArrays_.find(key);
+                (hidden != shadowedGlobalArrays_.end() ? hidden->second : localArrayValues_[key])
+                    .assign(static_cast<size_t>(field.type->arraySize), InvalidIRValue);
+            }
+        };
+        arrays(type, name);
+    }
+}
+
+// `(S)0`: the scalar that every member of the struct takes.
+const ExprNode* IRBuilder::scalarOfStructCast(const ExprNode* value)
+{
+    if (!value || value->kind != ExprKind::Cast) return nullptr;
+    const auto* cast = static_cast<const CastExpr*>(value);
+    return getStructFields(cast->targetType.get()) && getExprType(cast->operand.get()).isScalar()
+        ? cast->operand.get() : nullptr;
+}
+
+// The start value of a file-scope `static` struct, in the names of the file.
+void IRBuilder::buildStaticStruct(VarDecl& decl)
+{
+    TypeNode* type = decl.type.get();
+    if (decl.initializer->kind == ExprKind::Constructor)
+    {
+        buildLocalStructInitializer(decl.name, type, decl.initializer.get());
+        return;
+    }
+    if (const ExprNode* all = scalarOfStructCast(decl.initializer.get()))
+    {
+        const std::function<bool(TypeNode*, const std::string&)> fill = [&](TypeNode* of, const std::string& path) {
+            for (const auto& field : *getStructFields(of))
+            {
+                const std::string name = path + "." + field.name;
+                if (getStructFields(field.type.get()))
+                {
+                    if (!fill(field.type.get(), name)) return false;
+                    continue;
+                }
+                std::vector<float> lanes;
+                std::vector<int64_t> intLanes;
+                if (!evaluateConstInitializerTyped(all, field.type.get(), lanes, intLanes, module_.get(), true))
+                    return false;
+                const IRValueID leaf = materialiseInitialiser(getIRType(field.type.get()), lanes, intLanes);
+                if (leaf == InvalidIRValue) return false;
+                nameToValue_[name] = leaf;
+            }
+            return true;
+        };
+        if (hasPlainLeaves(type) && fill(type, decl.name)) return;
+    }
+    const bool copied = decl.initializer->kind == ExprKind::Identifier ||
+                        decl.initializer->kind == ExprKind::MemberAccess || decl.initializer->kind == ExprKind::Call;
+    StructLeafBindings leaves;
+    if (copied && hasPlainLeaves(type) && readStructLeaves(type, decl.initializer.get(), leaves))
+    {
+        if (!hasErrors()) installStructLeaves(decl.name, type, leaves);
+        return;
+    }
+    error(decl.loc, "the value of static '" + decl.name + "' is not supported (local-struct-initializer)");
+}
+
 // A file-scope variable, or a member of one.  The members of a `uniform`
 // struct are globals themselves; those of a `static` struct are only known by
 // the struct's name, so a helper's write to one was dropped at its end.
 bool IRBuilder::isFileScopeName(const std::string& key) const
 {
     return module_->findGlobal(key) != nullptr || staticStructs_.count(key.substr(0, key.find('.'))) != 0;
+}
+
+// The same for an array, or an array member of a file-scope struct.
+bool IRBuilder::isFileScopeArray(const std::string& key) const
+{
+    const IRGlobal* global = module_->findGlobal(key);
+    return global ? global->type.isArray() : isFileScopeName(key);
 }
 
 void IRBuilder::buildDeclStmt(DeclStmt* stmt)
@@ -10696,17 +10835,21 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         }
         return false;
     };
-    for (const auto& kv : shadowedGlobals_)
+    // In the body the name is visible, so its stash entry goes as well: with it,
+    // the write of a function called from the body went there and was lost.
+    for (auto it = shadowedGlobals_.begin(); it != shadowedGlobals_.end();)
     {
-        if (calleeParamOwns(kv.first)) continue;
-        if (kv.second != InvalidIRValue) nameToValue_[kv.first] = kv.second;
-        else nameToValue_.erase(kv.first);
+        if (calleeParamOwns(it->first)) { ++it; continue; }
+        if (it->second != InvalidIRValue) nameToValue_[it->first] = it->second;
+        else nameToValue_.erase(it->first);
+        it = shadowedGlobals_.erase(it);
     }
-    for (const auto& kv : shadowedGlobalArrays_)
+    for (auto it = shadowedGlobalArrays_.begin(); it != shadowedGlobalArrays_.end();)
     {
-        if (calleeParamOwns(kv.first)) continue;
-        if (!kv.second.empty()) localArrayValues_[kv.first] = kv.second;
-        else localArrayValues_.erase(kv.first);
+        if (calleeParamOwns(it->first)) { ++it; continue; }
+        if (!it->second.empty()) localArrayValues_[it->first] = it->second;
+        else localArrayValues_.erase(it->first);
+        it = shadowedGlobalArrays_.erase(it);
     }
 
     // The nested-helper refusal that stood here ("names file-scope X while
@@ -10877,8 +11020,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     for (const auto& kv : bodyArrays)
     {
         if (calleeOwns(kv.first)) continue;
-        IRGlobal* global = module_->findGlobal(kv.first);
-        if (!global || !global->type.isArray()) continue;
+        if (!isFileScopeArray(kv.first)) continue;
         if (callerLocalArray(kv.first)) { shadowedGlobalArrays_[kv.first] = kv.second; continue; }
         localArrayValues_[kv.first] = kv.second;
     }
@@ -10897,8 +11039,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     for (const auto& kv : createdStashArrays)
     {
         if (kv.second.empty()) continue;
-        IRGlobal* global = module_->findGlobal(kv.first);
-        if (!global || !global->type.isArray()) continue;
+        if (!isFileScopeArray(kv.first)) continue;
         if (shadowedGlobalArrays_.count(kv.first)) shadowedGlobalArrays_[kv.first] = kv.second;
         else localArrayValues_[kv.first] = kv.second;
     }
@@ -12803,7 +12944,10 @@ bool IRBuilder::buildLocalStructInitializer(const std::string& destination, Type
                             type->baseType == BaseType::Fixed ||
                             type->baseType == BaseType::Int);
         };
-        if (!supportedKind(target) || !supportedKind(value->resolvedType.get()))
+        const auto isBool = [](const TypeNode* type) { return type && type->baseType == BaseType::Bool; };
+        const bool toBool = isBool(target) &&
+                            (isBool(value->resolvedType.get()) || supportedKind(value->resolvedType.get()));
+        if (!toBool && (!supportedKind(target) || !supportedKind(value->resolvedType.get())))
         {
             error(value->loc, "struct initializer numeric kind is not supported (local-struct-initializer)");
             return false;
@@ -12815,6 +12959,11 @@ bool IRBuilder::buildLocalStructInitializer(const std::string& destination, Type
         const auto t = to.isVector() || to.isMatrix() ? to.elementType : to.baseType;
         if (const IRValueID known = foldNarrowConstantConversion(target, v, value); known != v)
             v = known;
+        else if (f != t && toBool)
+        {
+            v = emitNumericToBool(from, to, v, value->loc);
+            if (v == InvalidIRValue) return false;
+        }
         else if (f != t)
         {
             IROp op;
@@ -12829,7 +12978,8 @@ bool IRBuilder::buildLocalStructInitializer(const std::string& destination, Type
                 error(value->loc, "struct initializer field conversion is not supported (local-struct-initializer)");
                 return false;
             }
-            const IRValueID folded = op == IROp::IntToFloat ? tryFoldUnaryOp(op, to, v) : InvalidIRValue;
+            const IRValueID folded = op == IROp::IntToFloat || op == IROp::FloatToInt ? tryFoldUnaryOp(op, to, v)
+                                                                                      : InvalidIRValue;
             v = folded != InvalidIRValue ? folded : emitInstruction(op, to, {v}, value->loc);
         }
         leaves.emplace_back(key, v);
@@ -13318,7 +13468,8 @@ bool IRBuilder::resolveTrackedArrayElement(IndexExpr* expr, std::string& key, in
     if (found == localArrayValues_.end() && buildsHelperAlone() && root->kind == ExprKind::Identifier)
     {
         const auto* declared = static_cast<const IdentifierExpr*>(root)->resolvedDecl;
-        if (declared && declared->kind == DeclKind::Parameter)
+        if (declared && (declared->kind == DeclKind::Parameter ||
+                         (globalDeclarations_.count(declared) && staticStructs_.count(declared->name))))
         {
             index = kUnknownElement;
             return buildExpr(expr->index.get()) != InvalidIRValue;
