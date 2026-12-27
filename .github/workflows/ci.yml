@@ -3197,6 +3197,8 @@ jobs:
         run: bash tests/shader-compiler/struct-start-value-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Constants of the short and char types
         run: bash tests/shader-compiler/small-integer-constant-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Whole numbers beyond 2^24
+        run: bash tests/shader-compiler/large-integer-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Struct definitions where a type stands
         run: bash tests/shader-compiler/struct-definition-place-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Compact containers list arrays and structs as trees

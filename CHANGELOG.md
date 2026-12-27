@@ -172,6 +172,10 @@ The version stamped into builds is generated from the most recent
   `struct { .. } g;`, a struct inside a function or inside another struct, and one for a parameter or a
   function result were refused.  A tag from a block or a struct is known only there.
 
+- **`rsx-cg-compiler`: whole numbers beyond 2^24.**  `int2(16777217, 3) * 3` lost its last digits, and
+  `v.x > 16777216` could be wrong for such a number when another component of `v` was written on its own.
+  Numbers that are known when the program is compiled keep all digits now; only the result is a float.
+
 - **`rsx-cg-compiler`: functions that return a struct.**  `S f(S s) { s.x += 1; return s; }` was refused,
   as were `return other(s);`, `return s.inner;`, a result passed on, `g(f(s))`, and `s = f(s);` for a
   struct with an array.  A result that depends on a run-time `return` in a branch is still refused.
