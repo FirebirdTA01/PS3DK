@@ -154,6 +154,7 @@ private:
 
     // Current context during analysis
     FunctionDecl* currentFunction_ = nullptr;
+    bool uniformDefault_ = false;   // in the default of a uniform
 
     // EVERY function declaration seen, in source order - prototypes INCLUDED.
     // The symbol table does not expose a name->FunctionDecl list and could not
