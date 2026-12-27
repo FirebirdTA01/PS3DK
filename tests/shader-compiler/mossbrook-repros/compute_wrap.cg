@@ -1,0 +1,30 @@
+// Member-array storage: the argument of wrap is itself a struct-returning
+// call.  `q` belongs to the call of wrap, the one that initialises it;
+// compute's result is kept under a name of its own and only wrap's parameter
+// is bound to it.  wrap swaps the elements, so a compiler that let compute
+// take `q` gives other values.
+//
+// At t = (0.75, 0.25, -0.5, 0.125): compute = { t.xy, t.zw }, q = { t.zw, t.xy }.
+struct Plan { float2 mirror[2]; };
+
+Plan compute(float4 base)
+{
+    Plan p;
+    p.mirror[0] = base.xy;
+    p.mirror[1] = base.zw;
+    return p;
+}
+
+Plan wrap(Plan c)
+{
+    Plan r;
+    r.mirror[0] = c.mirror[1];
+    r.mirror[1] = c.mirror[0];
+    return r;
+}
+
+float4 main(float4 t : TEXCOORD0) : COLOR
+{
+    Plan q = wrap(compute(t));
+    return float4(q.mirror[0], q.mirror[1]);
+}

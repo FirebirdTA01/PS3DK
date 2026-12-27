@@ -22,6 +22,7 @@
 #include "preprocessor.h"
 #include "semantic.h"
 #include "nested_arrays.h"
+#include "struct_returns.h"
 #include "ir.h"
 #include "ir_builder.h"
 #include "ir_passes.h"
@@ -396,6 +397,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         std::cout << "----------------------------------------------------------------\n";
     }
 
+    copyReturnedStructParameters(*ast, ctx.entryName);
     SemanticAnalyzer semantic(ctx.extensions.has(rsx_cg::Extension::GlslFunctions),
                               rsx_cg::enableFlag(rsx_cg::Extension::GlslFunctions));
     const ShaderStage stage =
