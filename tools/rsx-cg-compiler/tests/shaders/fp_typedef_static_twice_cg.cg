@@ -1,2 +1,2 @@
-typedef float static T;
+typedef static static float T;
 float4 main(float4 a : TEXCOORD0) : COLOR { return a; }

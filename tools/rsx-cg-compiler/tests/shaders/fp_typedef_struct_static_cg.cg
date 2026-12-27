@@ -1,0 +1,2 @@
+typedef struct Q { float x; } static T2;
+float4 main(float4 a : TEXCOORD0) : COLOR { return a; }

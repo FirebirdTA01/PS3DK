@@ -1389,6 +1389,32 @@ std::unique_ptr<DeclNode> Parser::parseTypedefDeclaration(
     SourceLocation loc = currentLocation();
     consume(TokenType::KW_TYPEDEF, "Expected 'typedef'");
 
+    // A typedef refuses only static and extern; const, uniform and inline are
+    // accepted in front of or behind the type.  A repeated static is refused on
+    // its own.  The codes noted below come from the measurement table; the
+    // wording here is ours.
+    int staticCount = 0;
+    bool storageSeen = false;
+    auto scanStorageRun = [&]() {
+        while (true)
+        {
+            if (match(TokenType::KW_STATIC))
+            {
+                staticCount++;
+                storageSeen = true;
+                lastStorageWasStatic_ = true;
+            }
+            else if (match(TokenType::KW_EXTERN))
+                storageSeen = true;
+            else if (match(TokenType::KW_CONST) || match(TokenType::KW_UNIFORM) ||
+                     match(TokenType::KW_INLINE))
+                ;
+            else
+                break;
+        }
+    };
+    scanStorageRun();
+
     // Every exit that has already reported its fault skips the rest of the
     // declaration, so the top-level loop does not read the typedef's NAME as
     // the start of a new declaration and report the same line again.
@@ -1408,12 +1434,6 @@ std::unique_ptr<DeclNode> Parser::parseTypedefDeclaration(
     //   typedef <type> Name;               any type, another alias included
     //   typedef <type> Name[N]...;         a C-style extent after the name
     //
-    // Storage class qualifiers (const/uniform/static/inline) are not valid on a
-    // typedef; the established compiler refuses with C1065 "a typedef cannot
-    // have a storage class".  The qualifier may sit before or after the type.
-    bool storageSeen = check(TokenType::KW_CONST) || check(TokenType::KW_UNIFORM) ||
-                       check(TokenType::KW_STATIC) || check(TokenType::KW_INLINE);
-
     std::shared_ptr<TypeNode> type;
     std::unique_ptr<StructDecl> body;   // the struct a tagged typedef defines
 
@@ -1446,6 +1466,8 @@ std::unique_ptr<DeclNode> Parser::parseTypedefDeclaration(
     else if (check(TokenType::KW_STRUCT))
     {
         body = parseStructBody();
+        // Qualifiers may sit between the body and the name.
+        scanStorageRun();
         if (!body)
         {
             error("Expected struct body in typedef");
@@ -1489,14 +1511,19 @@ std::unique_ptr<DeclNode> Parser::parseTypedefDeclaration(
             return skipDeclaration();
     }
 
-    // A storage qualifier may also sit after the type in a typedef.
-    if (!storageSeen)
-        storageSeen = check(TokenType::KW_CONST) || check(TokenType::KW_UNIFORM) ||
-                      check(TokenType::KW_STATIC) || check(TokenType::KW_INLINE);
+    // Qualifiers may also sit behind the type; scan them with the same rule.
+    scanStorageRun();
+
+    // A repeated storage class is refused on its own wording.
+    if (staticCount > 1)
+    {
+        error("storage class specified twice");
+        return skipDeclaration();
+    }
 
     if (storageSeen)
     {
-        error("a typedef cannot have a storage class");  // C1065
+        error("a typedef cannot have a storage class");
         return skipDeclaration();
     }
 
@@ -1655,19 +1682,6 @@ std::unique_ptr<VarDecl> Parser::parseVariableDeclaration(
     const std::string& name,
     StorageQualifier storage)
 {
-    // A local variable declared uniform is refused by the established compiler
-    // (C5056 "a local variable cannot be uniform"); uniform is a program-scope
-    // qualifier that selects a resource lane, and a local has no lane.
-    if (storage == StorageQualifier::Uniform)
-    {
-        error("a local variable cannot be uniform");  // C5056
-        while (!isAtEnd() && !check(TokenType::SEMICOLON))
-            advance();
-        if (check(TokenType::SEMICOLON))
-            advance();
-        return nullptr;
-    }
-
     auto var = std::make_unique<VarDecl>(loc, name, type);
     var->storage = storage;
     var->isStatic = lastStorageWasStatic_;
@@ -1930,48 +1944,79 @@ std::vector<std::unique_ptr<ParamDecl>> Parser::parseParameterList(bool selected
 
 StorageQualifier Parser::parseStorageQualifier(bool* sawInline)
 {
-    // `inline` carries no storage meaning and may sit before or after the
-    // storage class ("inline float f", "static inline float f").  It is
-    // swallowed on either side of the storage decision and reported through
-    // `sawInline`; whether it is legal here at all is the caller's to decide.
-    // The storage decision itself is first-match, with "static const" and
-    // "const static" both canonicalized to StorageQualifier::Const so const
-    // evaluation and immutability are preserved regardless of qualifier order.
     bool inlineSeen = false;
     lastStorageWasStatic_ = false;
+    int staticCount = 0;
+    bool uniformSeen = false;
+    bool constSeen = false;
+    bool externSeen = false;
+    StorageQualifier result = StorageQualifier::None;
+
     auto swallowInline = [&]() {
         while (match(TokenType::KW_INLINE))
             inlineSeen = true;
     };
     swallowInline();
-    StorageQualifier result = [&]() -> StorageQualifier {
+
+    // Consume all storage qualifiers in a loop; first-match determines the
+    // return value, but every token must be consumed so that combinations
+    // like "uniform const float" or "static static float" parse correctly.
+    while (true)
+    {
         if (match(TokenType::KW_UNIFORM))
-            return StorageQualifier::Uniform;
-        if (match(TokenType::KW_IN))
-            return StorageQualifier::In;
-        if (match(TokenType::KW_OUT))
-            return StorageQualifier::Out;
-        if (match(TokenType::KW_INOUT))
-            return StorageQualifier::InOut;
-        if (match(TokenType::KW_CONST))
         {
-            // Handle "const static" combination: treat as Const
-            if (match(TokenType::KW_STATIC))
-                lastStorageWasStatic_ = true;
-            return StorageQualifier::Const;
+            uniformSeen = true;
+            if (result == StorageQualifier::None)
+                result = StorageQualifier::Uniform;
         }
-        if (match(TokenType::KW_STATIC))
+        else if (match(TokenType::KW_IN))
         {
+            if (result == StorageQualifier::None)
+                result = StorageQualifier::In;
+        }
+        else if (match(TokenType::KW_OUT))
+        {
+            if (result == StorageQualifier::None)
+                result = StorageQualifier::Out;
+        }
+        else if (match(TokenType::KW_INOUT))
+        {
+            if (result == StorageQualifier::None)
+                result = StorageQualifier::InOut;
+        }
+        else if (match(TokenType::KW_CONST))
+        {
+            constSeen = true;
+            if (result == StorageQualifier::None || result == StorageQualifier::Static)
+                result = StorageQualifier::Const;
+        }
+        else if (match(TokenType::KW_STATIC))
+        {
+            staticCount++;
             lastStorageWasStatic_ = true;
-            // Handle "static const" combination: treat as Const
-            if (match(TokenType::KW_CONST))
-                return StorageQualifier::Const;
-            return StorageQualifier::Static;
+            if (result == StorageQualifier::None)
+                result = StorageQualifier::Static;
         }
-        if (match(TokenType::KW_EXTERN))
-            return StorageQualifier::Extern;
-        return StorageQualifier::None;
-    }();
+        else if (match(TokenType::KW_EXTERN))
+        {
+            externSeen = true;
+            if (result == StorageQualifier::None)
+                result = StorageQualifier::Extern;
+        }
+        else
+            break;
+    }
+
+    // Uniform is a program-scope qualifier; if it was seen at all, it wins
+    // so that the caller's local-uniform check (C5056) fires regardless of
+    // other qualifiers that may have set the result first.
+    if (uniformSeen)
+        result = StorageQualifier::Uniform;
+
+    // Repeated storage class is an error (C1062).
+    if (staticCount > 1)
+        error("storage class specified twice");  // C1062
+
     swallowInline();
     if (sawInline)
         *sawInline = inlineSeen;
@@ -1983,22 +2028,46 @@ StorageQualifier Parser::parseStorageQualifier(bool* sawInline)
 bool Parser::swallowAfterTypeQualifiers(StorageQualifier& storage)
 {
     bool inlineSeen = false;
+    // The count continues the run that parseStorageQualifier consumed before
+    // the type: `static const float static K` is one repeated storage class,
+    // not two independent ones.
+    int staticCount = lastStorageWasStatic_ ? 1 : 0;
+    bool uniformSeen = false;
     while (true)
     {
         if (match(TokenType::KW_INLINE))
             inlineSeen = true;
         else if (match(TokenType::KW_STATIC))
         {
-            if (lastStorageWasStatic_)
-                error("storage class specified twice");  // C1062
+            staticCount++;
             lastStorageWasStatic_ = true;
-            // `uniform float static k = 2;` is no parameter either (measured).
             if (storage == StorageQualifier::None || storage == StorageQualifier::Uniform)
                 storage = StorageQualifier::Static;
         }
+        else if (match(TokenType::KW_UNIFORM))
+        {
+            uniformSeen = true;
+            if (storage == StorageQualifier::None)
+                storage = StorageQualifier::Uniform;
+        }
+        else if (match(TokenType::KW_CONST))
+        {
+            if (storage == StorageQualifier::None || storage == StorageQualifier::Static)
+                storage = StorageQualifier::Const;
+        }
+        else if (match(TokenType::KW_EXTERN))
+        {
+            if (storage == StorageQualifier::None)
+                storage = StorageQualifier::Extern;
+        }
         else
-            return inlineSeen;
+            break;
     }
+    if (staticCount > 1)
+        error("storage class specified twice");
+    if (uniformSeen && storage == StorageQualifier::Uniform)
+        storage = StorageQualifier::Uniform;
+    return inlineSeen;
 }
 
 Semantic Parser::parseSemantic()
@@ -2517,17 +2586,8 @@ std::unique_ptr<StmtNode> Parser::parseExpressionOrDeclStatement()
     // Now check if this is a type name
     const bool optionalExpression = optionalType(peek().lexeme) &&
         peek(afterOptionalTypeSuffix()).type != TokenType::IDENTIFIER;
-    // A local uniform declaration: `float uniform k = ...;` is refused by the
-    // established compiler (C5056 "a local variable cannot be uniform").  The
-    // storage qualifier has been consumed by parseStorageQualifier above, so the
-    // token after it is the type name; we must recognise this shape before the
-    // general type-name check (which sees `float` as a type and tries to parse
-    // an expression).
-    if (storage == StorageQualifier::Uniform &&
-        (peek().type == TokenType::KW_FLOAT || peek().type == TokenType::KW_INT ||
-         peek().type == TokenType::KW_UINT || peek().type == TokenType::KW_HALF ||
-         peek().type == TokenType::KW_FIXED || peek().type == TokenType::KW_VOID ||
-         peek().type == TokenType::KW_BOOL))
+    // A local uniform declaration is refused (C5056) once the type is known.
+    if (storage == StorageQualifier::Uniform && (!optionalExpression && isTypeName()))
     {
         error("a local variable cannot be uniform");  // C5056
         while (!isAtEnd() && !check(TokenType::SEMICOLON))
@@ -2536,23 +2596,47 @@ std::unique_ptr<StmtNode> Parser::parseExpressionOrDeclStatement()
             advance();
         return nullptr;
     }
+    // A local extern declaration is refused on the same footing: linkage is
+    // not a local concept.  The wording is ours; the code noted below comes
+    // from the measurement table.
+    if (storage == StorageQualifier::Extern && (!optionalExpression && isTypeName()))
+    {
+        error("a local variable cannot be extern");  // C1061
+        while (!isAtEnd() && !check(TokenType::SEMICOLON))
+            advance();
+        if (check(TokenType::SEMICOLON))
+            advance();
+        return nullptr;
+    }
+
     if ((!optionalExpression && isTypeName()) || hasMatrixLayoutQualifier)
     {
         // This looks like a declaration
         auto type = parseType();
         const bool afterTypeInline = swallowAfterTypeQualifiers(storage);
+        // A storage qualifier written after the type ("float uniform k") is
+        // the same declaration as one written before it ("uniform float k"):
+        // the local-variable rules apply whichever side of the type it sits on.
+        if (storage == StorageQualifier::Uniform && type)
+        {
+            error("a local variable cannot be uniform");  // C5056
+            while (!isAtEnd() && !check(TokenType::SEMICOLON))
+                advance();
+            if (check(TokenType::SEMICOLON))
+                advance();
+            return nullptr;
+        }
+        if (storage == StorageQualifier::Extern && type)
+        {
+            error("a local variable cannot be extern");  // C1061
+            while (!isAtEnd() && !check(TokenType::SEMICOLON))
+                advance();
+            if (check(TokenType::SEMICOLON))
+                advance();
+            return nullptr;
+        }
         if (type && check(TokenType::IDENTIFIER))
         {
-            // A local variable declared uniform is refused (C5056).
-            if (storage == StorageQualifier::Uniform)
-            {
-                error("a local variable cannot be uniform");  // C5056
-                while (!isAtEnd() && !check(TokenType::SEMICOLON))
-                    advance();
-                if (check(TokenType::SEMICOLON))
-                    advance();
-                return nullptr;
-            }
             // `float inline x` is the same declaration as `inline float x`.
             if (afterTypeInline || declaredInline)
             {
