@@ -136,6 +136,15 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: an unknown semantic on the entry function is refused.**  A semantic name the
+  established compiler does not know - `SV_POSITION`, `SV_TARGET`, or any other - was accepted on `main`'s
+  parameters and result, so such a program compiled and then painted nothing the hardware could read.  It
+  is refused now with `unknown semantic '<name>' on '<name>'`, in every place of the entry function: an
+  in, out or inout parameter, the function result, and the members of a struct parameter or result, also
+  when the parameter is never read.  A uniform parameter and a helper function's parameters are not
+  refused, as on the established compiler.  The known names are per stage and compared without case and
+  without a trailing number.
+
 - **`rsx-cg-compiler`: `#line`, `# 30` and `#` alone.**  After `#line 30` without a file name an error in the
   next line named line 30, the established compiler names 29; with a file name both say 30.  `# 30` and
   `# 30 "file.cg"` are accepted as line markers, and `#` alone, `# !!` and `#(x)` are ignored instead of

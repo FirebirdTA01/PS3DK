@@ -3486,7 +3486,54 @@ void SemanticAnalyzer::validateEntryPoint()
         return;
     }
 
+    checkEntrySemantics(shaderInfo_.entryPoint);
     collectShaderIO(shaderInfo_.entryPoint);
+}
+
+// The semantic names the established compiler knows, per stage (measured:
+// 100 names, 10 places, both stages).  Compared without case and without a
+// trailing digit run, so TEXCOORD3 and texcoord are TEXCOORD.  Everything
+// else - SV_POSITION, SV_TARGET, FOO, and the stage-crossing names - is
+// unknown on the entry function and refused there.  The codes noted in the
+// measurement table come from that table; the wording below is ours.
+static const char* const kKnownFragmentSemantics[] = {
+    "POSITION", "HPOS", "COLOR", "COL", "BCOL", "DEPTH", "DEPR", "FOG",
+    "FOGC", "FOGFRAC", "FOGP", "PSIZE", "PSIZ", "TEXCOORD", "TEX", "TEXUNIT",
+    "WPOS", "FACE", "CLP", "C",
+};
+
+static const char* const kKnownVertexSemantics[] = {
+    "POSITION", "HPOS", "COLOR", "COL", "BCOL", "DIFFUSE", "SPECULAR",
+    "FOG", "FOGC", "FOGCOORD", "FOGP", "PSIZE", "PSIZ", "TEXCOORD", "TEX",
+    "TEXUNIT", "NORMAL", "TANGENT", "BINORMAL", "BLENDWEIGHT",
+    "BLENDINDICES", "TESSFACTOR", "ATTR", "WPOS", "CLP", "C",
+};
+
+// Strip a trailing run of digits: "TEXCOORD3" -> "TEXCOORD", "C0" -> "C".
+static std::string semanticBaseName(const std::string& name)
+{
+    size_t cut = name.size();
+    while (cut > 0 && std::isdigit(static_cast<unsigned char>(name[cut - 1])))
+        --cut;
+    return name.substr(0, cut);
+}
+
+static bool isKnownSemanticName(const std::string& name, ShaderStage stage)
+{
+    std::string up;
+    up.reserve(name.size());
+    for (char c : name)
+        up.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    const std::string base = semanticBaseName(up);
+    const auto& table = (stage == ShaderStage::Vertex) ? kKnownVertexSemantics
+                                                        : kKnownFragmentSemantics;
+    const size_t count = (stage == ShaderStage::Vertex)
+        ? sizeof(kKnownVertexSemantics) / sizeof(kKnownVertexSemantics[0])
+        : sizeof(kKnownFragmentSemantics) / sizeof(kKnownFragmentSemantics[0]);
+    for (size_t i = 0; i < count; ++i)
+        if (base == table[i])
+            return true;
+    return false;
 }
 
 // A struct member is a uniform when declared `uniform`, and always when it
@@ -3496,6 +3543,104 @@ void SemanticAnalyzer::validateEntryPoint()
 static bool uniformMember(const StructField& field)
 {
     return field.storage == StorageQualifier::Uniform || (field.type && field.type->isSampler());
+}
+
+// One error per unknown name on the ENTRY function: parameters (in, out,
+// inout), the function result, and the members of a struct parameter or
+// struct result.  A uniform parameter and a helper function's parameters
+// are NOT refused - those are accepted.  An unused entry parameter
+// with an unknown semantic is refused too: that is the accepted-today case.
+//
+// A uniform parameter is skipped whole, members included; a sampler member
+// is skipped as well (a sampler cannot be a varying).  A struct member is
+// walked into, so a nested struct's members are named by their full path
+// ('s.i.k'); an array parameter is walked into through its element type.
+void SemanticAnalyzer::checkEntrySemantics(FunctionDecl* entryPoint)
+{
+    if (!entryPoint)
+        return;
+
+    auto refuse = [&](const Semantic& sem, const SourceLocation& loc, const std::string& onName) {
+        if (sem.isEmpty())
+            return;
+        // `: register(CN)` is the explicit-binding syntax, not a semantic
+        // name; the parser stores the marker "register" in sem.name.
+        if (sem.name == "register")
+            return;
+        if (isKnownSemanticName(sem.name, shaderInfo_.stage))
+            return;
+        error(loc, "unknown semantic '" + sem.name + "' on '" + onName + "'");
+    };
+
+    // The members of a struct type, named by their full path from `prefix`.
+    // A member that is itself a struct is walked into; an array member is
+    // walked into through its element type.  A uniform or sampler member is
+    // skipped, samplers included.
+    std::function<void(const CgType&, const std::string&, int)> checkStructMembers =
+        [&](const CgType& structType, const std::string& prefix, int depth) {
+            if (depth > 8 || !structType.isStruct())
+                return;
+            for (const auto& field : structType.structFields())
+            {
+                if (uniformMember(field))
+                    continue;
+                CgType fieldType = resolveType(field.type.get());
+                const std::string path = prefix + "." + field.name;
+                if (fieldType.isArray())
+                {
+                    CgType element = fieldType.elementType();
+                    if (element.isStruct())
+                        checkStructMembers(element, path, depth + 1);
+                    refuse(field.semantic, SourceLocation{}, path);
+                    continue;
+                }
+                if (fieldType.isStruct())
+                {
+                    checkStructMembers(fieldType, path, depth + 1);
+                    continue;
+                }
+                refuse(field.semantic, SourceLocation{}, path);
+            }
+        };
+
+    for (const auto& param : entryPoint->parameters)
+    {
+        if (!param)
+            continue;
+        CgType paramType = resolveType(param->type.get());
+        // A uniform parameter is skipped whole, members included.  A sampler
+        // parameter is uniform domain even without the `uniform` keyword
+        // (collectShaderIO normalizes it the same way), so it is skipped too.
+        if (param->storage == StorageQualifier::Uniform || paramType.isSampler())
+            continue;
+        refuse(param->semantic, param->loc, param->name);
+
+        if (paramType.isArray())
+        {
+            // An array parameter is walked into through its element type.
+            CgType element = paramType.elementType();
+            if (element.isStruct())
+                checkStructMembers(element, param->name, 0);
+            continue;
+        }
+        if (paramType.isStruct())
+            checkStructMembers(paramType, param->name, 0);
+    }
+
+    // The function result: the established compiler names the function itself.
+    if (!entryPoint->returnSemantic.isEmpty() &&
+        !isKnownSemanticName(entryPoint->returnSemantic.name, shaderInfo_.stage))
+    {
+        error(entryPoint->loc,
+              "unknown semantic '" + entryPoint->returnSemantic.name + "' on '" +
+              entryPoint->name + "'");
+    }
+    if (entryPoint->returnType && entryPoint->returnType->baseType == BaseType::Struct)
+    {
+        CgType returnType = resolveType(entryPoint->returnType.get());
+        if (returnType.isStruct())
+            checkStructMembers(returnType, entryPoint->name, 0);
+    }
 }
 
 void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)

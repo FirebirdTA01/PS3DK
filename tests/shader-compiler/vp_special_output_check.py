@@ -73,14 +73,14 @@ def main():
     compiler = sys.argv[1]
     with tempfile.TemporaryDirectory(prefix='vp-special-', dir=os.environ.get('TMPDIR')) as tmp:
         root = Path(tmp)
-        def compile_case(name, body, refusal=False, compact=False):
+        def compile_case(name, body, refusal=False, compact=False, refusal_text=b'unsupported output semantic'):
             src, out = root/(name+'.cg'), root/(name+'.vpo')
             src.write_text(body)
             p = subprocess.run([compiler, '-p', 'sce_vp_rsx', '--emit-cgb-container' if compact else '--emit-container', str(out), str(src)],
                                capture_output=True, timeout=30)
             if refusal:
                 assert p.returncode == 1 and not out.exists(), (name, p.returncode, 'refusal/artifact')
-                assert b'unsupported output semantic' in p.stderr, (name, p.stderr)
+                assert refusal_text in p.stderr, (name, p.stderr)
                 return
             assert p.returncode == 0 and out.exists(), (name, p.returncode, p.stderr)
             return out.read_bytes()
@@ -172,7 +172,12 @@ def main():
             out, _, _, _, _ = inspect(blob,inputs,{'q':q})
             assert out[6][0] == max(q,.125), ('uniform point size',q,out)
         for sem in ['CLP6','BOGUS']:
-            compile_case('refuse_'+sem,single(sem,'p.y'),True)
+            # CLP6 is a known semantic; the back end refuses it.  BOGUS is
+            # unknown, so the front end refuses it first (measured: the
+            # established compiler refuses an unknown semantic on the entry
+            # function); expect the front-end message for that one.
+            compile_case('refuse_'+sem, single(sem,'p.y'), True,
+                        refusal_text=b'unknown semantic' if sem == 'BOGUS' else b'unsupported output semantic')
     print('vp-special-output: PASS (clip lanes, PSIZE clamp, packed outputs, named refusals)')
 
 
