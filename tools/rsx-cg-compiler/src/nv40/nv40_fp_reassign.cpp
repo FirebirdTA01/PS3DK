@@ -183,6 +183,22 @@ public:
         for (uint32_t w : disk) words_.push_back(halfswap(w));
     }
 
+    std::optional<std::pair<int, int>> pathLengths()
+    {
+        if (!decode()) return std::nullopt;
+        std::vector<std::pair<int, int>> from(code_.size() + 1, {0, 0});
+        for (size_t i = code_.size(); i-- > 0;) {
+            std::pair<int, int> next{-1, -1};
+            for (int s : code_[i].succ) {
+                if (s <= static_cast<int>(i)) continue;      // back to the start of a loop
+                const auto& n = from[static_cast<size_t>(s)];
+                next = next.first < 0 ? n : std::pair{std::min(next.first, n.first), std::max(next.second, n.second)};
+            }
+            from[i] = {std::max(next.first, 0) + 1, std::max(next.second, 0) + 1};
+        }
+        return from[0];
+    }
+
     std::optional<FpReassigned> run()
     {
         if (!decode() || !followWrites() || !followReads()) return std::nullopt;
@@ -2100,6 +2116,11 @@ int fragmentTextureReads(const std::vector<uint32_t>& diskWords)
         if (block && !branch) at += 4;
     }
     return reads;
+}
+
+std::optional<std::pair<int, int>> fragmentPathLengths(const std::vector<uint32_t>& diskWords, const FpAttributes& attrs)
+{
+    return Reassign(diskWords, attrs).pathLengths();
 }
 
 int fragmentReadsOfSeveralRegisters(const std::vector<uint32_t>& diskWords)

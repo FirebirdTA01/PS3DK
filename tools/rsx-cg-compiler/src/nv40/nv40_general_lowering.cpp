@@ -778,6 +778,10 @@ public:
         ifBlocks_ = mode;
         readsHaveEffect_ = readsHaveEffect;
     }
+    // Which steps keep fewer values over the blocks, by bit: 0 equal
+    // calculations once, 1 behind the block, 2 into both arms, 3 texture reads
+    // behind it too, 4 no fixed texture fences.
+    void setIfSteps(int steps) { ifSteps_ = steps; }
     int ifBlocksFormed() const { return ifBlocksFormed_; }
     // Order the fragment program so that few values are live at once
     // (orderForFewLive) instead of by latency.
@@ -868,6 +872,7 @@ private:
     // than R0.  Set in the constructor; read by lowerStoreOutput.
     bool halfColourBank_ = false;
     int ifBlocks_ = 0;
+    int ifSteps_ = 31;
     bool readsHaveEffect_ = false;
     int ifBlocksFormed_ = 0;
     std::vector<std::vector<std::pair<int, bool>>> branchArms_;   // VInstr::arms: the stamps of the IR
@@ -1850,10 +1855,10 @@ private:
                op == VOp::TexGrad || op == VOp::Ddx || op == VOp::Ddy;
     }
 
-    static bool trial(int bit)
+    bool trial(int bit) const
     {
         const char* set = std::getenv("RSX_FP_IF_STEPS");
-        return !set || (std::atoi(set) >> bit & 1);
+        return ((set ? std::atoi(set) : ifSteps_) >> bit & 1) != 0;
     }
     static bool tempWrite(const VInstr& vi) { return !vi.dst.none && !vi.dst.output && !vi.dst.address; }
 
@@ -16992,22 +16997,25 @@ static void appendBuilderDiagnostics(const VirtualProgram& program, UcodeOutput&
 UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunction& entry,
                                            const rsx_cg::CompileOptions& opts, FpAttributes* attrsOut, int* formed)
 {
-    // The orders of the program without blocks; the shortest estimated time is
-    // kept, then the fewest registers.  New registers for the finished program
+    // The orders of the program without blocks, each with the calculations that
+    // both arms need in front of the block or in both arms, and with the texture
+    // reads that only later code needs in front of it or behind it: which one
+    // needs fewer registers differs from program to program.  The shortest
+    // estimated time is kept, then the fewest registers.  The time counts the
+    // instructions a pixel runs, the mean of the shortest and the longest path.  New registers for the finished program
     // are taken by the rule of lowerFragmentProgramGeneral; the steps that take
     // instructions out of it do not know an IF yet.
     const char* setting = std::getenv("RSX_FP_REASSIGN");
     const bool reassign = opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0');
     UcodeOutput best;
-    const auto time = [](const FpAttributes& a) {
-        return static_cast<uint64_t>(a.instructionCount) * fpRegisterTime(a.registerCount);
-    };
-    const auto attempt = [&](bool pack, bool keepLowered, bool fewLive, bool keepReads) {
+    uint64_t bestTime = 0;
+    const auto attempt = [&](bool pack, bool keepLowered, bool fewLive, bool keepReads, int steps) {
         GeneralBuilder builder(GeneralProfile::Fragment, entry, module);
         builder.setPackScalarsAlways(pack);
         builder.setKeepLoweredOrder(keepLowered);
         builder.setOrderForFewLive(fewLive, keepReads);
         builder.setIfBlocks(opts.ifBlocks, opts.keepUnreadFetches);
+        builder.setIfSteps(steps);
         VirtualProgram program = builder.run();
         if (builder.ifBlocksFormed() == 0) return false;
         FpAttributes attrs;
@@ -17019,23 +17027,41 @@ UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunct
                 out.words = std::move(r->words);
                 attrs.registerCount = static_cast<uint8_t>(r->registerCount);
             }
+        uint64_t time = 0;
+        if (out.ok) {
+            const auto path = fragmentPathLengths(out.words, attrs);
+            if (!path || (reassign && !setting && !fragmentRegistersDeclared(out.words, attrs.registerCount))) {
+                out.ok = false;
+                out.words.clear();
+                out.diagnostics.push_back(path ? "nv40-general-fp: the program names a register it does not declare "
+                                                 "(fp-undeclared-register); refusing"
+                                               : "nv40-general-fp: the paths through the IF blocks are not understood; refusing");
+            } else {
+                time = static_cast<uint64_t>(path->first + path->second) * fpRegisterTime(attrs.registerCount);
+            }
+        }
         const bool better = !out.ok ? !best.ok
-                                    : !best.ok || time(attrs) < time(*attrsOut) ||
-                                          (time(attrs) == time(*attrsOut) &&
-                                           attrs.registerCount < attrsOut->registerCount);
+                                    : !best.ok || time < bestTime ||
+                                          (time == bestTime && attrs.registerCount < attrsOut->registerCount);
         if (better) {
             best = std::move(out);
+            bestTime = time;
             *attrsOut = attrs;
             *formed = builder.ifBlocksFormed();
         }
         return true;
     };
-    for (const bool keepLowered : {false, true})
-        for (const bool pack : {false, true})
-            if (!attempt(pack, keepLowered, false, false)) return UcodeOutput{};
+    int kept = 19;
+    for (const int steps : {19, 23, 27, 31}) {
+        const uint64_t before = bestTime;
+        for (const bool keepLowered : {false, true})
+            for (const bool pack : {false, true})
+                if (!attempt(pack, keepLowered, false, false, steps)) return UcodeOutput{};
+        if (bestTime != before) kept = steps;
+    }
     if (best.ok && fpRegisterTime(attrsOut->registerCount) > 1000)
         for (const bool pack : {true, false})
-            attempt(pack, false, true, true);
+            attempt(pack, false, true, true, kept);
     return best;
 }
 
@@ -17043,6 +17069,23 @@ UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunct
 
 namespace nv40
 {
+
+// Instructions a pixel runs times what the registers cost.  The mean of the
+// shortest and the longest path has to be 15 percent better, and the longest
+// path at most 15 percent worse.  Both limits are provisional: no program with
+// a block has been timed for them yet.
+bool fragmentBlocksWorthIt(const UcodeOutput& before, const FpAttributes& beforeAttrs,
+                           const UcodeOutput& after, const FpAttributes& afterAttrs)
+{
+    const auto was = detail::fragmentPathLengths(before.words, beforeAttrs);
+    const auto is = detail::fragmentPathLengths(after.words, afterAttrs);
+    if (!was || !is) return false;
+    const uint64_t a = static_cast<uint64_t>(fpRegisterTime(beforeAttrs.registerCount));
+    const uint64_t b = static_cast<uint64_t>(fpRegisterTime(afterAttrs.registerCount));
+    const auto sum = [](const std::pair<int, int>& p) { return static_cast<uint64_t>(p.first + p.second); };
+    return sum(*was) * a * 100 >= sum(*is) * b * 115 &&
+           static_cast<uint64_t>(is->second) * b * 100 <= static_cast<uint64_t>(was->second) * a * 115;
+}
 
 // The rule, and what was measured for it, is told in lowerFragmentProgramGeneral
 // where copies are taken out.
