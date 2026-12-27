@@ -529,6 +529,9 @@ private:
         std::unordered_map<IRValueID, const IRInstruction*> definitions;
         std::unordered_map<uint64_t, std::optional<double>> numbers;
         std::unordered_map<uint64_t, IRValueID> writers;
+        // Whole numbers with all their digits (the lanes of an integer vector are
+        // rounded floats, with the integers beside them), and + - * of them.
+        bool exact = false;
     };
     const IRInstruction* definitionOf(IRValueID id, LaneSearch& search) const;
     size_t laneCount(IRValueID id, LaneSearch& search) const;
@@ -546,6 +549,9 @@ private:
     // A negative constant int as the unsigned int it converts to.
     IRValueID constantToUnsigned(IRValueID value);
     IRValueID changeSignedness(const IRTypeInfo& sourceType, const IRTypeInfo& targetType, IRValueID value);
+    bool exactLanes(IRValueID id, std::vector<double>& out) const;
+    IRValueID foldSmallIntegers(IROp op, const IRTypeInfo& type, IRValueID lhs, IRValueID rhs);
+    IRValueID smallIntegerConstant(TypeNode* target, IRValueID value, bool fromFloat);
     IRValueID wholeConstantVector(IRType element, const IRTypeInfo& type, IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
     IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);

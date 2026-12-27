@@ -144,7 +144,8 @@ CASES = [{'name': 'initializer-control',
   'source': 'struct Typed{bool2 a;bool2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Typed s;s=Typed(bool2(3,-3),bool2(p.xy));return float4(s.a,s.b);}'},
  {'name': 'kind-short',
-  'refusal': True,
+  'refusal': False,
+  'twin': 'float4 main(float4 p:TEXCOORD0,float4 q:TEXCOORD1):POSITION{int2 b=int2(p.xy);return float4(3,-3,b);}',
   'source': 'struct Typed{short2 a;short2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Typed s;s=Typed(short2(3,-3),short2(p.xy));return float4(s.a,s.b);}'},
  {'name': 'fixed-output-boundary',
@@ -209,6 +210,7 @@ def expected(name, inputs):
         'kind-half':[3.0,-3.0]+p[:2],
         'kind-bool':[1.0,1.0]+[float(x!=0) for x in p[:2]],
         'kind-int':[3.0,-3.0]+[float(int(x)) for x in p[:2]],
+        'kind-short':[3.0,-3.0]+[float(int(x)) for x in p[:2]],
         'fixed-output-boundary':[1.9990234375,-2.0]+p[:2],
     }
     position=values.get(name,normal)
