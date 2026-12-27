@@ -571,6 +571,11 @@ Token Lexer::nextToken(bool keepPreprocessor)
         if (peek() == '<')
         {
             advance();
+            if (peek() == '=')
+            {
+                advance();
+                return { TokenType::OP_SHIFT_LEFT_ASSIGN, "<<=", startLine, startColumn };
+            }
             return { TokenType::OP_SHIFT_LEFT, "<<", startLine, startColumn };
         }
         if (peek() == '=')
@@ -585,6 +590,11 @@ Token Lexer::nextToken(bool keepPreprocessor)
         if (peek() == '>')
         {
             advance();
+            if (peek() == '=')
+            {
+                advance();
+                return { TokenType::OP_SHIFT_RIGHT_ASSIGN, ">>=", startLine, startColumn };
+            }
             return { TokenType::OP_SHIFT_RIGHT, ">>", startLine, startColumn };
         }
         if (peek() == '=') 
@@ -602,6 +612,12 @@ Token Lexer::nextToken(bool keepPreprocessor)
             return { TokenType::OP_LOGICAL_AND, "&&", startLine, startColumn };
         }
 
+        if (peek() == '=')
+        {
+            advance();
+            return { TokenType::OP_AND_ASSIGN, "&=", startLine, startColumn };
+        }
+
         return { TokenType::OP_BITWISE_AND, "&", startLine, startColumn };
 
     case '|':
@@ -611,9 +627,21 @@ Token Lexer::nextToken(bool keepPreprocessor)
             return { TokenType::OP_LOGICAL_OR, "||", startLine, startColumn };
         }
 
+        if (peek() == '=')
+        {
+            advance();
+            return { TokenType::OP_OR_ASSIGN, "|=", startLine, startColumn };
+        }
+
         return { TokenType::OP_BITWISE_OR, "|", startLine, startColumn };
 
     case '^':
+        if (peek() == '=')
+        {
+            advance();
+            return { TokenType::OP_XOR_ASSIGN, "^=", startLine, startColumn };
+        }
+
         return { TokenType::OP_BITWISE_XOR, "^", startLine, startColumn };
 
     case '~':

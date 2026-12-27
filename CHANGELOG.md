@@ -166,6 +166,11 @@ The version stamped into builds is generated from the most recent
   `struct { .. } g;`, a struct inside a function or inside another struct, and one for a parameter or a
   function result were refused.  A tag from a block or a struct is known only there.
 
+- **`rsx-cg-compiler`: `&=`, `|=`, `^=`, `<<=` and `>>=`.**  They were a syntax error.  They work on numbers
+  that are known when the program is compiled, like `&`, `|`, `^`, `<<` and `>>`; a number of the running
+  program is refused with C5508, as on the established compiler.  `&`, `|` and `^` take a `bool` now.
+  `-8 >> 1u` gave 2147483648; a shift has the type of its left side, so it is -4.
+
 - **`rsx-cg-compiler`: a whole number in a `float` constant.**  `(int)(float)16777217` was 16777216, and
   after `half f = 5u;` the value `-f` was infinity.  Such a number keeps its digits now when it becomes
   an `int` again, `-f` is -5, and minus a `float` zero is -0.0, as on the established compiler.

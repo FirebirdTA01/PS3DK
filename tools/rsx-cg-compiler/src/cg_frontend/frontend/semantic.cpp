@@ -1438,6 +1438,22 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
             error(expr->loc, "C1021: operands to \"mod\" must be integral");
             return CgType::Error();
         }
+        // k &= 2.0 is refused, k <<= 2.0 shifts by 2, and nothing shifts a bool (measured).
+        const bool shifts = expr->op == BinaryOp::ShiftLeftAssign || expr->op == BinaryOp::ShiftRightAssign;
+        if (shifts || expr->op == BinaryOp::AndAssign || expr->op == BinaryOp::OrAssign || expr->op == BinaryOp::XorAssign)
+        {
+            const auto isFloat = [](const CgType& type) {
+                return type.scalarKind() == ScalarKind::Float || type.scalarKind() == ScalarKind::Half ||
+                       type.scalarKind() == ScalarKind::Fixed;
+            };
+            if (isFloat(leftType) || (!shifts && isFloat(rightType)) ||
+                (shifts && leftType.scalarKind() == ScalarKind::Bool))
+            {
+                error(expr->loc, "invalid operands to '" + binaryOpToString(expr->op) +
+                      "' (have '" + leftType.toString() + "' and '" + rightType.toString() + "')");
+                return CgType::Error();
+            }
+        }
         const bool narrowing = allowsScalarNarrowing(leftType, rightType);
         bool broadcast = false;
         if (expr->op == BinaryOp::Assign && currentFunction_ &&
