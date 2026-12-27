@@ -780,7 +780,8 @@ public:
     }
     // Which steps keep fewer values over the blocks, by bit: 0 equal
     // calculations once, 1 behind the block, 2 into both arms, 3 texture reads
-    // behind it too, 4 no fixed texture fences.
+    // behind it too, 4 no fixed texture fences.  For the tests RSX_FP_IF_STEPS
+    // sets them for every version.
     void setIfSteps(int steps) { ifSteps_ = steps; }
     int ifBlocksFormed() const { return ifBlocksFormed_; }
     // Order the fragment program so that few values are live at once
@@ -841,15 +842,15 @@ public:
         if (shareInputCopies_ && productSplit_) shareMadInputs();
         packVertexLaneCopies();
         legalizeInputOperands();
-        if (ifBlocks_ != 0 && trial(4))
+        if (ifBlocks_ != 0 && ifStep(4))
             for (VInstr& vi : program_.instrs) vi.stubFenceBefore = false;
-        if (ifBlocks_ != 0 && trial(0)) shareEqualCalculations();
+        if (ifBlocks_ != 0 && ifStep(0)) shareEqualCalculations();
         formFragmentIfBlocks();
         if (ifBlocksFormed_ != 0)
             for (int round = 0; round < 4; ++round) {
                 const size_t before = program_.instrs.size();
-                if (trial(2)) copyIntoBothArms();
-                if (trial(1)) sinkBehindIfBlocks();
+                if (ifStep(2)) copyIntoBothArms();
+                if (ifStep(1)) sinkBehindIfBlocks();
                 if (program_.instrs.size() == before) break;
             }
         renumberSourceIndices();
@@ -1855,7 +1856,7 @@ private:
                op == VOp::TexGrad || op == VOp::Ddx || op == VOp::Ddy;
     }
 
-    bool trial(int bit) const
+    bool ifStep(int bit) const
     {
         const char* set = std::getenv("RSX_FP_IF_STEPS");
         return ((set ? std::atoi(set) : ifSteps_) >> bit & 1) != 0;
@@ -2063,7 +2064,7 @@ private:
         for (size_t i = code.size(); i-- > 0;) {
             const VInstr& vi = code[i];
             if (isRegionBoundary(vi.op) || !tempWrite(vi) || writers[vi.dst.index] != 1 || vi.ccUpdate || vi.predicate != 0 ||
-                vi.op == VOp::Kil || vi.op == VOp::Ftoi || (readsNeighbours(vi.op) && !trial(3)) || vi.dst.outputPin || vi.dst.preferredPhys >= 0 ||
+                vi.op == VOp::Kil || vi.op == VOp::Ftoi || (readsNeighbours(vi.op) && !ifStep(3)) || vi.dst.outputPin || vi.dst.preferredPhys >= 0 ||
                 vi.stubCoIssuePartner || vi.stubFenceBefore || vi.stubFenceBrBefore)
                 continue;
             // The last end of a block on this level in front of the first reader.

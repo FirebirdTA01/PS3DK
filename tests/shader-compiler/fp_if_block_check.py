@@ -68,6 +68,20 @@ READS = {
     'derivative inside': ('', 'if(a.x>0){q=ddy(b);' + M * 21 + 'r+=q;}', 'if, derivative 1T, derivative 1T'),
     'read that can end the pixel': ('#pragma alphakill s\n', 'if(a.x>0){q=' + READ + ';' + M * 21 + 'r+=q;}', 'read, if'),
 }
+# What keeps fewer values over a block: the steps with it and without it, the
+# registers it saves at least, and a program for it.  Equal calculations are
+# only found without the fixed fences.
+TWO = 'float4 p=' + READ + ',t=tex2D(s,a.zw);'
+COMPARE = TWO + 'float c=p.x>=t.x,d=p.y>=t.y;if(a.x>0){' + M * 22 + '}r+=c*d*p;r*=t;'
+STEPS = {
+    'equal calculations once': (17, 16, 1, TWO + 'if(a.x>0){' + M * 22 + '}if(b.y>0){' + N * 22 + 'r+=lerp(p,t,a.w);}r+=lerp(p,t,b.w)*p;'),
+    'behind the block': (2, 0, 1, COMPARE),
+    'reads behind the block': (10, 2, 1, COMPARE),
+    'into both arms': (4, 0, 0, 'float4 p=a.wzyx*b.x;if(a.x>0){' + M * 22 + 'r+=p;}else{' + N * 22 + 'r-=p.yzwx;}'),
+    'no fixed fences': (16, 0, 0, 'if(a.x>0){' + M * 22 + 'r=lerp(r,a,b.w);}'),
+}
+# A block that can be built and does not pay: few of all instructions are skipped.
+LITTLE = 'if(a.x>0){' + M * 24 + '}' + 'r=r*b.wxyz+a.yzwx;' * 160
 OUTPUTS = {
     'half colour': 'half4 main(float4 a:TEXCOORD0,float4 b:TEXCOORD1):COLOR{float4 r=b;if(a.x>0){%s}return r;}',
     'three colours': 'void main(float4 a:TEXCOORD0,float4 b:TEXCOORD1,out float4 c:COLOR0,out float4 d:COLOR1,out float4 e:COLOR2)'
@@ -84,7 +98,7 @@ def texture(unit, x, y):
     return [E.f32(v) for v in (x * .5 + .125, y - .25, x * y, 1.0)]
 
 
-def build(compiler, text, mode, registers=None):
+def build(compiler, text, mode, registers=None, steps=None):
     with tempfile.TemporaryDirectory() as d:
         with open(d + '/a.cg', 'w') as f:
             f.write(text)
@@ -93,6 +107,8 @@ def build(compiler, text, mode, registers=None):
             env.update(RSX_FP_IF=str(mode), RSX_FP_IF_REPORT='1')
         if registers is not None:
             env['RSX_FP_REASSIGN'] = str(registers)
+        if steps is not None:
+            env['RSX_FP_IF_STEPS'] = str(steps)
         p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', d + '/o', d + '/a.cg'],
                            capture_output=True, text=True, env=env, timeout=120)
         if p.returncode or not os.path.exists(d + '/o'):
@@ -210,6 +226,30 @@ def main():
                 bad.append('%s: %s, expected %s' % (name, ', '.join(k for k, _ in found), sides))
     if fewer < 5:
         bad.append('the register step changed only %d programs' % fewer)
+    # Each step alone, on the program it is for and on all others.
+    texts = [(name, HEAD % '' + MAIN + body + MORE) for name, (body, _, _) in BODIES.items()]
+    texts += [(name, decl + HEAD % '' + MAIN + body + MORE) for name, (decl, body, _) in READS.items()]
+    own = [(name, HEAD % '' + MAIN + body + MORE) for name, (_, _, _, body) in STEPS.items()]
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as ex:
+        plain = list(ex.map(lambda t: build(compiler, t[1], 0), texts + own))
+        with_steps = {bits: list(ex.map(lambda t: build(compiler, t[1], 2, steps=bits), texts + own))
+                      for bits in (0, 1, 2, 4, 8, 10, 16, 17, 31)}
+    for at, (name, _) in enumerate(texts + own):
+        want = values(plain[at])
+        for bits, blobs in with_steps.items():
+            done += 1
+            if values(blobs[at]) != want:
+                bad.append('%s, steps %d: other values' % (name, bits))
+    for at, (name, (bits, without, saves, _)) in enumerate(STEPS.items(), len(texts)):
+        is_, was = with_steps[bits][at], with_steps[without][at]
+        if is_ == was or register_count(was) - register_count(is_) < saves:
+            bad.append('%s: %d registers, without the step %d' % (name, register_count(is_), register_count(was)))
+    little = HEAD % '' + MAIN + LITTLE + END
+    done += 1
+    if build(compiler, little, 1) != build(compiler, little, 0):
+        bad.append('a block that skips little was taken')
+    if not any(k == 'if' for k, _ in branches(build(compiler, little, 2))):
+        bad.append('a block that skips little cannot be built, so the choice was not tested')
     # Planted faults: the comparison above has to see each of them.
     both = built[[j[0] for j in jobs].index('both arms')]
     good = values(both[0])

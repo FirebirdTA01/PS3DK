@@ -222,7 +222,23 @@ The switch is the environment variable `RSX_FP_IF`: 0 or not set is off, 1 is on
 2 is force.  Turn it on to measure, or for a program that spends most of its time
 in a branch that whole areas of the picture do not take; compare the frame time on
 the console, since a program with blocks is longer.  `RSX_FP_IF_REPORT=1` prints
-how many blocks were formed and both sizes.  Force is for the tests.
+how many blocks were formed, both sizes and whether the blocks were taken.
+Force is for the tests.
+
+**Fewer values over a block.** A block puts everything that is computed in front
+of it into registers for its whole length. So equal calculations are computed
+once, a calculation or texture read that only later code needs goes behind the
+block, one that both arms need may go into both, and the fixed texture fences in
+front of `lerp`, `clamp` and distances are left out, because they keep the other
+steps from working. Which of these helps differs from program to program, so
+several versions are built. Compiling takes 0.15 to 1.1 seconds longer for the
+large filters that were measured.
+
+**When a block is taken (setting 1).** The estimated time is the number of
+instructions a pixel runs times the measured cost of the registers. The mean of
+the shortest and the longest path must be 15 percent better than the program
+without blocks, and the longest path at most 15 percent worse. Both limits are
+provisional until programs with blocks are timed on the PS3.
 
 **Choosing the version.** The complete best program without blocks is always
 kept and is the answer when no block pays. Two trials in `main.cpp` (the
