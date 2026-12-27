@@ -2318,6 +2318,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pamf-gui"
+version = "0.0.0"
+dependencies = [
+ "pamftool",
+]
+
+[[package]]
 name = "pamftool"
 version = "0.0.0"
 dependencies = [

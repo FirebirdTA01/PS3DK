@@ -1,0 +1,15 @@
+[package]
+name = "pamf-gui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Make, inspect and rebuild PAMF files in a window"
+
+[lib]
+name = "pamf_gui"
+path = "src/lib.rs"
+
+[dependencies]
+pamftool = { path = "../pamftool" }
