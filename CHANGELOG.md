@@ -150,6 +150,15 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: arrays of structs with values at file scope.**  `static P g[2] = {{..}, {..}};` was
   refused, and so was every use of a static array of structs.  For a uniform one each member gets its
   default in the container.  Arrays of such arrays are still refused.
+- **`rsx-cg-compiler`: more start values at file scope.**  In the default of a uniform struct one number
+  fills a vector member, `uniform P g = {3, 2};`.  Struct values work with `unsigned int` members, a
+  `static const` can start as a member of a static struct (`static const float m = g.k;`), as a call or from a uniform,
+  a static array of structs can start as a copy of a uniform one, and a start value that is not a plain
+  constant is converted to the declared type, `static int n = g.k;`.  All of these were refused.
+- **`rsx-cg-compiler`: constant vectors between `int` and `unsigned int`.**  `unsigned int2 k = f();`
+  kept -1 as -1 instead of 4294967295 when `f` returns constants, and the other way round.
+  Constants beyond 2^24 are rounded to float where the established compiler does it, so `1e20` for an
+  `unsigned int` gives the same number.
 - **`rsx-cg-compiler`: struct definitions wherever a type can stand.**  `static struct V { .. } g;`,
   `struct { .. } g;`, a struct inside a function or inside another struct, and one for a parameter or a
   function result were refused.  A tag from a block or a struct is known only there.

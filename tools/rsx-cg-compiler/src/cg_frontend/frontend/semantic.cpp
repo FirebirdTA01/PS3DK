@@ -861,7 +861,9 @@ void SemanticAnalyzer::analyzeVarDecl(VarDecl* decl)
     // Check initializer
     if (decl->initializer)
     {
+        uniformDefault_ = !currentFunction_ && !decl->isStatic;
         CgType initType = analyzeExpr(decl->initializer.get());
+        uniformDefault_ = false;
         // An unsized array declaration takes its length from the
         // initialiser: `const float c[] = float[](1.0, ...)` and
         // `float c[] = {...}` (lcd-grid-v2; the established compiler accepts both).
@@ -2273,7 +2275,8 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
 
     // Struct initializers supply one argument per field, with exact aggregate
     // shape. Unlike ordinary assignment, a scalar does not splat and a vector
-    // does not narrow here (measured against the established compiler).
+    // does not narrow here (measured against the established compiler), except
+    // in the default of a uniform.
     if (constructedType.isStruct())
     {
         const auto& fields = constructedType.structFields();
@@ -2310,13 +2313,17 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
                 fieldType.vectorSize() == argType.vectorSize() &&
                 fieldType.matrixRows() == argType.matrixRows() &&
                 fieldType.matrixCols() == argType.matrixCols();
+            const bool converts = uniformDefault_ && fieldType.isNumeric() && argType.isNumeric() &&
+                !fieldType.isArray() && !argType.isArray() && !argType.isMatrix() &&
+                (argType.isScalar() || fieldType.isScalar() ||
+                 (fieldType.isVector() && fieldType.vectorSize() < argType.vectorSize()));
             const bool sameArray = fieldType.isArray() && argType.isArray() &&
                 fieldType.arraySize() == argType.arraySize() && argType.elementType().isNumeric() &&
                 !argType.elementType().isArray() && fieldType.elementType().scalarKind() == argType.elementType().scalarKind() &&
                 elementType.vectorSize() == argType.elementType().vectorSize() &&
                 elementType.matrixRows() == argType.elementType().matrixRows() &&
                 elementType.matrixCols() == argType.elementType().matrixCols();
-            if (!sameStruct && !sameNumericShape && !sameArray)
+            if (!sameStruct && !sameNumericShape && !converts && !sameArray)
             {
                 error(arg->loc, "unsupported or mismatched struct field '" + fields[i].name +
                       "' (local-struct-initializer)");

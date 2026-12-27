@@ -105,7 +105,7 @@ def main():
             if stage == "vp" and "return a*2" in body:
                 continue    # an early return at run time is for fragment programs
             text = "%s%s\nfloat4 main(float4 a:TEXCOORD0,float4 b:TEXCOORD1):%s{%s}\n" % (D, scope, result, body)
-            jobs.append((sys.argv[1], stage, text, [want] if want else None, body))
+            jobs.append((sys.argv[1], stage, text, [want] if want else None))
     return base.report("file-scope-struct-array", jobs)
 
 
