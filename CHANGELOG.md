@@ -136,6 +136,16 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: structs with a value at file scope.**  `static const S g = {3, {1, 2, 3, 4}};`
+  was refused.  A static struct starts with its value, also when it is a call or another struct, and a
+  static struct may contain an array.  One that is not static is a uniform: `S g = {..};` gives each
+  member its default in the container.  A parameter of the entry function that has the name of a uniform
+  struct is read again; the members of the uniform were read in its place.
+- **`rsx-cg-compiler`: `return (int)x;` from a vertex program fills all four components.**  Only the first
+  one had the number.
+- **`rsx-cg-compiler`: lost writes to a `static` variable.**  With a parameter or a local of the same name
+  in `main`, a write two function calls deep was lost for the functions that read the variable later.
+
 - **`rsx-cg-compiler`: functions that return a struct.**  `S f(S s) { s.x += 1; return s; }` was refused,
   as were `return other(s);`, `return s.inner;`, a result passed on, `g(f(s))`, and `s = f(s);` for a
   struct with an array.  A result that depends on a run-time `return` in a branch is still refused.

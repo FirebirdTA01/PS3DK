@@ -139,7 +139,8 @@ CASES = [{'name': 'initializer-control',
   'source': 'struct Typed{fixed2 a;fixed2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Typed s;s=Typed(fixed2(3,-3),fixed2(p.xy));return float4(s.a,s.b);}'},
  {'name': 'kind-bool',
-  'refusal': True,
+  'refusal': False,
+  'twin': 'float4 main(float4 p:TEXCOORD0,float4 q:TEXCOORD1):POSITION{bool2 b=bool2(p.xy);return float4(1,1,b);}',
   'source': 'struct Typed{bool2 a;bool2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Typed s;s=Typed(bool2(3,-3),bool2(p.xy));return float4(s.a,s.b);}'},
  {'name': 'kind-short',
@@ -206,6 +207,7 @@ def expected(name, inputs):
         'kind-fixed':[1.9990234375,-2.0]+p[:2],
         # half is a 32-bit float in a vertex program.
         'kind-half':[3.0,-3.0]+p[:2],
+        'kind-bool':[1.0,1.0]+[float(x!=0) for x in p[:2]],
         'kind-int':[3.0,-3.0]+[float(int(x)) for x in p[:2]],
         'fixed-output-boundary':[1.9990234375,-2.0]+p[:2],
     }
