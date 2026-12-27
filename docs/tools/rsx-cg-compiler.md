@@ -167,20 +167,25 @@ printed to stdout.
 
 | Option | Default | Effect |
 |---|---|---|
-| `-O0` / `--O0` | | Fragment programs are packed only when they do not fit the register budget otherwise, and the fragment steps marked with `-O0` [below](#which-setting-is-faster-for-my-shader) are left out. Everything else as at `-O1`. |
+| `-O0` / `--O0` | | Fragment scalars are packed only when a program is estimated to need more than 48 registers, and five optional fragment steps are left out (named under "Current behaviour"). Everything else as at `-O1`. |
 | `-O1`, `-O2`, `-O3` (also `--O1` ... `--O3`) | `-O1` | Optimisation level, named to match the established compiler's levels. All three give the same output today. |
-| `-O4` / `--O4` | | Reserved for searches that cost compile time, for example trying several instruction orders. Gives the default program today. |
+| `-O4` / `--O4` | | Reserved for searches that cost compile time, for example a wider search over instruction orders. Gives the default program today. |
 | `--simplify-all` | off | Remove every operation of a fragment program that does nothing. Can make a program faster or slower: see [Which setting is faster for my shader](#which-setting-is-faster-for-my-shader). |
 | `--fastmath` | on | Fast-math. |
 | `--nofastmath` | | Disable fast-math. Accepted for compatibility: no effect today. |
 
 **Current behaviour:** `-O1` to `-O4` and the fast-math switches are accepted
 and recorded, but no pass in this compiler is gated on them yet, so they all
-produce the same output today. `-O0` is different: it turns the optional scalar
-packing off and leaves out the other fragment steps that the next section marks
-with `-O0`. Of 1018 real fragment programs, 449 had other instruction or
-register counts at `-O0`: 4.6 percent more instructions and 27 percent more
-registers in total, and no program had fewer registers. `--simplify-all` is the only other option that changes the speed of a
+produce the same output today. `-O0` is different. It packs fragment scalars
+only when a program is estimated to need more than 48 registers, and it leaves
+out five optional steps of the fragment back end: assigning registers again over
+the finished program, the instruction order that holds fewer values at once, the
+build without copies between registers, the removal of loads of 0, and the
+merging of equal texture reads. Of the 1018 real fragment programs that every
+measured level of this compiler and of the established compiler accepts, 449
+had other instruction or register counts at `-O0`: 4.6 percent more
+instructions and 27 percent more registers in total, and no program had fewer
+registers. `--simplify-all` is the only other option that changes the speed of a
 program. The cleanup the
 compiler always does (algebraic simplification, common-subexpression
 elimination, dead-code elimination, constant folding and constant sharing,
@@ -378,11 +383,11 @@ four times for a fragment program (up to twice at `-O0`). Vertex programs
 are not affected.
 
 **When to use `-O4`:** not yet. It gives the default program today, at the
-default compile time. An improvement that keeps every value and is measured
-faster on the console goes into the default level, so the default level is
-already the fastest build this compiler has. `-O4` is kept for searches whose
-price is compile time: trying several instruction orders, or calculating a
-cheap value again instead of holding it in a register. When the first one is
+default compile time, so it has no advantage over `-O1`. An improvement that
+keeps every value and is measured faster on the console goes into the default
+level. `-O4` is kept for searches whose price is compile time: a wider search
+over instruction orders than the default already makes, or calculating a cheap
+value again instead of holding it in a register. When the first one is
 in, this section will say what it gains and what it costs. Until then a build
 script may pass `-O4` without harm, and gains nothing by it.
 

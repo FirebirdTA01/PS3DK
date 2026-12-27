@@ -10,9 +10,10 @@
  * the byte-exact diff harness, so that it compares like-for-like without
  * requiring extra flags on either side of the test.
  *
- * Today's reality check:
+ * What was measured on the ESTABLISHED compiler (the other side of the
+ * harness), which is why these options exist here:
  *
- *   - At least TWO parts of the surface change output on the shaders we
+ *   - At least TWO parts of its surface change its output on the shaders we
  *     emit.  (An earlier note here said "exactly ONE"; that was measured
  *     before the optimization levels were probed with the right flag
  *     spelling, and it is false — see the O0..O3 entry below.)
@@ -42,14 +43,11 @@
  *   - VP output is completely insensitive to every optimisation flag
  *     probed — the VP pipeline is effectively hand-scheduled.
  *
- *   - OUR OWN output does not vary with the level AT ALL: all 18 in-repo
- *     shaders emit byte-identical containers at O0, O1, O2 and O3,
- *     because nothing in our pipeline gates on `opt` yet.  Two things
- *     follow.  First, changing our default level cannot change our
- *     bytes, so it moves no comparison number - it makes the DECLARED
- *     default honest, nothing more.  Second, the real work is still
- *     ahead: passes have to actually gate on this field before the
- *     level means anything on our side.
+ * OUR OWN output: only the comparison with O0 is tested anywhere.  -O0
+ * keeps the unpacked fragment build and leaves out five optional steps of
+ * the fragment back end (see OptLevel below); O1, O2, O3 and O4 give the
+ * same program.  Fast-math is recorded and tested nowhere.  Vertex programs
+ * are the same at every level.
  *
  * Design contract: every *real optimization pass* we write should
  * gate on `CompileOptions` at the IR / lowering layer.  When a pass
