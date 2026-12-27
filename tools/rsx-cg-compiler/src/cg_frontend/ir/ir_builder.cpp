@@ -701,6 +701,18 @@ bool foldBinaryScalar(BinaryOp op, const ConstEvalScalar& a, const ConstEvalScal
     case BinaryOp::LogicalOr:  out = ConstEvalScalar::fromBool(a.isTruthy() || b.isTruthy()); return true;
     default: break;
     }
+    if (TypeOperations::isBitwiseOp(op))
+    {
+        const bool shift = op == BinaryOp::ShiftLeft || op == BinaryOp::ShiftRight;
+        if (a.kind == K::Float || b.kind == K::Float || (shift && a.kind == K::Bool)) return false;
+        const bool isUnsigned = a.kind == K::UInt || (b.kind == K::UInt && !shift);
+        const auto bits = foldBits(op, a.asInt64(), b.asInt64(), isUnsigned);
+        if (!bits) return false;
+        out = isUnsigned ? ConstEvalScalar::fromUInt(static_cast<uint64_t>(*bits)) : ConstEvalScalar::fromInt(*bits);
+        // true ^ true is a bool.
+        if (a.kind == K::Bool && b.kind == K::Bool) out = ConstEvalScalar::fromBool(*bits != 0);
+        return true;
+    }
     const K kind = promotedKind(a, b);
     if (kind == K::Float)
     {
@@ -743,11 +755,6 @@ bool foldBinaryScalar(BinaryOp op, const ConstEvalScalar& a, const ConstEvalScal
         case BinaryOp::Mul: r = x * y; break;
         case BinaryOp::Div: if (y == 0) return false; r = x / y; break;
         case BinaryOp::Mod: if (y == 0) return false; r = x % y; break;
-        case BinaryOp::BitwiseAnd: r = x & y; break;
-        case BinaryOp::BitwiseOr:  r = x | y; break;
-        case BinaryOp::BitwiseXor: r = x ^ y; break;
-        case BinaryOp::ShiftLeft:  if (y > 31) return false; r = x << y; break;
-        case BinaryOp::ShiftRight: if (y > 31) return false; r = x >> y; break;
         case BinaryOp::Equal:        out = ConstEvalScalar::fromBool(x == y); return true;
         case BinaryOp::NotEqual:     out = ConstEvalScalar::fromBool(x != y); return true;
         case BinaryOp::Less:         out = ConstEvalScalar::fromBool(x <  y); return true;
@@ -770,11 +777,6 @@ bool foldBinaryScalar(BinaryOp op, const ConstEvalScalar& a, const ConstEvalScal
     case BinaryOp::Mul: r = x * y; break;
     case BinaryOp::Div: if (y == 0) return false; r = x / y; break;   // truncates toward zero, as measured
     case BinaryOp::Mod: if (y == 0) return false; r = x % y; break;
-    case BinaryOp::BitwiseAnd: r = x & y; break;
-    case BinaryOp::BitwiseOr:  r = x | y; break;
-    case BinaryOp::BitwiseXor: r = x ^ y; break;
-    case BinaryOp::ShiftLeft:  if (y < 0 || y > 31) return false; r = static_cast<int64_t>(static_cast<uint64_t>(x) << y); break;
-    case BinaryOp::ShiftRight: if (y < 0 || y > 31) return false; r = x >> y; break;
     case BinaryOp::Equal:        out = ConstEvalScalar::fromBool(x == y); return true;
     case BinaryOp::NotEqual:     out = ConstEvalScalar::fromBool(x != y); return true;
     case BinaryOp::Less:         out = ConstEvalScalar::fromBool(x <  y); return true;
@@ -8659,21 +8661,12 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                     narrowedCompound = true;
                 }
             }
-            // k & 3 of known numbers; a run-time value is refused later.  k <<= 2.0
-            // shifts by 2, and k &= int2(1, 2) takes the first number.
             const bool bits = isBitOp(op);
-            if (bits)
+            if (const IRValueID known = bits ? foldBitOperation(op, expr->left->resolvedType.get(), expr, lhsValue, rhsValue)
+                                             : InvalidIRValue; known != InvalidIRValue)
             {
-                IRTypeInfo whole = getExprType(expr->left.get());
-                IRType& element = whole.isVector() ? whole.elementType : whole.baseType;
-                if (element != IRType::UInt32) element = IRType::Int32;
-                if (holdsFloats(getExprType(expr->right.get())))
-                    rhsValue = convertToInteger(IRTypeInfo::Int(), rhsValue, expr->loc, true);
-                if (const IRValueID known = foldIntegerNumbers(op, whole, lhsValue, rhsValue); known != InvalidIRValue)
-                {
-                    rhsValue = known;
-                    narrowedCompound = true;
-                }
+                rhsValue = known;
+                narrowedCompound = true;
             }
             // unsigned char2 k = 255; k += 1; is a sum of constants too.
             if (!narrowedCompound && expr->left->resolvedType && isSmallInteger(expr->left->resolvedType->baseType) &&
@@ -8707,7 +8700,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                         {rhsValue, createConstant(static_cast<int32_t>(0))}, expr->loc);
                     if (laneType.baseType == leftType.baseType)
                     {
-                        rhsValue = emitBinaryOp(op, leftType, lhsValue, lane);
+                        rhsValue = emitBinaryOp(op, leftType, lhsValue, lane, expr->loc);
                     }
                     else
                     {
@@ -8719,7 +8712,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                             rank(laneType.baseType) >= rank(leftType.baseType) ? laneType : leftType;
                         const IRValueID wideLhs = emitScalarConversion(leftType, common, lhsValue, expr->loc);
                         const IRValueID wideLane = emitScalarConversion(laneType, common, lane, expr->loc);
-                        const IRValueID wide = emitBinaryOp(op, common, wideLhs, wideLane);
+                        const IRValueID wide = emitBinaryOp(op, common, wideLhs, wideLane, expr->loc);
                         // The store makes a number 0 or 1 for a bool.
                         rhsValue = leftType.baseType == IRType::Bool
                             ? wide : emitScalarConversion(common, leftType, wide, expr->loc);
@@ -8758,7 +8751,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                     (element(operation) == IRType::Int32 || element(operation) == IRType::UInt32);
                 const IRValueID folded = integers || (constantLoopDepth_ > 0 && operation.isScalar())
                     ? tryFoldBinaryOp(op, operation, lhsValue, rhsValue) : InvalidIRValue;
-                rhsValue = folded != InvalidIRValue ? folded : emitBinaryOp(op, operation, lhsValue, rhsValue);
+                rhsValue = folded != InvalidIRValue ? folded : emitBinaryOp(op, operation, lhsValue, rhsValue, expr->loc);
             }
             if (arrayTarget)
             {
@@ -8837,6 +8830,10 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
         if (l == IRType::Int32 && r == IRType::UInt32) leftValue = constantToUnsigned(leftValue);
         if (l == IRType::UInt32 && r == IRType::Int32) rightValue = constantToUnsigned(rightValue);
     }
+    if (isBitOp(op))
+        if (const IRValueID folded = foldBitOperation(op, expr->resolvedType.get(), expr, leftValue, rightValue);
+            folded != InvalidIRValue)
+            return folded;
     if (const IRValueID folded = foldIntegerNumbers(op, resultType, leftValue, rightValue);
         folded != InvalidIRValue)
         return folded;
@@ -17097,6 +17094,32 @@ IRValueID IRBuilder::foldIntegerNumbers(IROp op, const IRTypeInfo& resultType, I
         return unsignedResult ? createConstant(static_cast<uint32_t>(integers[0]))
                           : createConstant(static_cast<int32_t>(integers[0]));
     return createConstant(resultType, floats, integers);
+}
+
+// & | ^ << >> of numbers known here, as a value of `result`: a bool is 0 or 1, a
+// short or a char keeps its low bits, and a float count of a shift is cut to an
+// int.  Invalid for a run-time value, which is refused later.
+IRValueID IRBuilder::foldBitOperation(IROp op, TypeNode* result, BinaryExpr* expr, IRValueID left, IRValueID right)
+{
+    if (!result) return InvalidIRValue;
+    const IRTypeInfo type = getIRType(result);
+    IRTypeInfo whole = type;
+    IRType& element = whole.isVector() ? whole.elementType : whole.baseType;
+    if (element != IRType::UInt32) element = IRType::Int32;
+    if (IRTypeInfo count = getExprType(expr->right.get()); holdsFloats(count))
+    {
+        (count.isVector() ? count.elementType : count.baseType) = IRType::Int32;
+        right = convertToInteger(count, right, expr->loc, true);
+    }
+    const IRValueID known = foldIntegerNumbers(op, whole, left, right);
+    if (known == InvalidIRValue) return known;
+    if (isSmallInteger(result->baseType)) return smallIntegerConstant(result, known, false);
+    std::vector<int64_t> lanes;
+    if ((type.isVector() ? type.elementType : type.baseType) != IRType::Bool || !knownIntegerLanes(known, lanes))
+        return known;
+    std::vector<IRValueID> truths;
+    for (const int64_t lane : lanes) truths.push_back(createConstant(lane != 0));
+    return type.isVector() ? tryFoldVecConstruct(type, truths, BaseType::Bool) : truths[0];
 }
 
 // A float value stored where an integer is declared is cut toward zero

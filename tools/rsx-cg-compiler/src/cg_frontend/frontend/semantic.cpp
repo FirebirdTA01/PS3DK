@@ -1330,21 +1330,9 @@ static std::optional<LiteralNumber> literalNumber(const ExprNode* expr)
         {
             const bool isShift = binary->op == BinaryOp::ShiftLeft || binary->op == BinaryOp::ShiftRight;
             const bool isUnsigned = a->isUnsigned || (b->isUnsigned && !isShift);
-            std::optional<int64_t> value;
-            switch (binary->op)
-            {
-            case BinaryOp::BitwiseAnd: value = wrapInteger(a->integer & b->integer, isUnsigned); break;
-            case BinaryOp::BitwiseOr: value = wrapInteger(a->integer | b->integer, isUnsigned); break;
-            case BinaryOp::BitwiseXor: value = wrapInteger(a->integer ^ b->integer, isUnsigned); break;
-            case BinaryOp::ShiftLeft:
-            case BinaryOp::ShiftRight:
-                if (b->integer < 0 || b->integer > 31) return std::nullopt;
-                value = binary->op == BinaryOp::ShiftLeft
-                    ? wrapInteger(static_cast<int64_t>(static_cast<uint64_t>(a->integer) << b->integer), isUnsigned)
-                    : a->integer >> b->integer;
-                break;
-            default: value = foldIntegers(binary->op, a->integer, b->integer, isUnsigned); break;
-            }
+            const auto value = TypeOperations::isBitwiseOp(binary->op)
+                ? foldBits(binary->op, a->integer, b->integer, isUnsigned)
+                : foldIntegers(binary->op, a->integer, b->integer, isUnsigned);
             return value ? std::optional<LiteralNumber>(LiteralNumber::Whole(*value, isUnsigned)) : std::nullopt;
         }
         const float left = a->value(), right = b->value();

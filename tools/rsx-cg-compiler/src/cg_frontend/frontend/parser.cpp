@@ -1349,8 +1349,10 @@ Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out, bool& 
         if (lr != ConstEval::Ok) return lr;
         const ConstEval rr = evalConstInt(b->right.get(), r, rightUnsigned);
         if (rr != ConstEval::Ok) return rr;
-        isUnsigned = leftUnsigned || rightUnsigned;
-        const auto value = foldIntegers(b->op, l, r, isUnsigned);
+        const bool shift = b->op == BinaryOp::ShiftLeft || b->op == BinaryOp::ShiftRight;
+        isUnsigned = leftUnsigned || (rightUnsigned && !shift);
+        auto value = foldBits(b->op, l, r, isUnsigned);
+        if (!value) value = foldIntegers(b->op, l, r, isUnsigned);
         if (!value) return ConstEval::NotConstant;
         out = *value;
         return ConstEval::Ok;
