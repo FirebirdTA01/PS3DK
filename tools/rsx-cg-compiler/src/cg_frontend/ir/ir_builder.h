@@ -253,6 +253,7 @@ private:
         KeptStructCalls& operator=(const KeptStructCalls&) = delete;
         ~KeptStructCalls();
         static bool returnsStruct(IRBuilder& builder, const ExprNode* expr);
+        ExprNode* memberOf(ExprNode* expr) const;
         IRValueID build(ExprNode* call);
     private:
         IRBuilder& builder_;

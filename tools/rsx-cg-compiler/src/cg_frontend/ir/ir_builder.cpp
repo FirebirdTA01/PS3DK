@@ -7565,8 +7565,10 @@ bool IRBuilder::copyArrayValue(std::unique_ptr<ExprNode>& target, std::unique_pt
                                            : static_cast<const MemberAccessExpr*>(e)->object.get();
         return e && e->kind == ExprKind::Identifier;
     };
-    if (!named(target.get()) || !named(source.get()) || exprHasSideEffects(target.get()) ||
-        exprHasSideEffects(source.get()))
+    KeptStructCalls kept(*this);
+    ExprNode* const call = kept.memberOf(source.get());
+    if (!named(target.get()) || exprHasSideEffects(target.get()) ||
+        (!call && (!named(source.get()) || exprHasSideEffects(source.get()))))
     {
         error(target->loc, "an array can only be copied from and to a named array or row "
                            "without side effects in its index (array-value-copy)");
@@ -7591,6 +7593,7 @@ bool IRBuilder::copyArrayValue(std::unique_ptr<ExprNode>& target, std::unique_pt
         return true;
     }
 
+    if (call) kept.build(call);
     // Calls `use` with an expression for each element of `array` in turn.
     const auto eachElement = [](auto& self, std::unique_ptr<ExprNode>& array, const auto& use) -> void {
         const std::shared_ptr<TypeNode> type = array->resolvedType;
@@ -9202,6 +9205,13 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
             argValues.push_back(kept.build(expr->arguments[i].get()));
             continue;
         }
+        // g(h(s).q): the array member of the result, likewise.
+        ExprNode* const call = kept.memberOf(expr->arguments[i].get());
+        if (call && calleeDecl && getExprType(expr->arguments[i].get()).isArray())
+        {
+            argValues.push_back(kept.build(call));
+            continue;
+        }
         argValues.push_back(buildExpr(expr->arguments[i].get()));
     }
 
@@ -10220,6 +10230,14 @@ bool IRBuilder::KeptStructCalls::returnsStruct(IRBuilder& builder, const ExprNod
     const DeclNode* function = static_cast<const CallExpr*>(expr)->resolvedFunction;
     return function && function->kind == DeclKind::Function &&
            builder.getStructFields(static_cast<const FunctionDecl*>(function)->returnType.get());
+}
+
+// The call in `f(x).s.q`, or null if `expr` is not a member of a call's result.
+ExprNode* IRBuilder::KeptStructCalls::memberOf(ExprNode* expr) const
+{
+    if (!expr || expr->kind != ExprKind::MemberAccess) return nullptr;
+    while (expr && expr->kind == ExprKind::MemberAccess) expr = static_cast<MemberAccessExpr*>(expr)->object.get();
+    return returnsStruct(builder_, expr) ? expr : nullptr;
 }
 
 IRValueID IRBuilder::KeptStructCalls::build(ExprNode* expr)
@@ -13746,6 +13764,20 @@ std::string IRBuilder::uniformMemberArray(ExprNode* array)
 
 IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
 {
+    // `f(x).q[i]`: the call once, then an element of the array it returned.
+    KeptStructCalls kept(*this);
+    // Not for a component of a vector or matrix: that builds the call itself.
+    if (ExprNode* call = kept.memberOf(expr->array.get());
+        call && getExprType(expr->array.get()).isArray() && !structCallNames_.count(call))
+    {
+        kept.build(call);
+        if (buildsHelperAlone())
+        {
+            // The elements are known in the build at a call.
+            buildExpr(expr->index.get());
+            return emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
+        }
+    }
     const std::string memberArray = uniformMemberArray(expr->array.get());
     // A helper parameter that aliases a file-scope uniform array is read
     // from the global below, never from the element values the inliner
@@ -17962,6 +17994,20 @@ bool IRBuilder::uniformElementsWritten(const std::string& array) const
 
 bool IRBuilder::storageKey(ExprNode* expr, std::string& key)
 {
+    // A member of a call's result that is kept under a name of its own.
+    if (expr && expr->kind == ExprKind::MemberAccess && !structCallNames_.empty())
+    {
+        std::string path;
+        const ExprNode* root = expr;
+        for (; root && root->kind == ExprKind::MemberAccess; root = static_cast<const MemberAccessExpr*>(root)->object.get())
+            path = "." + static_cast<const MemberAccessExpr*>(root)->member + path;
+        const auto call = structCallNames_.find(root);
+        if (call != structCallNames_.end())
+        {
+            key = call->second + path;
+            return true;
+        }
+    }
     if (std::string element = uniformElementPath(expr); !element.empty())
     {
         key = std::move(element);
