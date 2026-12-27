@@ -3555,39 +3555,76 @@ void SemanticAnalyzer::validateEntryPoint()
 // else - SV_POSITION, SV_TARGET, FOO, and the stage-crossing names - is
 // unknown on the entry function and refused there.  The codes noted in the
 // measurement table come from that table; the wording below is ours.
-static const std::vector<std::string> kKnownFragmentSemantics = {
-    "POSITION", "HPOS", "COLOR", "COL", "BCOL", "DEPTH", "DEPR", "FOG",
-    "FOGC", "FOGFRAC", "FOGP", "PSIZE", "PSIZ", "TEXCOORD", "TEX", "TEXUNIT",
-    "WPOS", "FACE", "CLP", "C",
+//
+// Each table also carries, per name, the places the established compiler
+// accepts it in and the highest number it accepts there (measured with
+// numbers 0 to 17, scalar/vector parameters of the entry function).  A name
+// not allowed in a place is not in that place; -1 means "not allowed".  No
+// number is the same as 0.  An inout parameter has to pass both the input
+// and the output limit.  Arrays and matrices are not measured: they take any
+// name, as before.
+struct SemanticEntry
+{
+    const char* name;
+    int maxInput;    // highest number accepted as an input; -1 = not allowed
+    int maxOutput;   // highest number accepted as an output; -1 = not allowed
 };
 
-static const std::vector<std::string> kKnownVertexSemantics = {
-    "POSITION", "HPOS", "COLOR", "COL", "BCOL", "DIFFUSE", "SPECULAR",
-    "FOG", "FOGC", "FOGCOORD", "FOGP", "PSIZE", "PSIZ", "TEXCOORD", "TEX",
-    "TEXUNIT", "NORMAL", "TANGENT", "BINORMAL", "BLENDWEIGHT",
-    "BLENDINDICES", "TESSFACTOR", "ATTR", "WPOS", "CLP", "C",
+// Vertex.  Input: ATTR 15, TEXCOORD 7, COLOR 1, every other accepted name 0;
+// the names the stage refuses as an input (HPOS COL BCOL FOG FOGC FOGP PSIZ
+// TEX TEXUNIT WPOS CLP C) carry -1.  Output: TEXCOORD and TEX 9, CLP 5,
+// COLOR COL BCOL 1, every other accepted name 0; the names the stage refuses
+// as an output (DIFFUSE SPECULAR FOGCOORD TEXUNIT NORMAL TANGENT BINORMAL
+// BLENDWEIGHT BLENDINDICES TESSFACTOR ATTR C) carry -1.
+static const SemanticEntry kVertexSemantics[] = {
+    {"POSITION", 0, 0}, {"HPOS", -1, 0}, {"COLOR", 1, 1}, {"COL", -1, 1},
+    {"BCOL", -1, 1}, {"DIFFUSE", 0, -1}, {"SPECULAR", 0, -1}, {"FOG", -1, 0},
+    {"FOGC", -1, 0}, {"FOGCOORD", 0, -1}, {"FOGP", -1, 0}, {"PSIZE", 0, 0},
+    {"PSIZ", -1, 0}, {"TEXCOORD", 7, 9}, {"TEX", -1, 9}, {"TEXUNIT", -1, -1},
+    {"NORMAL", 0, -1}, {"TANGENT", 0, -1}, {"BINORMAL", 0, -1},
+    {"BLENDWEIGHT", 0, -1}, {"BLENDINDICES", 0, -1}, {"TESSFACTOR", 0, -1},
+    {"ATTR", 15, -1}, {"WPOS", -1, 0}, {"CLP", -1, 5}, {"C", -1, -1},
 };
 
-// A semantic name that IS known on the stage but may not be used in a place:
-// a vertex INPUT, a vertex OUTPUT, a fragment INPUT, a fragment OUTPUT
-// (measured on the established compiler).  An INOUT parameter is both an
-// input and an output.  The comparison is the same as above: without case,
-// without a trailing digit run.
-static const std::vector<std::string> kVertexInputMisplaces = {
-    "HPOS", "COL", "BCOL", "FOG", "FOGC", "FOGP", "PSIZ", "TEX", "TEXUNIT",
-    "WPOS", "CLP", "C",
+// Fragment.  Input: TEXCOORD and TEX 9, CLP 5, COLOR COL BCOL 1, every other
+// accepted name 0; the names the stage refuses as an input (DEPTH DEPR TEXUNIT
+// C) carry -1.  Output: COLOR and COL 3, DEPTH and DEPR 0; the names the
+// stage refuses as an output (POSITION HPOS BCOL FOG FOGC FOGFRAC FOGP PSIZE
+// PSIZ TEXCOORD TEX TEXUNIT WPOS FACE CLP C) carry -1.
+static const SemanticEntry kFragmentSemantics[] = {
+    {"POSITION", 0, -1}, {"HPOS", 0, -1}, {"COLOR", 1, 3}, {"COL", 1, 3},
+    {"BCOL", 1, -1}, {"DEPTH", -1, 0}, {"DEPR", -1, 0}, {"FOG", 0, -1},
+    {"FOGC", 0, -1}, {"FOGFRAC", 0, -1}, {"FOGP", 0, -1}, {"PSIZE", 0, -1},
+    {"PSIZ", 0, -1}, {"TEXCOORD", 9, -1}, {"TEX", 9, -1}, {"TEXUNIT", -1, -1},
+    {"WPOS", 0, -1}, {"FACE", 0, -1}, {"CLP", 5, -1}, {"C", -1, -1},
 };
-static const std::vector<std::string> kVertexOutputMisplaces = {
-    "DIFFUSE", "SPECULAR", "FOGCOORD", "TEXUNIT", "NORMAL", "TANGENT",
-    "BINORMAL", "BLENDWEIGHT", "BLENDINDICES", "TESSFACTOR", "ATTR", "C",
-};
-static const std::vector<std::string> kFragmentInputMisplaces = {
-    "DEPTH", "DEPR", "TEXUNIT", "C",
-};
-static const std::vector<std::string> kFragmentOutputMisplaces = {
-    "POSITION", "HPOS", "BCOL", "FOG", "FOGC", "FOGFRAC", "FOGP", "PSIZE",
-    "PSIZ", "TEXCOORD", "TEX", "TEXUNIT", "WPOS", "FACE", "CLP", "C",
-};
+
+template <size_t N>
+static const SemanticEntry* findSemanticEntry(const SemanticEntry (&table)[N],
+                                              const std::string& base)
+{
+    for (const auto& entry : table)
+        if (base == entry.name)
+            return &entry;
+    return nullptr;
+}
+
+// The names the established compiler knows on each stage, for the unknown
+// check; derived from the tables above so a name is never in one and not the
+// other.
+static const std::vector<std::string> semanticNamesOf(const SemanticEntry* table, size_t count)
+{
+    std::vector<std::string> names;
+    names.reserve(count);
+    for (size_t i = 0; i < count; ++i)
+        names.emplace_back(table[i].name);
+    return names;
+}
+
+static const std::vector<std::string> kVertexSemanticsNames =
+    semanticNamesOf(kVertexSemantics, sizeof(kVertexSemantics) / sizeof(kVertexSemantics[0]));
+static const std::vector<std::string> kFragmentSemanticsNames =
+    semanticNamesOf(kFragmentSemantics, sizeof(kFragmentSemantics) / sizeof(kFragmentSemantics[0]));
 
 // The place a semantic is checked against: an input, an output, or both (an
 // inout parameter).  A parameter's storage says which; the function result
@@ -3609,6 +3646,38 @@ static std::string semanticBaseName(const std::string& name)
     return up.substr(0, cut);
 }
 
+// The trailing digit run of a semantic's source spelling: "TEXCOORD8" -> 8,
+// "TEXCOORD" -> 0.  No number is the same as 0.
+static int semanticTrailingNumber(const std::string& rawName)
+{
+    size_t cut = rawName.size();
+    while (cut > 0 && std::isdigit(static_cast<unsigned char>(rawName[cut - 1])))
+        --cut;
+    if (cut == rawName.size())
+        return 0;
+    return std::stoi(rawName.substr(cut));
+}
+
+// The highest number the established compiler accepts for a scalar or a
+// vector of this stage in this place, or -1 when the name is not allowed
+// there at all.  An inout parameter has to pass both the input and the
+// output limit.
+static int semanticMaxNumber(const std::string& base, ShaderStage stage, SemanticPlace place)
+{
+    const SemanticEntry* entry = (stage == ShaderStage::Vertex)
+        ? findSemanticEntry(kVertexSemantics, base)
+        : findSemanticEntry(kFragmentSemantics, base);
+    if (!entry)
+        return -1;
+    if (place == SemanticPlace::Both)
+    {
+        if (entry->maxInput < 0 || entry->maxOutput < 0)
+            return -1;
+        return std::min(entry->maxInput, entry->maxOutput);
+    }
+    return place == SemanticPlace::Output ? entry->maxOutput : entry->maxInput;
+}
+
 static bool semanticInTable(const std::vector<std::string>& table, const std::string& base)
 {
     return std::find(table.begin(), table.end(), base) != table.end();
@@ -3617,8 +3686,8 @@ static bool semanticInTable(const std::vector<std::string>& table, const std::st
 static bool isKnownSemanticName(const std::string& name, ShaderStage stage)
 {
     const std::string base = semanticBaseName(name);
-    return semanticInTable(stage == ShaderStage::Vertex ? kKnownVertexSemantics
-                                                         : kKnownFragmentSemantics, base);
+    return semanticInTable(stage == ShaderStage::Vertex ? kVertexSemanticsNames
+                                                         : kFragmentSemanticsNames, base);
 }
 
 // A struct member is a uniform when declared `uniform`, and always when it
@@ -3650,33 +3719,46 @@ void SemanticAnalyzer::checkEntrySemantics(FunctionDecl* entryPoint)
         return;
 
     // One error per semantic on the entry function: unknown on the stage, or
-    // known but used in a place the stage refuses.  `: register(C5)` binds a
-    // register and is not a semantic; an array, a matrix or a whole struct
-    // takes any name.  The place tables list the names each stage refuses as
-    // an input, as an output, or as both (an inout parameter); an inout
-    // parameter is named by the direction whose table has it, and by the
-    // input when both have it.
+    // known but used in a place the stage refuses, or known with a number too
+    // large for that place.  `: register(C5)` binds a register and is not a
+    // semantic; an array, a matrix or a whole struct takes any name.  The
+    // tables above carry, per name, the places the stage accepts it in and the
+    // highest number it accepts there; an inout parameter is named by the
+    // direction whose table has it, and by the input when both have it.
     auto refuse = [&](const Semantic& sem, const CgType& type, const SourceLocation& loc,
                       const std::string& onName, SemanticPlace place) {
         if (sem.isEmpty() || sem.hasExplicitRegister() || type.isArray() || type.isMatrix() ||
             type.isStruct())
             return;
         const std::string shown = sem.rawName.empty() ? sem.name : sem.rawName;
-        if (!isKnownSemanticName(sem.name, shaderInfo_.stage))
+        const std::string base = semanticBaseName(sem.name);
+        const SemanticEntry* entry = (shaderInfo_.stage == ShaderStage::Vertex)
+            ? findSemanticEntry(kVertexSemantics, base)
+            : findSemanticEntry(kFragmentSemantics, base);
+        if (!entry)
         {
             error(loc, "unknown semantic '" + shown + "' on '" + onName + "'");
             return;
         }
-        const std::string base = semanticBaseName(sem.name);
-        const bool badInput = place != SemanticPlace::Output &&
-            semanticInTable(shaderInfo_.stage == ShaderStage::Vertex ? kVertexInputMisplaces
-                                                                      : kFragmentInputMisplaces, base);
-        const bool badOutput = place != SemanticPlace::Input &&
-            semanticInTable(shaderInfo_.stage == ShaderStage::Vertex ? kVertexOutputMisplaces
-                                                                      : kFragmentOutputMisplaces, base);
+        const int asInput = entry->maxInput;
+        const int asOutput = entry->maxOutput;
+        const bool badInput = place != SemanticPlace::Output && asInput < 0;
+        const bool badOutput = place != SemanticPlace::Input && asOutput < 0;
         if (badInput || badOutput)
+        {
             error(loc, "semantic '" + shown + "' cannot be used for an " +
                   (badInput ? "input" : "output") + ", on '" + onName + "'");
+            return;
+        }
+        // A number too large for the place: no number is the same as 0.
+        const int number = semanticTrailingNumber(sem.rawName.empty() ? sem.name : sem.rawName);
+        const int highest = (place == SemanticPlace::Both)
+            ? std::min(asInput, asOutput)
+            : (place == SemanticPlace::Output ? asOutput : asInput);
+        if (number > highest)
+            error(loc, "semantic '" + shown + "' has a number that is too large for an " +
+                  (place == SemanticPlace::Output ? "output" : "input") + " (highest " +
+                  std::to_string(highest) + "), on '" + onName + "'");
     };
 
     // The place a parameter's storage names: an inout parameter is both.
