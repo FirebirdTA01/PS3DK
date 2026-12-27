@@ -93,6 +93,33 @@ expect_accept() {
     rm -f "$out" "$out.log"
 }
 
+# expect_place_refuse <profile> <body> <on-name> <semantic> <direction> <label>
+# A semantic that IS known on the stage but used in the wrong place: an input
+# or an output.  An inout parameter is both, so its rows carry <direction>
+# both and expect the message for whichever place the check names first.
+expect_place_refuse() {
+    local profile="$1" body="$2" on_name="$3" semantic="$4" direction="$5" label="$6"
+    local src="$work/case.cg" out="$work/case.bin"
+    printf '%s' "$body" > "$src"
+    local status
+    status="$(run "$profile" "$src" "$out")"
+    [[ "$status" == 1 ]] || {
+        tail -n 5 "$out.log" >&2
+        fail "$label: exited $status, expected exactly 1"
+    }
+    [[ -f "$out" ]] && fail "$label: refused but still wrote a container"
+    grep -qF "error: semantic '$semantic' cannot be used for an $direction, on '$on_name'" "$out.log" || {
+        grep -E ': error: ' "$out.log" >&2
+        fail "$label: expected <semantic '$semantic' cannot be used for an $direction, on '$on_name'>"
+    }
+    local errors
+    errors="$(grep -cE ': error: ' "$out.log" || true)"
+    [[ "$errors" == 1 ]] || {
+        grep -E ': error: ' "$out.log" >&2
+        fail "$label: $errors diagnostics; the contract is exactly one"
+    }
+}
+
 FP=sce_fp_rsx
 VP=sce_vp_rsx
 
@@ -270,5 +297,64 @@ for name in POSITION HPOS COLOR COL BCOL DIFFUSE SPECULAR FOG FOGC FOGCOORD FOGP
     known_name "$status" "vp $name"
     rm -f "$out" "$out.log"
 done
+
+# ---- a known name in the wrong place --------------------------------------
+# A semantic that IS known on the stage can still be refused for the place it
+# is used in: a vertex input, a vertex output, a fragment input, a fragment
+# output (measured on the established compiler).  An inout parameter is both
+# an input and an output.  The tables live in semantic.cpp.
+#
+# Vertex INPUT place.
+for name in HPOS COL BCOL FOG FOGC FOGP PSIZ TEX TEXUNIT WPOS CLP C; do
+    expect_place_refuse "$VP" "float4 main(float4 p : $name) : POSITION { return p; }" \
+        p "$name" input "vp input $name"
+done
+# Vertex OUTPUT place.
+for name in DIFFUSE SPECULAR FOGCOORD TEXUNIT NORMAL TANGENT BINORMAL BLENDWEIGHT BLENDINDICES TESSFACTOR ATTR C; do
+    expect_place_refuse "$VP" "void main(out float4 o : $name) { o = 1; }" \
+        o "$name" output "vp output $name"
+done
+# Fragment INPUT place.
+for name in DEPTH DEPR TEXUNIT C; do
+    expect_place_refuse "$FP" "float4 main(float4 p : $name) : COLOR { return p; }" \
+        p "$name" input "fp input $name"
+done
+# Fragment OUTPUT place.
+for name in POSITION HPOS BCOL FOG FOGC FOGFRAC FOGP PSIZE PSIZ TEXCOORD TEX TEXUNIT WPOS FACE CLP C; do
+    expect_place_refuse "$FP" "void main(out float4 o : $name) { o = 1; }" \
+        o "$name" output "fp output $name"
+done
+# An inout parameter is both: the check names the direction whose table has
+# the name, and the input when both have it.
+expect_place_refuse "$VP" "void main(inout float4 a : NORMAL, out float4 q : POSITION) { q = a; }" \
+    a NORMAL output "vp inout is both (NORMAL)"
+expect_place_refuse "$VP" "void main(inout float4 a : DIFFUSE, out float4 q : POSITION) { q = a; }" \
+    a DIFFUSE output "vp inout is both (DIFFUSE)"
+expect_place_refuse "$FP" "void main(inout float4 a : DEPTH, out float4 q : COLOR0) { q = a; }" \
+    a DEPTH input "fp inout is both (DEPTH)"
+expect_place_refuse "$FP" "void main(inout float4 a : POSITION, out float4 q : COLOR0) { q = a; }" \
+    a POSITION output "fp inout is both (POSITION)"
+# A struct parameter's members are inputs, a struct result's members are outputs.
+expect_place_refuse "$VP" "struct S { float4 k : COL; }; float4 main(S s) : POSITION { return s.k; }" \
+    s.k COL input "vp struct parameter member is an input"
+expect_place_refuse "$FP" "struct S { float4 k : DEPTH; }; float4 main(S s) : COLOR { return s.k; }" \
+    s.k DEPTH input "fp struct parameter member is an input"
+expect_place_refuse "$VP" "struct O { float4 k : NORMAL; }; O main(float4 p : TEXCOORD0) { O o; o.k = p; return o; }" \
+    main.k NORMAL output "vp struct result member is an output"
+expect_place_refuse "$FP" "struct O { float4 k : POSITION; }; O main(float4 p : TEXCOORD0) { O o; o.k = p; return o; }" \
+    main.k POSITION output "fp struct result member is an output"
+# An unused or never-written member is refused too.
+expect_place_refuse "$VP" "struct S { float4 k : COL; float4 t : TEXCOORD1; }; float4 main(S s) : POSITION { return s.t; }" \
+    s.k COL input "vp unused struct member"
+expect_place_refuse "$FP" "struct O { float4 k : POSITION; }; O main(float4 p : TEXCOORD0) { O o; return o; }" \
+    main.k POSITION output "fp unwritten result member"
+# A uniform parameter and a sampler parameter keep any name.
+expect_accept "$VP" "float4 main(uniform float4 u : DIFFUSE) : POSITION { return u; }" \
+    "vp uniform parameter keeps any name"
+expect_accept "$VP" "float4 main(sampler2D s : DEPTH) : POSITION { return 1; }" \
+    "vp sampler parameter keeps any name"
+# A name in the right place is not refused by the front end (it may be refused
+# by a later step; that is a different check).  The known-name loops above
+# cover every known name on an entry in parameter for both stages.
 
 printf 'entry-unknown-semantic-test: PASS\n'

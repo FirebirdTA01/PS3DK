@@ -18,8 +18,10 @@ CASES = [
      r'^rsx-cg-compiler: error: nv40-general: screen-space derivatives are fragment-only'),
     # A semantic-less struct member now takes an implicit TEXCOORD (measured;
     # value-checked by implicit-varying); 'semantic' keeps this message's shape.
-    ('semantic', 'fp', 'struct Input {float4 shade:TEXUNIT0;}; float4 main(Input data):COLOR {return data.shade;}',
-     r"unsupported input semantic.*TEXUNIT0.*entry 'main'.*input 'data.shade'.*vec4"),
+    # BCOL0 is a fragment INPUT semantic the back end does not lower, so this
+    # reaches the back end's message; TEXUNIT0 is refused by the front end.
+    ('semantic', 'fp', 'struct Input {float4 shade:BCOL0;}; float4 main(Input data):COLOR {return data.shade;}',
+     r"unsupported input semantic.*BCOL0.*entry 'main'.*input 'data.shade'.*vec4"),
     # An array of varying matrices beside an implicit input must refuse by name
     # (vp-varying-matrix-input), not silently bind the wrong attributes.  This
     # refusal printed without the error: prefix until main.cpp routed it through
