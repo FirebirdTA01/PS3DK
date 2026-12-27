@@ -183,7 +183,7 @@ int SemanticAnalyzer::warningCount() const
 
 void SemanticAnalyzer::error(const SourceLocation& loc, const std::string& message)
 {
-    diagnostics_.emplace_back(SemanticDiagnostic::Severity::Error, loc, message);
+    diagnostics_.emplace_back(SemanticDiagnostic::Severity::Error, loc, withSourceNames(message));
 }
 
 void SemanticAnalyzer::warning(const SourceLocation& loc, const std::string& message)

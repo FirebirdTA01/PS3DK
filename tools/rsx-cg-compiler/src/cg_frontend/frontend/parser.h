@@ -114,6 +114,7 @@ private:
     std::shared_ptr<TypeNode> parseArrayType(std::shared_ptr<TypeNode> elementType);
     std::shared_ptr<TypeNode> parseArraySuffixes(std::shared_ptr<TypeNode> type);
     void retypeShadowedTypeNames();
+    void moveStructDefinitions();
     std::set<size_t> shadowedTypeTokens_;
     BaseType tokenToBaseType(TokenType type) const;
 
