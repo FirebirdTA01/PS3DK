@@ -167,17 +167,21 @@ printed to stdout.
 
 | Option | Default | Effect |
 |---|---|---|
-| `-O0` / `--O0` | | Fragment programs are packed only when they do not fit the register budget otherwise (see [below](#which-setting-is-faster-for-my-shader)). Everything else as at `-O1`. |
+| `-O0` / `--O0` | | Fragment programs are packed only when they do not fit the register budget otherwise, and the fragment steps marked with `-O0` [below](#which-setting-is-faster-for-my-shader) are left out. Everything else as at `-O1`. |
 | `-O1`, `-O2`, `-O3` (also `--O1` ... `--O3`) | `-O1` | Optimisation level, named to match the established compiler's levels. All three give the same output today. |
-| `-O4` / `--O4` | | Reserved for optimisations that are not safe to apply by default. Gives the default program today. |
+| `-O4` / `--O4` | | Reserved for searches that cost compile time, for example trying several instruction orders. Gives the default program today. |
 | `--simplify-all` | off | Remove every operation of a fragment program that does nothing. Can make a program faster or slower: see [Which setting is faster for my shader](#which-setting-is-faster-for-my-shader). |
 | `--fastmath` | on | Fast-math. |
 | `--nofastmath` | | Disable fast-math. Accepted for compatibility: no effect today. |
 
-**Current behaviour:** `-O1` to `-O3` and the fast-math switches are accepted
+**Current behaviour:** `-O1` to `-O4` and the fast-math switches are accepted
 and recorded, but no pass in this compiler is gated on them yet, so they all
-produce the same output today. `-O0` turns the optional scalar packing off, and
-`--simplify-all` is the only other option that changes the speed of a program. The cleanup the
+produce the same output today. `-O0` is different: it turns the optional scalar
+packing off and leaves out the other fragment steps that the next section marks
+with `-O0`. Of 1018 real fragment programs, 449 had other instruction or
+register counts at `-O0`: 4.6 percent more instructions and 27 percent more
+registers in total, and no program had fewer registers. `--simplify-all` is the only other option that changes the speed of a
+program. The cleanup the
 compiler always does (algebraic simplification, common-subexpression
 elimination, dead-code elimination, constant folding and constant sharing,
 if-conversion, expansion of `for` loops with constant bounds) runs at every level.
@@ -372,6 +376,15 @@ otherwise. Leave `-O0` off otherwise: the unpacked build never has fewer
 registers. Cost of the default: compile time, since the back end runs up to
 four times for a fragment program (up to twice at `-O0`). Vertex programs
 are not affected.
+
+**When to use `-O4`:** not yet. It gives the default program today, at the
+default compile time. An improvement that keeps every value and is measured
+faster on the console goes into the default level, so the default level is
+already the fastest build this compiler has. `-O4` is kept for searches whose
+price is compile time: trying several instruction orders, or calculating a
+cheap value again instead of holding it in a register. When the first one is
+in, this section will say what it gains and what it costs. Until then a build
+script may pass `-O4` without harm, and gains nothing by it.
 
 **How to measure it.** Build the shader both ways and compare the time on the
 console, with the textures of your game. With CMake one program can hold both
@@ -1211,7 +1224,7 @@ from the front end; one that does not comes from the back end.
 
 ## Known limits
 
-- **`-O1` to `-O4` and the fast-math switches have no effect yet** (see [Optimisation](#optimisation)).
+- **`-O1` to `-O4` all give the same program, and the fast-math switches have no effect yet** (see [Optimisation](#optimisation)). Only `-O0` differs.
   The fast/nofast pairs in the differential rig exist to catch the day they
   do.
 - **Loops:** `while` and `do`/`while` are refused; `for` is expanded (up to 64
@@ -1271,7 +1284,8 @@ from the front end; one that does not comes from the back end.
   (`rsx_cg::atLeast(opts.opt, rsx_cg::OptLevel::O2) && opts.fastmath`). A
   pass that changes behaviour gets its own `CompileOptions` field. An
   improvement that is measured faster on the console and keeps every value
-  goes into the default level; `-O4` is for what is not safe by default.
+  goes into the default level; `-O4` is for searches that keep every value
+  too but cost compile time.
 - Extensions are registered in `src/extensions.{h,cpp}`. Each is off by
   default, has exactly one table row, and must reduce to a construct the
   unflagged compiler already accepts; its disabled-mode diagnostic names the

@@ -53,6 +53,12 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: what `-O0` and `-O4` do is described as it is.**  The documentation and
+  `--help` called `-O4` the level for optimisations that are not safe by default.  It is kept for
+  searches that cost compile time and gives the default program today; the documentation says when
+  to pass it.  It also said that `-O0` changes the scalar packing only; `-O0` leaves out further
+  steps of the fragment back end, and the measured difference is given.  No program changes.
+
 - **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays
   were missing from the parameter list of a vertex program, and `a[1]` or `s.x` were flat names that
   PSGL does not find.  The list is a tree now, as on the established compiler, and has only parameters
