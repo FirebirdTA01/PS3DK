@@ -160,6 +160,10 @@ The version stamped into builds is generated from the most recent
   A struct that contains itself is an error; it could crash the compiler.  After `float static T = 2;`
   with a type `T`, `(T)-1` is the variable minus one, no longer a cast.
 
+- **`rsx-cg-compiler`: an unknown semantic on the entry function is refused.**  `SV_POSITION`, `SV_TARGET` or a
+  misspelt name on a parameter or the result of `main` was accepted without a message.  It is an error now,
+  `unknown semantic 'SV_POSITION' on 'pos'`, also in a struct and for a parameter that is not used.
+
 - **`rsx-cg-compiler`: `#line`, `# 30` and `#` alone.**  After `#line 30` without a file name an error in the
   next line named line 30, the established compiler names 29; with a file name both say 30.  `# 30` and
   `# 30 "file.cg"` are accepted as line markers, and `#` alone, `# !!` and `#(x)` are ignored instead of
