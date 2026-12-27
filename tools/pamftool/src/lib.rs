@@ -20,8 +20,7 @@
 //!   nested sizes (`0x50`, `0x70`, `0x82`) all end at the same place
 //! - `0x54` u16 0; `0x56` u48 start time, `0x5C` u48 end time, 90 kHz clock
 //!   (start is 90000 in all measured files)
-//! - `0x62` u32 mux rate bound (raw number; the MPEG unit of 50 bytes/s is not
-//!   proven); `0x66` u32 STD delay bound, 90 kHz; `0x6A` u32 number of streams
+//! - `0x62` u32 mux rate bound, in units of 50 bytes/s; `0x66` u32 STD delay bound, 90 kHz; `0x6A` u32 number of streams
 //! - `0x6E` u8 0; `0x6F` u8 number of grouping periods
 //! - `0x70` u32 size of the period, from `0x74`; `0x74` u48 start, `0x7A` u48
 //!   end; `0x80` u8 0; `0x81` u8 number of groups
@@ -44,9 +43,10 @@
 //!   n-th reference picture / 2048 - 1; `+2` u48 time; `+8` u32 position in
 //!   units of 2048 from the start of the data
 //!
-//! STILL OPEN (not guessed): the meaning of the frame rate codes, and the audio
-//! rate codes other than 1.  The measured bits of a stream entry and of an
-//! entry point are in the tables of docs/tools/pamftool.md.
+//! STILL OPEN (not guessed): the audio rate codes other than 1, and the meaning
+//! of the deblocking flag, nfwIdc and maxMeanBitrate.  The measured bits of a
+//! stream entry and of an entry point are in the tables of
+//! docs/tools/pamftool.md.
 //!
 //! The parser refuses, with a clear message: a wrong magic, an unsupported
 //! version, a size or offset outside the file, a stream count that does not fit
@@ -57,6 +57,12 @@
 //! the end of the data, and a file with no streams.  No input panics, loops for
 //! ever or allocates hugely: the entry point tables must lie inside the header
 //! and follow one another, so their sum is limited by the header size.
+
+mod avc;
+mod create;
+
+pub use avc::AvcError;
+pub use create::{create_pamf, CreateError, CreateOptions, FrameRate, DEFAULT_MUX_RATE, FRAME_RATES, MAX_MUX_RATE};
 
 use std::io;
 
@@ -170,8 +176,8 @@ pub struct AvcParams {
     /// `+18` bit 6: videoSignalInfoFlag.
     pub video_signal_info_flag: bool,
     /// `+18` bits 0-3: the frame rate code.  The library reports
-    /// frameRateInfo = code - 1 (code 0 gives 0xFF); the meaning of the codes
-    /// was not measured, so this is the code only.
+    /// frameRateInfo = code - 1 (code 0 gives 0xFF).  The rates are in
+    /// [`FRAME_RATES`].
     pub frame_rate_code: u8,
     pub aspect_code: u8,
     pub width: u32,
