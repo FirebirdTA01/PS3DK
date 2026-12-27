@@ -150,6 +150,9 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: arrays of structs with values at file scope.**  `static P g[2] = {{..}, {..}};` was
   refused, and so was every use of a static array of structs.  For a uniform one each member gets its
   default in the container.  Arrays of such arrays are still refused.
+- **`rsx-cg-compiler`: struct definitions wherever a type can stand.**  `static struct V { .. } g;`,
+  `struct { .. } g;`, a struct inside a function or inside another struct, and one for a parameter or a
+  function result were refused.  A tag from a block or a struct is known only there.
 
 - **`rsx-cg-compiler`: functions that return a struct.**  `S f(S s) { s.x += 1; return s; }` was refused,
   as were `return other(s);`, `return s.inner;`, a result passed on, `g(f(s))`, and `s = f(s);` for a
