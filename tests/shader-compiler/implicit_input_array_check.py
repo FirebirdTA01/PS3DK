@@ -107,9 +107,12 @@ LIMIT_ROWS = [
 
 # An unread array that runs past the last slot: stage, semantic, resources of
 # its two elements.  Both spellings, `x[k]` and `s.x[k]`, are checked.
+# ATTR is not a fragment semantic (measured: the established compiler refuses
+# it there), so the fp ATTR14 row is not here; entry-unknown-semantic-test
+# covers ATTR in the fragment stage as a refusal.
 TAIL_ROWS = [
     ("fp", "COLOR1", 2758, NONE), ("fp", "COLOR3", NONE, NONE), ("fp", "TEXCOORD9", TEX + 9, NONE),
-    ("fp", "ATTR14", NONE, NONE), ("vp", "COLOR1", ATTR + 4, NONE), ("vp", "COLOR3", NONE, NONE),
+    ("vp", "COLOR1", ATTR + 4, NONE), ("vp", "COLOR3", NONE, NONE),
     ("vp", "TEXCOORD7", ATTR + 15, NONE), ("vp", "TEXCOORD9", NONE, NONE), ("vp", "ATTR15", ATTR + 15, NONE),
 ]
 
