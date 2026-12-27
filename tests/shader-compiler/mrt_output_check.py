@@ -180,7 +180,7 @@ def main():
         result = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)], capture_output=True, timeout=30)
         assert result.returncode == 1, ('COLOR4 refusal', result.returncode)
         assert not out.exists(), 'COLOR4 refusal emitted an artifact'
-        assert b'colour output' in result.stderr.lower(), result.stderr
+        assert b'has a number that is too large' in result.stderr, result.stderr
         print('PASS: COLOR4 refusal', flush=True)
 
 

@@ -71,6 +71,7 @@ known_name() {
     local status="$1" label="$2"
     grep -qF "error: unknown semantic" "$out.log" && fail "$label: a known name was refused as unknown"
     grep -qF "cannot be used for an" "$out.log" && fail "$label: a name was refused in a right place"
+    grep -qF "has a number that is too large" "$out.log" && fail "$label: a right number was refused"
     if [[ "$status" == 0 ]]; then
         [[ -s "$out" ]] || fail "$label: no container"
     else
@@ -364,5 +365,77 @@ expect_place_refuse "$FP" "struct S { float4 k : TEXCOORD0; }; void main(inout S
 expect_accept "$VP" "float4 main(float4 p : POSITION, uniform float4 u : COL) : POSITION { return p * u; }" "vp uniform COL"
 expect_accept "$FP" "float4 main(float2 p : TEXCOORD0, uniform float4 u : DEPTH) : COLOR { return p.xyxy * u; }" "fp uniform DEPTH"
 expect_accept "$FP" "float4 main(float2 p : TEXCOORD0, sampler2D s : DEPTH) : COLOR { return tex2D(s, p); }" "fp sampler DEPTH"
+
+# ---- a number that is too large for the place ------------------------------
+# expect_number_refuse <profile> <body> <on-name> <semantic> <direction> <highest>
+expect_number_refuse() {
+    local profile="$1" body="$2" on_name="$3" semantic="$4" direction="$5" highest="$6"
+    local src="$work/case.cg" out="$work/case.bin" label="$1 $4 as an $5" status errors
+    printf '%s' "$body" > "$src"
+    status="$(run "$profile" "$src" "$out")"
+    [[ "$status" == 1 ]] || { tail -n 5 "$out.log" >&2; fail "$label: exited $status, expected exactly 1"; }
+    [[ -f "$out" ]] && fail "$label: refused but still wrote a container"
+    grep -qF "error: semantic '$semantic' has a number that is too large for an $direction (highest $highest), on '$on_name'" \
+        "$out.log" || { tail -n 5 "$out.log" >&2; fail "$label: another message"; }
+    errors="$(grep -cE ': error: ' "$out.log" || true)"
+    [[ "$errors" == 1 ]] || fail "$label: $errors diagnostics; the contract is exactly one"
+}
+
+# numbers <profile> <source> <on-name> <direction> NAME:HIGHEST...: the highest
+# number passes this check and the next one does not.
+numbers() {
+    local profile="$1" source="$2" on_name="$3" direction="$4" entry name highest
+    shift 4
+    for entry in "$@"; do
+        name="${entry%:*}" highest="${entry#*:}"
+        allowed "$profile" "$source" "$name$highest"
+        expect_number_refuse "$profile" "${source//NAME/$name$((highest + 1))}" "$on_name" "$name$((highest + 1))" \
+            "$direction" "$highest"
+    done
+}
+numbers "$VP" 'float4 main(float4 p : NAME) : POSITION { return p; }' p input ATTR:15 TEXCOORD:7 COLOR:1 POSITION:0 \
+    NORMAL:0 DIFFUSE:0 SPECULAR:0 FOGCOORD:0 PSIZE:0 TANGENT:0 BINORMAL:0 BLENDWEIGHT:0 BLENDINDICES:0 TESSFACTOR:0
+numbers "$FP" 'float4 main(float4 p : NAME) : COLOR { return p; }' p input TEXCOORD:9 TEX:9 CLP:5 COLOR:1 COL:1 BCOL:1 \
+    WPOS:0 FOG:0 FOGC:0 FOGFRAC:0 FOGP:0 FACE:0 POSITION:0 HPOS:0 PSIZE:0 PSIZ:0
+vertex_outputs=(TEXCOORD:9 TEX:9 CLP:5 COLOR:1 COL:1 BCOL:1 POSITION:0 HPOS:0 FOG:0 FOGC:0 FOGP:0 PSIZE:0 PSIZ:0 WPOS:0)
+numbers "$VP" 'void main(out float4 o : NAME) { o = 1; }' o output "${vertex_outputs[@]}"
+numbers "$VP" 'float4 main() : NAME { return 1; }' main output "${vertex_outputs[@]}"
+numbers "$FP" 'void main(out float4 o : NAME) { o = 1; }' o output COLOR:3 COL:3 DEPTH:0 DEPR:0
+numbers "$FP" 'float4 main() : NAME { return 1; }' main output COLOR:3 COL:3 DEPTH:0 DEPR:0
+# The members of a struct, and an inout parameter, which is an input as well.
+numbers "$VP" 'struct S { float4 k : NAME; }; float4 main(S s) : POSITION { return 1; }' s.k input TEXCOORD:7
+numbers "$FP" 'struct O { float4 k : NAME; }; O main() { O o; o.k = 1; return o; }' main.k output COLOR:3
+numbers "$VP" 'void main(inout float4 a : NAME, out float4 q : POSITION) { q = a; }' a input TEXCOORD:7 COLOR:1
+numbers "$FP" 'void main(inout float4 a : NAME) { a += 1; }' a input COLOR:1
+# More digits than a number has, and small letters.
+expect_number_refuse "$FP" 'float4 main(float4 p : TEXCOORD99999999999999999999) : COLOR { return p; }' \
+    p TEXCOORD99999999999999999999 input 9
+expect_number_refuse "$VP" 'float4 main(float4 p : texcoord8) : POSITION { return p; }' p texcoord8 input 7
+# The number in brackets.  Digits before them belong to the name.
+allowed "$FP" 'float4 main(float4 p : NAME) : COLOR { return p; }' 'TEXCOORD[9]'
+expect_number_refuse "$FP" 'float4 main(float4 p : TEXCOORD[10]) : COLOR { return p; }' p 'TEXCOORD[10]' input 9
+expect_number_refuse "$VP" 'void main(out float4 o : COLOR[2]) { o = 1; }' o 'COLOR[2]' output 1
+expect_refuse "$FP" 'float4 main(float4 p : TEXCOORD1[2]) : COLOR { return p; }' p 'TEXCOORD1[2]' 'fp TEXCOORD1[2]'
+# The message has the number as it was written.
+expect_refuse "$FP" 'float4 main(float4 p : TEXCOORD1[0]) : COLOR { return p; }' p 'TEXCOORD1[0]' 'fp TEXCOORD1[0]'
+expect_number_refuse "$VP" 'float4 main(float4 p : TEXCOORD[010]) : POSITION { return p; }' p 'TEXCOORD[010]' input 7
+expect_number_refuse "$FP" 'float4 main(float4 p : COLOR[1000001]) : COLOR { return p; }' p 'COLOR[1000001]' input 1
+# A uniform and a sampler keep such a number.
+expect_accept "$FP" 'float4 main(uniform float4 u : TEXCOORD12) : COLOR { return u; }' 'fp uniform TEXCOORD12'
+expect_accept "$VP" 'float4 main(float4 p : POSITION, uniform float4 u : COLOR7) : POSITION { return p * u; }' 'vp uniform COLOR7'
+expect_accept "$FP" 'float4 main(float2 p : TEXCOORD0, sampler2D s : TEXCOORD12) : COLOR { return tex2D(s, p); }' 'fp sampler TEXCOORD12'
+
+# The container has the register of an unused uniform as it was written.
+expect_register() {
+    printf 'uniform float4 u : register(%s); float4 main(float4 p : TEXCOORD0) : COLOR { return p; }' "$1" > "$work/case.cg"
+    status="$(run "$FP" "$work/case.cg" "$work/case.bin")"
+    [[ "$status" == 0 ]] || fail "fp unused register($1): exited $status"
+    LC_ALL=C grep -qaP "\x00$1\x00" "$work/case.bin" || fail "fp unused register($1): not in the container"
+}
+expect_register C5
+expect_register C1000001
+# A register number with too many digits does not stop the compiler.
+expect_accept "$FP" 'uniform float4 u : register(C99999999999); float4 main(float4 p : TEXCOORD0) : COLOR { return p; }' \
+    'fp unused register(C99999999999)'
 
 printf 'entry-unknown-semantic-test: PASS\n'
