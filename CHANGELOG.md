@@ -145,6 +145,8 @@ The version stamped into builds is generated from the most recent
   one had the number.
 - **`rsx-cg-compiler`: lost writes to a `static` variable.**  With a parameter or a local of the same name
   in `main`, a write two function calls deep was lost for the functions that read the variable later.
+- **`rsx-cg-compiler`: array members of a returned struct.**  `f(x).q[1]` works, and so does `f(x).q` as
+  a value to copy or as an argument.  Both were refused.
 
 - **`rsx-cg-compiler`: functions that return a struct.**  `S f(S s) { s.x += 1; return s; }` was refused,
   as were `return other(s);`, `return s.inner;`, a result passed on, `g(f(s))`, and `s = f(s);` for a
