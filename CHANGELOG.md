@@ -136,6 +136,10 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: functions that return a struct.**  `S f(S s) { s.x += 1; return s; }` was refused,
+  as were `return other(s);`, `return s.inner;`, a result passed on, `g(f(s))`, and `s = f(s);` for a
+  struct with an array.  A result that depends on a run-time `return` in a branch is still refused.
+
 - **`rsx-cg-compiler`: qualifiers in any order, and `struct S` as a type.**  `float static const k`,
   `uniform const float k`, `typedef const float T`, `struct S f(struct S s)` and
   `struct S { ... } a, b;` were refused.  `const float k;` and `extern float k;` at file scope are

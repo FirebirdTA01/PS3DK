@@ -14,9 +14,8 @@ with `f` returning `q.a + q.b` is 3*TEX0 + 2*TEX1; the unfixed compiler
 emitted TEX0 + TEX1 with exit 0.
 
 Every row is judged by VALUE with the evaluators (inputs are small dyadic
-numbers, so each expected value is exact in binary32).  Three rows must stay
-refused: a member the argument never assigned has no input behind it, and
-a call result passed straight in is a gap, not a silent read.
+numbers, so each expected value is exact in binary32).  Two rows must stay
+refused: a member the argument never assigned has no input behind it.
 """
 import argparse
 import subprocess
@@ -96,6 +95,12 @@ FP_ROWS = {
     'returned_then_passed': (PLAN + UV2 + ' S atPlan = make(uv);\n'
                              ' return float4(inner(atPlan), 1);\n}\n',
                              lambda a, b, c: plan(a) + [1.0]),
+    # the result of a call passed straight in
+    'call_result_argument': ('struct V { float3 a : TEXCOORD0; float3 b : TEXCOORD1; };\n'
+                             'V g(float3 n, float3 m) { V r; r.a = n * 2; r.b = m * 3; return r; }\n'
+                             'float3 f(V q) { return q.a + q.b; }\n'
+                             'float4 main(float3 n : TEXCOORD0, float3 m : TEXCOORD1) : COLOR {\n'
+                             ' return float4(f(g(n, m)), 1);\n}\n', v3(lambda a, b, c: 2 * a + 3 * b)),
     # forwarded from helper to helper, every combination of names
     'forwarded_same_name': (PLAN + UV2 + ' S atPlan = make(uv);\n'
                             ' return float4(blend(2, atPlan), 1);\n}\n',
@@ -123,11 +128,6 @@ FP_REFUSED = {
                                  'float3 f(W q) { return q.a * q.k; }\n'
                                  'float4 main(float3 n : TEXCOORD0) : COLOR {\n W l; l.a = n;\n'
                                  ' return float4(f(l), 1);\n}\n', 'struct-value-argument'),
-    'call_result_argument': ('struct V { float3 a : TEXCOORD0; float3 b : TEXCOORD1; };\n'
-                             'V g(float3 n, float3 m) { V r; r.a = n * 2; r.b = m * 3; return r; }\n'
-                             'float3 f(V q) { return q.a + q.b; }\n'
-                             'float4 main(float3 n : TEXCOORD2, float3 m : TEXCOORD3) : COLOR {\n'
-                             ' return float4(f(g(n, m)), 1);\n}\n', 'struct-value-argument'),
 }
 VPH = ('struct A { float4 p : POSITION; float3 a : TEXCOORD0; float3 b : TEXCOORD1; };\n'
        'float3 f(A q) { return q.a + q.b; }\n'

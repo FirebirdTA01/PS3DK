@@ -8299,7 +8299,9 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
             copyArrayValue(expr->left, expr->right);
             return InvalidIRValue;
         }
-        IRValueID rhsValue = buildExpr(expr->right.get());
+        KeptStructCalls kept(*this);
+        IRValueID rhsValue = expr->op == BinaryOp::Assign && KeptStructCalls::returnsStruct(*this, expr->right.get())
+            ? kept.build(expr->right.get()) : buildExpr(expr->right.get());
 
         if (expr->op == BinaryOp::Assign)
         {
@@ -8960,6 +8962,7 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
     std::vector<bool> captureStructArgument(expr->arguments.size(), false);
     std::vector<IRValueID> savedStructIndex(expr->arguments.size(), InvalidIRValue);
     FixedIndices fixedTargets;
+    KeptStructCalls kept(*this);
     for (size_t i = 0; i < expr->arguments.size(); ++i)
     {
         if (calleeDecl && i < calleeDecl->parameters.size() &&
@@ -9052,6 +9055,13 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
                 argValues.push_back(InvalidIRValue);
                 continue;
             }
+        }
+        // g(h(s)): g's parameter is bound to the members of the struct that h
+        // returns like to those of a variable.
+        if (calleeDecl && i < calleeDecl->parameters.size() && KeptStructCalls::returnsStruct(*this, expr->arguments[i].get()))
+        {
+            argValues.push_back(kept.build(expr->arguments[i].get()));
+            continue;
         }
         argValues.push_back(buildExpr(expr->arguments[i].get()));
     }
@@ -10063,6 +10073,48 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
 
 
 
+// Calls that return a struct and are not the value of a variable: the members
+// of the result are kept under a name of their own as long as this lives.
+bool IRBuilder::KeptStructCalls::returnsStruct(IRBuilder& builder, const ExprNode* expr)
+{
+    if (!expr || expr->kind != ExprKind::Call) return false;
+    const DeclNode* function = static_cast<const CallExpr*>(expr)->resolvedFunction;
+    return function && function->kind == DeclKind::Function &&
+           builder.getStructFields(static_cast<const FunctionDecl*>(function)->returnType.get());
+}
+
+IRValueID IRBuilder::KeptStructCalls::build(ExprNode* expr)
+{
+    auto* call = static_cast<CallExpr*>(expr);
+    // '$' cannot occur in a source name.
+    const std::string name = "$call.value." + std::to_string(++builder_.structReturnSerial_);
+    builder_.structReturnDest_[call] = name;
+    const IRValueID value = builder_.buildExpr(call);
+    builder_.structReturnDest_.erase(call);
+    if (builder_.structReturnInstalled_.erase(call))
+    {
+        builder_.structCallNames_[call] = name;
+        calls_.emplace_back(call, name);
+    }
+    return value;
+}
+
+IRBuilder::KeptStructCalls::~KeptStructCalls()
+{
+    for (const auto& kept : calls_)
+    {
+        const std::string& name = kept.second;
+        builder_.structCallNames_.erase(kept.first);
+        const auto drop = [&name](auto& names) {
+            for (auto it = names.begin(); it != names.end();)
+                if (it->first == name || it->first.compare(0, name.size() + 1, name + ".") == 0) it = names.erase(it);
+                else ++it;
+        };
+        drop(builder_.nameToValue_);
+        drop(builder_.localArrayValues_);
+    }
+}
+
 bool IRBuilder::flattenedStructArgument(const CallExpr* call, size_t i)
 {
     if (!call->resolvedFunction || call->resolvedFunction->kind != DeclKind::Function) return false;
@@ -10222,7 +10274,11 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     // a parameter is bound, which can hide a name in the row index `q[1-i]`.
     std::vector<std::string> argumentKeys(callee->parameters.size());
     for (size_t i = 0; i < argumentKeys.size() && i < expr->arguments.size(); ++i)
-        if (!expr->arguments[i] || !storageKey(expr->arguments[i].get(), argumentKeys[i])) argumentKeys[i].clear();
+    {
+        const auto call = structCallNames_.find(expr->arguments[i].get());
+        if (call != structCallNames_.end()) argumentKeys[i] = call->second;
+        else if (!expr->arguments[i] || !storageKey(expr->arguments[i].get(), argumentKeys[i])) argumentKeys[i].clear();
+    }
 
     auto savedDecls = declToValue_;
     const ScopeState savedScope = scope_;   // the whole per-scope state, once
@@ -13174,7 +13230,10 @@ bool IRBuilder::copyArrayAggregate(const std::string& destination, ExprNode* sou
     while (source && source->kind == ExprKind::Binary &&
            static_cast<BinaryExpr*>(source)->op == BinaryOp::Assign)
         source = static_cast<BinaryExpr*>(source)->left.get();
-    if (!source || !storageKey(source, origin))
+    const auto call = structCallNames_.find(source);
+    if (call != structCallNames_.end())
+        origin = call->second;
+    else if (!source || !storageKey(source, origin))
     {
         error("array-bearing struct copy requires a tracked source (member-array-storage)");
         return true;

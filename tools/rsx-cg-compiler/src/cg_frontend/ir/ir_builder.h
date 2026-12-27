@@ -242,6 +242,22 @@ private:
     // A counter, not the CallExpr address, so the name is the same string on
     // every host and every run.
     size_t structReturnSerial_ = 0;
+    // A struct-returning call as an argument or as the value of an assignment,
+    // and the name the members of its result have until that is done.
+    std::unordered_map<const ExprNode*, std::string> structCallNames_;
+    class KeptStructCalls
+    {
+    public:
+        explicit KeptStructCalls(IRBuilder& builder) : builder_(builder) {}
+        KeptStructCalls(const KeptStructCalls&) = delete;
+        KeptStructCalls& operator=(const KeptStructCalls&) = delete;
+        ~KeptStructCalls();
+        static bool returnsStruct(IRBuilder& builder, const ExprNode* expr);
+        IRValueID build(ExprNode* call);
+    private:
+        IRBuilder& builder_;
+        std::vector<std::pair<const ExprNode*, std::string>> calls_;
+    };
     // The blockDeclared_ index of the inlining frame being built: its callee's
     // top-level block.  A struct return counts as returning a LOCAL only when
     // that local is declared at this level (see the return statement).
