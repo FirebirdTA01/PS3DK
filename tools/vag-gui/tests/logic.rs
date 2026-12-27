@@ -1,0 +1,760 @@
+//! Tests of everything behind the window, on generated sounds and without a
+//! sound device.
+
+use std::cell::RefCell;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
+use vag_gui::audio::MAX_RATE;
+use vag_gui::export::{existing, output_paths, write_files, write_files_with, write_synced};
+use vag_gui::model::{Level, Mode, Model};
+use vag_gui::sound::{check_loop, check_name, LoopField, Sound};
+use vagconv::{decode_vag, encode_vag_channel, vag_info, write_wav, VagPlayer};
+
+fn tone(len: usize, step: f64) -> Vec<i16> {
+    (0..len).map(|i| (12_000.0 * (i as f64 * step).sin()) as i16).collect()
+}
+
+/// A WAV file: 100 blocks and 10 samples.
+fn wav(channels: usize) -> Vec<u8> {
+    let sides = [tone(2810, 0.11), tone(2810, 0.17)];
+    let samples: Vec<i16> = (0..2810).flat_map(|i| (0..channels).map(|c| sides[c][i]).collect::<Vec<_>>()).collect();
+    write_wav(&samples, channels as u16, 22_050).unwrap()
+}
+
+struct NoDevice;
+impl Output for NoDevice {
+    fn start(&self, _: Source, _: u32) -> Result<Playing, String> {
+        Err("no sound device".into())
+    }
+}
+
+/// Keeps the first samples of everything that is played.
+#[derive(Clone, Default)]
+struct Recorder(Rc<RefCell<Vec<Vec<i16>>>>);
+impl Output for Recorder {
+    fn start(&self, source: Source, rate: u32) -> Result<Playing, String> {
+        let progress = Arc::new(Progress::default());
+        let mut buffer = vec![0.0; 2 * 6000];
+        Renderer::new(source, rate, rate, progress.clone())?.render(&mut buffer, 2);
+        self.0.borrow_mut().push(buffer.iter().map(|s| (s * 32768.0) as i16).collect());
+        Ok(Playing::silent(progress))
+    }
+}
+
+fn open(dir: &Path, name: &str, bytes: &[u8], output: impl Output + 'static) -> Model {
+    let path = dir.join(name);
+    fs::write(&path, bytes).unwrap();
+    let mut model = Model::new(Box::new(output));
+    model.open(&path);
+    assert_eq!(model.status.0, Level::Good, "{}", model.status.1);
+    model
+}
+
+fn wait(model: &mut Model) {
+    let start = Instant::now();
+    while model.is_busy() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(2));
+        model.poll();
+    }
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+// ---- opening ---------------------------------------------------------------
+
+#[test]
+fn files_are_known_by_their_content() {
+    let s = Sound::from_bytes(Path::new("x.vag"), wav(2)).unwrap();
+    assert_eq!((s.channels.len(), s.len(), s.rate, s.vag.is_none()), (2, 2810, 22_050, true));
+    assert_eq!(s.channels[1], tone(2810, 0.17));
+    let vag = encode_vag_channel(&tone(2800, 0.11), 32_000, "bell", Some((280, 2800))).unwrap();
+    let s = Sound::from_bytes(Path::new("x.wav"), vag).unwrap();
+    assert_eq!((s.channels.len(), s.len(), s.rate), (1, 2800, 32_000));
+    let vag = s.vag.unwrap();
+    assert_eq!((vag.name.as_str(), vag.loop_range), ("bell", Some((280, 2800))));
+    for (bytes, want) in [
+        (b"OggS".to_vec(), "neither"),
+        (vec![], "neither"),
+        (write_wav(&[], 1, 44_100).unwrap(), "no samples"),
+        (wav(1)[..100].to_vec(), ""),
+        (b"VAGp".to_vec(), "truncated"),
+    ] {
+        let e = Sound::from_bytes(Path::new("x"), bytes).unwrap_err();
+        assert!(e.contains(want), "{e}");
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_opened_leaves_the_open_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    model.loop_on = true;
+    fs::write(dir.path().join("bad.wav"), b"nothing").unwrap();
+    model.open(&dir.path().join("bad.wav"));
+    assert_eq!(model.status.0, Level::Bad);
+    assert!(model.loop_on && model.sound.as_ref().unwrap().path.ends_with("a.wav"));
+}
+
+// ---- checks ----------------------------------------------------------------
+
+#[test]
+fn wrong_loops_name_the_valid_values_beside_them() {
+    use LoopField::{End, Start};
+    // 2810 samples: 100 blocks, the last possible end is 2800.
+    assert_eq!(check_loop("0", "2800", 2810), Ok((0, 2800)));
+    assert_eq!(check_loop(" 28 ", "56", 2810), Ok((28, 56)));
+    let cases: [(&str, &str, LoopField, &[u64]); 17] = [
+        // A start goes with the typed end.
+        ("27", "28", Start, &[0]),
+        ("100", "56", Start, &[28]),
+        ("99999", "56", Start, &[28]),
+        // With a wrong end, it only has to be in the sound.
+        ("27", "29", Start, &[0, 28]),
+        ("30", "2800", Start, &[28, 56]),
+        ("1", "2800", Start, &[0, 28]),
+        ("2799", "2800", Start, &[2772]),
+        ("99999", "2800", Start, &[2772]),
+        ("2800", "2800", Start, &[2772]),
+        ("0", "100", End, &[84, 112]),
+        ("56", "60", End, &[84]),
+        ("0", "2810", End, &[2800]),
+        ("0", "2828", End, &[2800]),
+        ("56", "56", End, &[84]),
+        ("56", "28", End, &[84]),
+        ("", "28", Start, &[]),
+        ("0", "-28", End, &[]),
+    ];
+    for (start, end, field, near) in cases {
+        let e = check_loop(start, end, 2810).unwrap_err();
+        assert_eq!((e.field, e.nearest.as_slice()), (field, near), "{start}:{end} {}", e.message);
+        // What is offered is accepted.
+        for n in near.iter().map(u64::to_string) {
+            let fixed = if field == Start { check_loop(&n, end, 2810) } else { check_loop(start, &n, 2810) };
+            // A second field that is wrong by itself is named next.
+            let good = fixed.as_ref().map_or_else(|e| e.field == End && end == "29", |_| true);
+            assert!(good, "{n} for {start}:{end}: {fixed:?}");
+        }
+    }
+    let huge = u64::MAX.to_string();
+    assert!(check_loop(&huge, "28", 2810).is_err() && check_loop("0", &huge, 2810).is_err());
+    assert!(check_loop("0", "28", 27).unwrap_err().message.contains("at least one block"));
+}
+
+#[test]
+fn a_name_is_refused_and_not_cut() {
+    assert!(check_name("sixteen_letters_").is_ok() && check_name("").is_ok());
+    assert!(check_name("seventeen_letters").unwrap_err().contains("17 bytes"));
+    // Nine characters of two bytes each.
+    assert!(check_name("äääääääää").is_err());
+    assert!(check_name("a\nb").is_err());
+}
+
+#[test]
+fn output_names() {
+    let p = |stem, channels| output_paths(Path::new("d"), stem, "vag", channels);
+    assert_eq!(p("a.b", 1).unwrap(), [Path::new("d").join("a.b.vag")]);
+    assert_eq!(p("a.b", 2).unwrap(), [Path::new("d").join("a.b_L.vag"), Path::new("d").join("a.b_R.vag")]);
+    for bad in ["", "  ", "a/b", "..\\a", "a:b", "a*"] {
+        assert!(p(bad, 1).is_err(), "{bad:?}");
+    }
+}
+
+// ---- preview ---------------------------------------------------------------
+
+fn render(source: Source, rate: u32, device: u32, frames: usize, width: usize) -> (Vec<f32>, Arc<Progress>) {
+    let progress = Arc::new(Progress::default());
+    let mut out = vec![9.0; frames * width];
+    Renderer::new(source, rate, device, progress.clone()).unwrap().render(&mut out, width);
+    (out, progress)
+}
+
+#[test]
+fn the_same_rate_gives_every_sample_unchanged() {
+    let (left, right) = (tone(500, 0.1), tone(500, 0.3));
+    let (out, progress) = render(Source::pcm(Arc::new(vec![left.clone(), right.clone()])), 44_100, 44_100, 500, 3);
+    for (i, f) in out.chunks(3).enumerate() {
+        assert_eq!((f[0] * 32768.0, f[1] * 32768.0, f[2]), (f32::from(left[i]), f32::from(right[i]), 0.0));
+    }
+    assert!(progress.is_finished());
+    // Mono goes to both sides; a device with one channel gets the middle.
+    let (out, _) = render(Source::pcm(Arc::new(vec![left.clone()])), 8000, 8000, 10, 2);
+    assert!(out.chunks(2).all(|f| f[0] == f[1]));
+    let (out, _) = render(Source::pcm(Arc::new(vec![vec![100; 9], vec![300; 9]])), 8000, 8000, 5, 1);
+    assert!(out.iter().all(|&s| s == 200.0 / 32768.0));
+}
+
+#[test]
+fn another_device_rate_keeps_the_length_and_the_line() {
+    let ramp: Vec<i16> = (0..1000).map(|i| i * 30).collect();
+    let (out, progress) = render(Source::pcm(Arc::new(vec![ramp.clone()])), 22_050, 48_000, 2100, 2);
+    for (i, f) in out.chunks(2).enumerate() {
+        let want = i as f64 * 22_050.0 / 48_000.0 * 30.0;
+        assert!((f64::from(f[0]) * 32768.0 - want).abs() < 0.1, "frame {i}");
+    }
+    assert!(!progress.is_finished());
+    let (out, progress) = render(Source::pcm(Arc::new(vec![ramp])), 22_050, 48_000, 2300, 2);
+    assert!(progress.is_finished() && out[2 * 2200..].iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn the_loop_preview_starts_late_but_with_the_right_history() {
+    let file = encode_vag_channel(&tone(2810, 0.11), 22_050, "", Some((280, 2800))).unwrap();
+    let whole: Vec<i16> = VagPlayer::new(&file).unwrap().take(300).flatten().collect();
+    let (out, progress) = render(Source::vag(&[file], 2000).unwrap(), 22_050, 22_050, 4000, 2);
+    let played: Vec<i16> = out.chunks(2).map(|f| (f[0] * 32768.0) as i16).collect();
+    // Sample 2000 is in block 71, which starts at 1988.
+    assert_eq!(played, whole[1988..5988]);
+    assert!(!progress.is_finished());
+    // 4000 frames on: 812 to the end, once around (2520), 668 into the loop;
+    // two more are already read.
+    assert_eq!(progress.position(), 280 + 668 + 2);
+}
+
+#[test]
+fn the_model_plays_what_it_would_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let recorder = Recorder::default();
+    let mut model = open(dir.path(), "a.wav", &wav(2), recorder.clone());
+    model.play(Mode::Source);
+    model.loop_on = true;
+    model.loop_start = "280".into();
+    model.play(Mode::Encoded);
+    wait(&mut model);
+    assert_eq!(model.playing().unwrap().0, Mode::Encoded);
+    model.export();
+    wait(&mut model);
+    let files = ["a_L.vag", "a_R.vag"].map(|n| fs::read(dir.path().join(n)).unwrap());
+    let sides = files.map(|f| VagPlayer::new(&f).unwrap().take(300).flatten().collect::<Vec<i16>>());
+    let want: Vec<i16> = (0..6000).flat_map(|i| [sides[0][i], sides[1][i]]).collect();
+    let played = recorder.0.borrow();
+    assert_eq!(played[1], want);
+    assert_eq!(played[0][..200], (0..100).flat_map(|i| [tone(100, 0.11)[i], tone(100, 0.17)[i]]).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_new_play_request_replaces_a_waiting_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let recorder = Recorder::default();
+    let mut model = open(dir.path(), "a.wav", &wav(1), recorder.clone());
+    model.play(Mode::Encoded);
+    model.play(Mode::Source);
+    assert!(!model.is_busy());
+    std::thread::sleep(Duration::from_millis(200));
+    model.poll();
+    assert_eq!((model.playing().unwrap().0, recorder.0.borrow().len()), (Mode::Source, 1));
+    model.play(Mode::Encoded);
+    model.stop();
+    assert!(!model.is_busy() && model.playing().is_none());
+}
+
+#[test]
+fn the_preview_has_bounds() {
+    let progress = || Arc::new(Progress::default());
+    let file = |rate| encode_vag_channel(&tone(28, 0.1), rate, "", Some((0, 28))).unwrap();
+    // The decoder reads every rate; only the preview has a limit.
+    assert_eq!(decode_vag(&file(u32::MAX)).unwrap().1, u32::MAX);
+    let start = |rate| Renderer::new(Source::vag(&[file(rate)], 0).unwrap(), rate, 48_000, progress()).map(|_| ());
+    assert!(start(MAX_RATE).is_ok());
+    assert!(start(MAX_RATE + 1).unwrap_err().contains("too high") && start(u32::MAX).is_err());
+    assert!(Source::vag(&[file(8000)], 28).is_ok());
+    assert!(Source::vag(&[file(8000)], 29).err().unwrap().contains("behind the end"));
+    assert!(Source::vag(&[file(8000)], usize::MAX).is_err());
+}
+
+#[test]
+fn a_loop_preview_needs_a_valid_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let recorder = Recorder::default();
+    let mut model = open(dir.path(), "a.wav", &wav(1), recorder.clone());
+    model.play(Mode::Loop);
+    wait(&mut model);
+    assert_eq!(model.status, (Level::Bad, "the sound has no loop".into()));
+    model.loop_on = true;
+    model.loop_end = "2801".into();
+    model.play(Mode::Loop);
+    assert!(!model.is_busy() && model.status.0 == Level::Bad && model.status.1.contains("2801"));
+    assert!(recorder.0.borrow().is_empty());
+}
+
+#[test]
+fn without_a_device_editing_and_export_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    model.play(Mode::Source);
+    assert!(model.status.0 == Level::Bad && model.status.1.contains("no sound device"), "{}", model.status.1);
+    assert!(model.playing().is_none());
+    model.loop_on = true;
+    (model.loop_start, model.loop_end) = ("56".into(), "560".into());
+    model.name = "bell".into();
+    model.export();
+    wait(&mut model);
+    assert_eq!(model.status.0, Level::Good, "{}", model.status.1);
+    let info = vag_info(&fs::read(dir.path().join("a.vag")).unwrap()).unwrap();
+    assert_eq!((info.name.as_str(), info.sample_rate, info.loop_range), ("bell", 22_050, Some((56, 560))));
+}
+
+/// Plays a very quiet tone on the real device; run it with `--ignored`.
+#[test]
+#[ignore = "needs a sound device"]
+fn the_default_device_plays() {
+    let quiet: Vec<i16> = tone(22_050, 0.1).iter().map(|s| s / 200).collect();
+    let file = encode_vag_channel(&quiet, 22_050, "", Some((0, 22_036))).unwrap();
+    let source = Source::vag(&[file], 22_000).unwrap();
+    let playing = vag_gui::audio::Device.start(source, 22_050).unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    let at = playing.progress.position();
+    // It started 36 samples before the loop end and is in the second pass.
+    assert!((5_000..22_000).contains(&at), "at sample {at}");
+    assert!(!playing.progress.has_failed() && !playing.progress.is_finished());
+}
+
+/// Starts the built program by the path that cargo sets while it compiles.  A
+/// test program that was cross-built on Linux for Windows has a Linux path here,
+/// so there this test must be skipped (`--skip the_command_line`) and does not
+/// count as run on Windows.
+#[test]
+fn the_command_line_needs_no_screen() {
+    let run = |arg: &str| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_vag-gui"));
+        command.arg(arg).env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").output().unwrap()
+    };
+    for arg in ["--version", "-v"] {
+        let out = run(arg);
+        assert!(out.status.success() && out.stdout.starts_with(b"vag-gui "), "{out:?}");
+    }
+    assert_eq!(run("--nonsense").status.code(), Some(2));
+}
+
+// ---- export ----------------------------------------------------------------
+
+#[test]
+fn changed_settings_are_encoded_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    model.export();
+    wait(&mut model);
+    (model.stem, model.name, model.loop_on) = ("b".into(), "other".into(), true);
+    model.export();
+    wait(&mut model);
+    let info = |name: &str| vag_info(&fs::read(dir.path().join(name)).unwrap()).unwrap();
+    assert_eq!((info("a.vag").name.as_str(), info("a.vag").loop_range), ("a", None));
+    assert_eq!((info("b.vag").name.as_str(), info("b.vag").loop_range), ("other", Some((0, 2800))));
+}
+
+#[test]
+fn an_invalid_loop_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(2), NoDevice);
+    model.loop_on = true;
+    assert!(model.can_export());
+    model.loop_start = "29".into();
+    assert!(!model.can_export());
+    model.export();
+    assert!(!model.is_busy() && model.status.0 == Level::Bad);
+    model.loop_start = "28".into();
+    model.name = "far_too_long_for_it".into();
+    assert!(!model.can_export());
+    model.export();
+    assert!(!model.is_busy() && model.status.0 == Level::Bad);
+    assert_eq!(names(dir.path()), ["a.wav"]);
+}
+
+#[test]
+fn existing_files_are_named_and_kept_until_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(2), NoDevice);
+    fs::write(dir.path().join("a_R.vag"), b"old").unwrap();
+    model.export();
+    // Only one of the pair exists.
+    assert_eq!(model.confirm.as_ref().unwrap().iter().map(|e| e.path.clone()).collect::<Vec<_>>(), [dir.path().join("a_R.vag")]);
+    model.answer(false);
+    wait(&mut model);
+    assert_eq!(names(dir.path()), ["a.wav", "a_R.vag"]);
+    assert_eq!(fs::read(dir.path().join("a_R.vag")).unwrap(), b"old");
+    model.export();
+    model.answer(true);
+    wait(&mut model);
+    assert_eq!(names(dir.path()), ["a.wav", "a_L.vag", "a_R.vag"]);
+    let right = decode_vag(&fs::read(dir.path().join("a_R.vag")).unwrap()).unwrap().0;
+    assert_eq!(right, decode_vag(&encode_vag_channel(&tone(2810, 0.17), 22_050, "a", None).unwrap()).unwrap().0);
+}
+
+#[test]
+fn a_file_that_appears_after_the_question_is_not_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(2), NoDevice);
+    fs::write(dir.path().join("a_R.vag"), b"old").unwrap();
+    model.export();
+    fs::write(dir.path().join("a_L.vag"), b"new neighbour").unwrap();
+    model.answer(true);
+    wait(&mut model);
+    assert!(model.status.0 == Level::Bad && model.status.1.contains("a_L.vag exists already"), "{}", model.status.1);
+    assert_eq!(fs::read(dir.path().join("a_R.vag")).unwrap(), b"old");
+    assert_eq!(fs::read(dir.path().join("a_L.vag")).unwrap(), b"new neighbour");
+}
+
+#[test]
+fn a_running_export_is_not_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), Recorder::default());
+    let source = dir.path().join("a.wav");
+    model.export();
+    assert!(model.is_exporting());
+    model.play(Mode::Encoded);
+    model.stop();
+    model.open(&source);
+    assert_eq!(model.status.0, Level::Bad);
+    wait(&mut model);
+    assert_eq!(names(dir.path()), ["a.vag", "a.wav"]);
+}
+
+#[test]
+fn a_vag_is_exported_as_wav_and_never_over_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let vag = encode_vag_channel(&tone(2800, 0.11), 32_000, "bell", Some((280, 2800))).unwrap();
+    let mut model = open(dir.path(), "b.vag", &vag, NoDevice);
+    assert!(model.loop_on);
+    model.export();
+    let (samples, rate, channels) = vagconv::parse_wav(&fs::read(dir.path().join("b.wav")).unwrap()).unwrap();
+    assert_eq!((samples, rate, channels), (decode_vag(&vag).unwrap().0, 32_000, 1));
+    // A VAG file with the name of a WAV.
+    let mut model = open(dir.path(), "c.wav", &vag, NoDevice);
+    assert!(model.outputs().unwrap_err().contains("opened file itself"));
+    model.export();
+    assert_eq!(fs::read(dir.path().join("c.wav")).unwrap(), vag);
+}
+
+/// Fail every rename of a paired export in turn: the first replaced file must
+/// come back when the second cannot be put in place.
+#[test]
+fn a_failed_pair_restores_both_files() {
+    for both_exist in [true, false] {
+        let mut failures = 0;
+        for fail_at in 0.. {
+            let dir = tempfile::tempdir().unwrap();
+            let [left, right] = ["a_L.vag", "a_R.vag"].map(|n| dir.path().join(n));
+            fs::write(&left, b"old left").unwrap();
+            if both_exist {
+                fs::write(&right, b"old right").unwrap();
+            }
+            let before = names(dir.path());
+            let files = [(left.clone(), b"new left".to_vec()), (right.clone(), b"new right".to_vec())];
+            let mut count = 0;
+            let result = write_files_with(&files, &existing(&[left.clone(), right.clone()]).unwrap(), &mut write_synced, &mut |from, to| {
+                count += 1;
+                if count == fail_at + 1 { Err(io::Error::other("made to fail")) } else { fs::rename(from, to) }
+            });
+            if result.is_ok() {
+                assert_eq!((fs::read(&left).unwrap(), fs::read(&right).unwrap()), (b"new left".to_vec(), b"new right".to_vec()));
+                assert_eq!(names(dir.path()), ["a_L.vag", "a_R.vag"], "no side files stay");
+                break;
+            }
+            failures += 1;
+            assert_eq!(names(dir.path()), before, "rename {fail_at}");
+            assert_eq!(fs::read(&left).unwrap(), b"old left", "rename {fail_at}");
+            if both_exist {
+                assert_eq!(fs::read(&right).unwrap(), b"old right", "rename {fail_at}");
+            }
+        }
+        assert_eq!(failures, if both_exist { 4 } else { 3 });
+    }
+}
+
+/// Both files of a pair exist; `act` runs before rename number `at`, and may
+/// make it fail.
+fn pair_with(dir: &Path, at: usize, act: impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), String> {
+    let [left, right] = ["a_L.vag", "a_R.vag"].map(|n| dir.join(n));
+    fs::write(&left, b"old left").unwrap();
+    fs::write(&right, b"old right").unwrap();
+    let old = existing(&[left.clone(), right.clone()]).unwrap();
+    let files = [(left.clone(), b"new left".to_vec()), (right.clone(), b"new right".to_vec())];
+    let mut count = 0;
+    write_files_with(&files, &old, &mut write_synced, &mut |from, to| {
+        count += 1;
+        if count == at {
+            act(&left, &right)?;
+        }
+        fs::rename(from, to)
+    })
+}
+
+#[test]
+fn a_foreign_file_is_left_alone_when_an_export_is_undone() {
+    // The left file is swapped before the last rename, which then fails or
+    // succeeds.  Either way the pair is not complete.
+    for last_rename_works in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let message = pair_with(dir.path(), 4, |left, _| {
+            fs::rename(left, left.with_file_name("moved")).unwrap();
+            fs::write(left, b"unrelated").unwrap();
+            if last_rename_works { Ok(()) } else { Err(io::Error::other("made to fail")) }
+        })
+        .unwrap_err();
+        let read = |n: &str| fs::read(dir.path().join(n)).unwrap();
+        assert_eq!((read("a_L.vag"), read("a_R.vag"), read("moved")), (b"unrelated".to_vec(), b"old right".to_vec(), b"new left".to_vec()));
+        let kept: Vec<String> = names(dir.path()).into_iter().filter(|n| n.starts_with('.')).collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(read(&kept[0]), b"old left");
+        assert!(message.contains("left alone") && message.contains(&kept[0]), "{message}");
+    }
+}
+
+/// Put an unrelated file in the place of a side file of the export.
+fn swap_side_file(folder: &Path, start: &str, end: &str) -> String {
+    let name = names(folder).into_iter().find(|n| n.starts_with(start) && n.ends_with(end)).unwrap();
+    fs::remove_file(folder.join(&name)).unwrap();
+    fs::write(folder.join(&name), b"unrelated").unwrap();
+    name
+}
+
+#[test]
+fn a_swapped_copy_of_an_old_file_is_left_alone() {
+    for last_rename_works in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let swapped = std::cell::OnceCell::new();
+        let result = pair_with(dir.path(), 4, |left, _| {
+            swapped.set(swap_side_file(left.parent().unwrap(), ".a_L.vag", ".old")).unwrap();
+            if last_rename_works { Ok(()) } else { Err(io::Error::other("made to fail")) }
+        });
+        let name = swapped.get().unwrap().as_str();
+        let read = |n: &str| fs::read(dir.path().join(n)).unwrap();
+        assert_eq!(read(name), b"unrelated");
+        if last_rename_works {
+            assert_eq!(result, Ok(()));
+            assert_eq!(names(dir.path()), [name, "a_L.vag", "a_R.vag"]);
+            assert_eq!((read("a_L.vag"), read("a_R.vag")), (b"new left".to_vec(), b"new right".to_vec()));
+        } else {
+            // It is not the old file, so it is not put back as one.
+            assert_eq!(names(dir.path()), [name, "a_R.vag"]);
+            assert_eq!(read("a_R.vag"), b"old right");
+            let message = result.unwrap_err();
+            assert!(message.contains("not the same file") && message.contains(name), "{message}");
+        }
+    }
+}
+
+#[test]
+fn a_copy_that_is_swapped_while_it_is_written_is_not_used() {
+    for write_works in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |n: &str| dir.path().join(n);
+        fs::write(path("a_L.vag"), b"old left").unwrap();
+        fs::write(path("a_R.vag"), b"old right").unwrap();
+        let targets = [path("a_L.vag"), path("a_R.vag")];
+        let old = existing(&targets).unwrap();
+        let files = [(targets[0].clone(), b"new left".to_vec()), (targets[1].clone(), b"new right".to_vec())];
+        let (mut swapped, mut renames) = (None, 0);
+        let message = write_files_with(
+            &files,
+            &old,
+            &mut |new, file, bytes| {
+                if bytes == b"new right" {
+                    // Another program takes the place while the file is open.
+                    fs::rename(new, path("moved"))?;
+                    fs::write(new, b"unrelated")?;
+                    swapped = Some(new.to_owned());
+                }
+                write_synced(new, file, bytes)?;
+                if write_works || swapped.is_none() { Ok(()) } else { Err(io::Error::other("made to fail")) }
+            },
+            &mut |from, to| {
+                renames += 1;
+                fs::rename(from, to)
+            },
+        )
+        .unwrap_err();
+        assert!(message.contains(if write_works { "changed while it was written" } else { "made to fail" }), "{message}");
+        let swapped = swapped.unwrap();
+        assert_eq!(fs::read(&swapped).unwrap(), b"unrelated");
+        assert_eq!(names(dir.path()), [swapped.file_name().unwrap().to_str().unwrap(), "a_L.vag", "a_R.vag", "moved"]);
+        let read = |n: &str| fs::read(path(n)).unwrap();
+        assert_eq!((read("a_L.vag"), read("a_R.vag"), read("moved")), (b"old left".to_vec(), b"old right".to_vec(), b"new right".to_vec()));
+        assert_eq!(renames, 0, "no old file is touched");
+    }
+}
+
+#[test]
+fn a_finished_copy_that_was_swapped_is_not_put_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let swapped = std::cell::OnceCell::new();
+    let message = pair_with(dir.path(), 3, |_, right| {
+        swapped.set(swap_side_file(right.parent().unwrap(), ".a_R.vag", ".new")).unwrap();
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(message.contains("changed before"), "{message}");
+    let name = swapped.get().unwrap();
+    assert_eq!(names(dir.path()), [name.as_str(), "a_L.vag", "a_R.vag"]);
+    let read = |n: &str| fs::read(dir.path().join(n)).unwrap();
+    assert_eq!((read("a_L.vag"), read("a_R.vag"), read(name)), (b"old left".to_vec(), b"old right".to_vec(), b"unrelated".to_vec()));
+}
+
+/// With umask 0444 the export cannot read the files it makes.  The test starts
+/// itself again for that, because a umask counts for the whole process.
+#[cfg(unix)]
+#[test]
+fn an_export_need_not_read_its_own_files() {
+    use std::os::unix::fs::PermissionsExt;
+    const FOLDER: &str = "VAG_GUI_TEST_FOLDER";
+    const FAIL_AT: &str = "VAG_GUI_TEST_FAIL_AT";
+    if let Some(folder) = std::env::var_os(FOLDER) {
+        let fail_at: usize = std::env::var(FAIL_AT).unwrap().parse().unwrap();
+        let [left, right] = ["a_L.vag", "a_R.vag"].map(|n| Path::new(&folder).join(n));
+        let old = existing(&[left.clone(), right.clone()]).unwrap();
+        let files = [(left, b"new left".to_vec()), (right, b"new right".to_vec())];
+        let mut count = 0;
+        let result = write_files_with(&files, &old, &mut write_synced, &mut |from, to| {
+            count += 1;
+            if count == fail_at { Err(io::Error::other("made to fail")) } else { fs::rename(from, to) }
+        });
+        assert_eq!(result.is_ok(), fail_at == 0, "{result:?}");
+        if let Err(e) = result {
+            assert!(e.ends_with("made to fail"), "{e}");
+        }
+        return;
+    }
+    for fail_at in 0..=4 {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a_L.vag"), b"old left").unwrap();
+        fs::write(dir.path().join("a_R.vag"), b"old right").unwrap();
+        let out = std::process::Command::new("sh")
+            .args(["-c", "umask 0444 && exec \"$0\" --exact an_export_need_not_read_its_own_files"])
+            .arg(std::env::current_exe().unwrap())
+            .env(FOLDER, dir.path())
+            .env(FAIL_AT, fail_at.to_string())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "rename {fail_at}: {}", String::from_utf8_lossy(&out.stdout));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+        assert_eq!(names(dir.path()), ["a_L.vag", "a_R.vag"], "rename {fail_at}");
+        let read = |n: &str| {
+            fs::set_permissions(dir.path().join(n), fs::Permissions::from_mode(0o600)).unwrap();
+            fs::read(dir.path().join(n)).unwrap()
+        };
+        let which = if fail_at == 0 { "new" } else { "old" };
+        assert_eq!((read("a_L.vag"), read("a_R.vag")), (format!("{which} left").into_bytes(), format!("{which} right").into_bytes()));
+    }
+}
+
+#[test]
+fn only_the_confirmed_file_is_replaced() {
+    let folder = |right: &Path| {
+        fs::rename(right, right.with_file_name("moved")).unwrap();
+        fs::create_dir(right).unwrap();
+        fs::write(right.join("inside"), b"x").unwrap();
+    };
+    let other = |right: &Path| {
+        fs::rename(right, right.with_file_name("moved")).unwrap();
+        fs::write(right, b"new right").unwrap();
+    };
+    // Before rename 2 the check of the right file is still to come; before
+    // rename 3 it is over, and only a look at what was moved can tell.
+    for at in [2, 3] {
+        for (is_folder, swap) in [(true, &folder as &dyn Fn(&Path)), (false, &other)] {
+            let dir = tempfile::tempdir().unwrap();
+            pair_with(dir.path(), at, |_, right| {
+                swap(right);
+                Ok(())
+            })
+            .unwrap_err();
+            assert_eq!(names(dir.path()), ["a_L.vag", "a_R.vag", "moved"], "{at} {is_folder}");
+            assert_eq!(fs::read(dir.path().join("a_L.vag")).unwrap(), b"old left");
+            let right = dir.path().join("a_R.vag");
+            assert_eq!(fs::read(if is_folder { right.join("inside") } else { right }).unwrap(), if is_folder { &b"x"[..] } else { b"new right" });
+        }
+    }
+}
+
+/// A new file can get the number of a removed one, within the same tick of the
+/// clock.  Many rounds, because that depends on the time.
+#[test]
+fn a_new_file_never_passes_for_a_removed_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("a.vag");
+    for round in 0..200 {
+        fs::write(&target, b"old file").unwrap();
+        let old = existing(std::slice::from_ref(&target)).unwrap();
+        fs::remove_file(&target).unwrap();
+        fs::write(&target, b"not ours").unwrap();
+        assert!(write_files(&[(target.clone(), b"new file".to_vec())], &old).is_err(), "round {round}");
+        assert_eq!(fs::read(&target).unwrap(), b"not ours");
+    }
+}
+
+#[test]
+fn a_file_that_changes_after_the_question_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    let target = dir.path().join("a.vag");
+    fs::write(&target, b"old").unwrap();
+    model.export();
+    fs::remove_file(&target).unwrap();
+    fs::write(&target, b"someone's work").unwrap();
+    model.answer(true);
+    wait(&mut model);
+    assert_eq!(fs::read(&target).unwrap(), b"someone's work");
+    assert!(model.export_errors[0].contains("not the file any more"), "{:?}", model.export_errors);
+}
+
+#[test]
+fn an_export_error_outlives_the_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), Recorder::default());
+    // The recorder renders 6000 frames of 2810, so this preview is at its end.
+    model.play(Mode::Source);
+    model.poll();
+    fs::write(dir.path().join("a.vag"), b"old").unwrap();
+    model.export();
+    fs::remove_file(dir.path().join("a.vag")).unwrap();
+    fs::create_dir(dir.path().join("a.vag")).unwrap();
+    model.answer(true);
+    std::thread::sleep(Duration::from_millis(500));
+    wait(&mut model);
+    model.poll();
+    assert!(model.playing().is_none());
+    assert!(model.status.0 == Level::Bad && model.status.1.contains("a.vag"), "{:?}", model.status);
+    model.play(Mode::Source);
+    let source = dir.path().join("a.wav");
+    model.open(&source);
+    assert_eq!(model.export_errors.len(), 1, "only the user takes it away");
+}
+
+#[test]
+fn an_old_file_that_cannot_come_back_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.vag");
+    fs::write(&path, b"old").unwrap();
+    let mut count = 0;
+    let message = write_files_with(&[(path.clone(), b"new".to_vec())], &existing(std::slice::from_ref(&path)).unwrap(), &mut write_synced, &mut |from, to| {
+        count += 1;
+        if count > 1 { Err(io::Error::other("made to fail")) } else { fs::rename(from, to) }
+    })
+    .unwrap_err();
+    let kept: Vec<PathBuf> = names(dir.path()).iter().map(|n| dir.path().join(n)).collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(fs::read(&kept[0]).unwrap(), b"old");
+    assert!(message.contains(&kept[0].display().to_string()), "{message}");
+}
+
+#[test]
+fn a_folder_or_a_missing_folder_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let right = dir.path().join("a_R.vag");
+    fs::create_dir(&right).unwrap();
+    let files = [(dir.path().join("a_L.vag"), vec![1]), (right.clone(), vec![2])];
+    assert!(existing(&[right]).unwrap_err().contains("not a regular file"));
+    assert!(write_files(&files, &[]).unwrap_err().contains("not a regular file"));
+    assert_eq!(names(dir.path()), ["a_R.vag"]);
+    assert!(write_files(&[(dir.path().join("none").join("a.vag"), vec![1])], &[]).is_err());
+}
