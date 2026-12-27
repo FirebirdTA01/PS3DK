@@ -7768,6 +7768,44 @@ ROWS = [
      [1, 1, 1, 1]),
 ]
 
+# The sign of a zero counts: minus a float zero is -0.0, a half and two minus signs give 0.0.
+ZEROS = [
+    ('float f=0;return -f;', ['-0', '-0', '-0', '-0']),
+    ('float f=0;return -(-f);', ['+0', '+0', '+0', '+0']),
+    ('float f=0;return -f.xxxx;', ['-0', '-0', '-0', '-0']),
+    ('float f=0;return f;', ['+0', '+0', '+0', '+0']),
+    ('float f=0;return -f+0;', ['+0', '+0', '+0', '+0']),
+    ('float f=0;f=-f;return f;', ['-0', '-0', '-0', '-0']),
+    ('float f=0;return (true?-f:1.0);', ['-0', '-0', '-0', '-0']),
+    ('float f=0;return float4(-f,1,2,3);', ['-0', 1, 2, 3]),
+    ('half f=0;return -f;', ['+0', '+0', '+0', '+0']),
+    ('half f=0;return -(-f);', ['+0', '+0', '+0', '+0']),
+    ('half f=0;return f;', ['+0', '+0', '+0', '+0']),
+    ('half f=0;return float4(-f,f,1,-f);', ['+0', '+0', 1, '+0']),
+    ('const float f=0;return -f;', ['-0', '-0', '-0', '-0']),
+    ('return -float(0);', ['-0', '-0', '-0', '-0']),
+    ('return -(float)(0);', ['-0', '-0', '-0', '-0']),
+    ('int f=0;return -f;', ['+0', '+0', '+0', '+0']),
+    ('float f=0;float g=-f;return g;', ['-0', '-0', '-0', '-0']),
+    ('float f=0u;return -f;', ['-0', '-0', '-0', '-0']),
+    ('float f=0u;return -(-f);', ['+0', '+0', '+0', '+0']),
+    ('float f=0u;return -f.xxxx;', ['-0', '-0', '-0', '-0']),
+    ('float f=0u;return f;', ['+0', '+0', '+0', '+0']),
+    ('float f=0u;return -f+0;', ['+0', '+0', '+0', '+0']),
+    ('float f=0u;f=-f;return f;', ['-0', '-0', '-0', '-0']),
+    ('float f=0u;return (true?-f:1.0);', ['-0', '-0', '-0', '-0']),
+    ('float f=0u;return float4(-f,1,2,3);', ['-0', 1, 2, 3]),
+    ('half f=0u;return -f;', ['+0', '+0', '+0', '+0']),
+    ('half f=0u;return -(-f);', ['+0', '+0', '+0', '+0']),
+    ('half f=0u;return f;', ['+0', '+0', '+0', '+0']),
+    ('half f=0u;return float4(-f,f,1,-f);', ['+0', '+0', 1, '+0']),
+    ('const float f=0u;return -f;', ['-0', '-0', '-0', '-0']),
+    ('return -float(0u);', ['-0', '-0', '-0', '-0']),
+    ('return -(float)(0u);', ['-0', '-0', '-0', '-0']),
+    ('int f=0u;return -f;', ['+0', '+0', '+0', '+0']),
+    ('float f=0u;float g=-f;return g;', ['-0', '-0', '-0', '-0']),
+]
+
 # With a declaration in front of the program.
 SCOPED = [
     ('int g(int i){return i%3;}', 'float f=3000001024u;return g(f);',
@@ -7910,7 +7948,7 @@ SCOPED = [
 def main():
     jobs = []
     for stage, result in (("fp", "COLOR"), ("vp", "POSITION")):
-        for scope, body, want in [("", *row) for row in ROWS] + SCOPED:
+        for scope, body, want in [("", *row) for row in ROWS + ZEROS] + SCOPED:
             text = "%s float4 main(float4 a:TEXCOORD0,float4 b:TEXCOORD1):%s{%s}\n" % (scope, result, body)
             jobs.append((sys.argv[1], stage, text, [want]))
     return base.report("large-integer", jobs)
