@@ -178,6 +178,10 @@ The version stamped into builds is generated from the most recent
   `struct { .. } g;`, a struct inside a function or inside another struct, and one for a parameter or a
   function result were refused.  A tag from a block or a struct is known only there.
 
+- **`rsx-cg-compiler`: a whole number in a `float` constant.**  `(int)(float)16777217` was 16777216, and
+  after `half f = 5u;` the value `-f` was infinity.  Such a number keeps its digits now when it becomes
+  an `int` again, `-f` is -5, and minus a `float` zero is -0.0, as on the established compiler.
+
 - **`rsx-cg-compiler`: whole numbers beyond 2^24.**  `int2(16777217, 3) * 3` lost its last digits, and
   `v.x > 16777216` could be wrong for such a number when another component of `v` was written on its own.
   Numbers that are known when the program is compiled keep all digits now; only the result is a float.

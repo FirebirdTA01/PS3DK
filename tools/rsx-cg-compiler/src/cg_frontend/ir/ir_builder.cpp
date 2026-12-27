@@ -7538,7 +7538,7 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
             {
                 initValue = emitScalarNarrowing(initType, declaredType, initValue, varDecl->loc);
             }
-            initValue = convertToInteger(declaredType, initValue, varDecl->loc);
+            initValue = convertToInteger(declaredType, initValue, varDecl->loc, holdsFloats(getExprType(varDecl->initializer.get())));
             // For now, just use the initializer value as the variable value
             nameToValue_[varDecl->name] = initValue;
             declToValue_[varDecl] = initValue;
@@ -8851,6 +8851,8 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
     return emitBinaryOp(op, resultType, leftValue, rightValue, expr->loc);
 }
 
+static bool isLargeInteger(int64_t number);
+
 IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
 {
     const bool increments = expr->op == UnaryOp::PreIncrement || expr->op == UnaryOp::PreDecrement ||
@@ -8918,6 +8920,21 @@ IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
     // -(-2x) is the largest fixed, not 2.
     if (std::vector<double> lanes; op == IROp::Neg && isFixedExpr(expr) && numberLanes(operandValue, lanes))
         operandValue = constantToFixed(operandValue);
+    // float f = 16777217; keeps the whole number, but -f is a float: it is
+    // rounded, an unsigned number does not wrap, and -f of 0 is -0.0 for a
+    // float, not for a half (measured).
+    if (uint32_t raw = 0; op == IROp::Neg && resultType.isScalar() && resultType.arraySize == 0 &&
+                          (resultType.baseType == IRType::Float32 || resultType.baseType == IRType::Float16))
+    {
+        bool isUnsigned = false;
+        if (extractIntegerScalar(*currentFunction_, operandValue, raw, isUnsigned))
+        {
+            const int64_t number = isUnsigned ? static_cast<int64_t>(raw) : static_cast<int32_t>(raw);
+            if (isLargeInteger(number) || (number == 0 ? resultType.baseType == IRType::Float32 : isUnsigned))
+                return foldNarrowConstantConversion(expr->resolvedType.get(),
+                                                    createConstant(resultType, -static_cast<float>(number)));
+        }
+    }
     IRValueID folded = InvalidIRValue;
     if (op == IROp::Neg)
         folded = foldIntegerNumbers(op, resultType, InvalidIRValue, operandValue);
@@ -10729,7 +10746,8 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         if (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()),
                                           foldNarrowConstantConversion(param->type.get(), boundValue, argument),
-                                          argument ? argument->loc : expr->loc);
+                                          argument ? argument->loc : expr->loc,
+                                          argument && holdsFloats(getExprType(argument)));
         else if (param->storage == StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()), boundValue, expr->loc);
         declToValue_[param] = boundValue;
@@ -14879,6 +14897,48 @@ IRValueID IRBuilder::changeSignedness(const IRTypeInfo& sourceType, const IRType
                                                  : createConstant(i ? *i : static_cast<int32_t>(*u));
 }
 
+// `float v = 1` keeps the whole number 1, so (int)v is that number, with all
+// digits for a float and up to 2048 for a half.  An unsigned number that is no
+// int gives the smallest int, a negative one wraps (measured).
+IRValueID IRBuilder::wholeNumberInFloat(const IRTypeInfo& from, const IRTypeInfo& to, IRValueID value)
+{
+    if (!from.isScalar() || !to.isScalar() || from.arraySize != 0 || to.arraySize != 0 ||
+        (from.baseType != IRType::Float32 && from.baseType != IRType::Float16) ||
+        (to.baseType != IRType::Int32 && to.baseType != IRType::UInt32))
+        return InvalidIRValue;
+    uint32_t raw = 0;
+    bool isUnsigned = false;
+    if (!extractIntegerScalar(*currentFunction_, value, raw, isUnsigned)) return InvalidIRValue;
+    const int64_t number = isUnsigned ? static_cast<int64_t>(raw) : static_cast<int32_t>(raw);
+    const bool isFloat = from.baseType == IRType::Float32;
+    if (!isFloat && std::abs(number) > 2048) return InvalidIRValue;
+    if (to.baseType == IRType::Int32)
+        return createConstant(number > std::numeric_limits<int32_t>::max() ? std::numeric_limits<int32_t>::min()
+                                                                           : static_cast<int32_t>(number));
+    return createConstant(raw);
+}
+
+static bool isWholeScalar(const IRTypeInfo& type)
+{
+    return type.isScalar() && type.arraySize == 0 && (type.baseType == IRType::Int32 || type.baseType == IRType::UInt32);
+}
+
+// The operand of a cast to float, (float)k or float(k), else null.
+static const ExprNode* castToFloat(const ExprNode* expr)
+{
+    const auto isFloat = [](const TypeNode* type) {
+        return type && type->baseType == BaseType::Float && type->vectorSize <= 1 && !type->isMatrix() && !type->isArray();
+    };
+    if (expr->kind == ExprKind::Cast)
+    {
+        const auto* cast = static_cast<const CastExpr*>(expr);
+        return isFloat(cast->targetType.get()) ? cast->operand.get() : nullptr;
+    }
+    if (expr->kind != ExprKind::Constructor) return nullptr;
+    const auto* made = static_cast<const ConstructorExpr*>(expr);
+    return isFloat(made->constructedType.get()) && made->arguments.size() == 1 ? made->arguments[0].get() : nullptr;
+}
+
 IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
 {
     if (const int bound = expr->indexBound)
@@ -14894,11 +14954,19 @@ IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
                          std::to_string(bound));
         return InvalidIRValue;
     }
+    // (int)(float)16777217 is 16777217: a whole number goes through the cast to
+    // float with all digits when a cast to a whole number follows (measured).
+    const bool keepsWhole = std::exchange(wholeThroughFloat_, false);
+    IRTypeInfo targetType = getIRType(expr->targetType.get());
+    wholeThroughFloat_ = (isWholeScalar(targetType) || keepsWhole) && castToFloat(expr->operand.get());
     IRValueID operandValue = buildExpr(expr->operand.get());
+    wholeThroughFloat_ = false;
     if (operandValue == InvalidIRValue)
         return InvalidIRValue;
+    uint32_t whole = 0;
+    bool isUnsignedWhole = false;
+    if (keepsWhole && extractIntegerScalar(*currentFunction_, operandValue, whole, isUnsignedWhole)) return operandValue;
 
-    IRTypeInfo targetType = getIRType(expr->targetType.get());
     IRTypeInfo sourceType = getExprType(expr->operand.get());
     if (const IRValueID folded = foldNarrowConstantConversion(expr->targetType.get(), operandValue, expr->operand.get());
         folded != operandValue)
@@ -15023,25 +15091,8 @@ IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
         op = IROp::HalfToFloat;
     }
 
-    // `float v = 1` keeps the whole number 1, so (int)v is that number, with
-    // all digits for a float and up to 2048 for a half.  An unsigned number
-    // that is no int gives the smallest int, a negative one wraps (measured).
-    if (op == IROp::FloatToInt && sourceType.isScalar() && targetType.isScalar())
-    {
-        uint32_t raw = 0;
-        bool isUnsigned = false;
-        if (extractIntegerScalar(*currentFunction_, operandValue, raw, isUnsigned))
-        {
-            const int64_t number = isUnsigned ? static_cast<int64_t>(raw) : static_cast<int32_t>(raw);
-            if (srcElem == IRType::Float32 || std::abs(number) <= 2048)
-            {
-                if (dstElem == IRType::Int32)
-                    return createConstant(number > std::numeric_limits<int32_t>::max()
-                                              ? std::numeric_limits<int32_t>::min() : static_cast<int32_t>(number));
-                if (dstElem == IRType::UInt32 && (srcElem == IRType::Float32 || number >= 0)) return createConstant(raw);
-            }
-        }
-    }
+    if (const IRValueID number = wholeNumberInFloat(sourceType, targetType, operandValue); number != InvalidIRValue)
+        return number;
 
     if (IRValueID folded = tryFoldUnaryOp(op, targetType, operandValue);
         folded != InvalidIRValue)
@@ -15061,11 +15112,19 @@ IRValueID IRBuilder::buildConstructorExpr(ConstructorExpr* expr)
     IRTypeInfo resultType = getIRType(expr->constructedType.get());
 
     // Build argument values
+    const bool keepsWhole = std::exchange(wholeThroughFloat_, false);
     std::vector<IRValueID> argValues;
     for (auto& arg : expr->arguments)
     {
+        wholeThroughFloat_ = (keepsWhole || (isWholeScalar(resultType) && expr->arguments.size() == 1)) &&
+                             castToFloat(arg.get());
         argValues.push_back(buildExpr(arg.get()));
+        wholeThroughFloat_ = false;
     }
+    uint32_t whole = 0;
+    bool isUnsignedWhole = false;
+    if (keepsWhole && argValues.size() == 1 &&
+        extractIntegerScalar(*currentFunction_, argValues[0], whole, isUnsignedWhole)) return argValues[0];
 
     // Single argument handling
     if (argValues.size() == 1)
@@ -15193,6 +15252,8 @@ IRValueID IRBuilder::buildConstructorExpr(ConstructorExpr* expr)
             }
 
             if (const IRValueID number = changeSignedness(argType, resultType, argValues[0]); number != InvalidIRValue)
+                return number;
+            if (const IRValueID number = wholeNumberInFloat(argType, resultType, argValues[0]); number != InvalidIRValue)
                 return number;
 
             // Different base type - need type conversion (e.g., half(1.0) = float->half)
@@ -16388,7 +16449,7 @@ IRValueID IRBuilder::narrowToScalar(TypeNode* declared, ExprNode* valueExpr, IRV
     if (element(to) == IRType::Bool && element(from) != IRType::Bool && to.arraySize == 0 && from.arraySize == 0 &&
         !to.isMatrix() && !from.isMatrix() && width(to) == width(from))
         return emitNumericToBool(from, to, value, valueExpr->loc);
-    value = convertToInteger(to, value, valueExpr->loc);
+    value = convertToInteger(to, value, valueExpr->loc, holdsFloats(from));
     if (to.isVector() || to.isMatrix() || to.arraySize != 0 || to.baseType == IRType::Void ||
         to.baseType == IRType::Bool || getStructFields(declared))
         return value;
@@ -17082,12 +17143,19 @@ IRValueID IRBuilder::wholeConstantVector(IRType element, const IRTypeInfo& type,
     return tryFoldVecConstruct(converted, {value}, element == IRType::Int32 ? BaseType::Int : BaseType::UInt);
 }
 
-IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc)
+IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc,
+                                      bool fromFloat)
 {
     const auto element = [](const IRTypeInfo& t) { return t.isVector() ? t.elementType : t.baseType; };
     if (value == InvalidIRValue || targetType.isMatrix() || targetType.arraySize != 0 ||
         (element(targetType) != IRType::Int32 && element(targetType) != IRType::UInt32))
         return value;
+    // float f = 3000001024u; keeps that number, and it is too large for an int:
+    // int i = f; is the smallest int, as (int)f is (measured).
+    if (uint32_t raw = 0; fromFloat && element(targetType) == IRType::Int32)
+        if (bool isUnsigned = false; extractIntegerScalar(*currentFunction_, value, raw, isUnsigned) && isUnsigned &&
+                                     raw > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
+            return createConstant(std::numeric_limits<int32_t>::min());
     // `unsigned int k = -1;` is 4294967295, and back it is -1 (measured).
     if (!targetType.isVector())
         if (const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value)))
@@ -17141,7 +17209,8 @@ IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value, co
         value = smallIntegerConstant(target->resolvedType.get(), value,
                                      from && holdsFloats(getExprType(const_cast<ExprNode*>(from))));
     if (target && target->resolvedType && currentFunction_)
-        value = convertToInteger(getExprType(target), value, target->loc);
+        value = convertToInteger(getExprType(target), value, target->loc,
+                                 from && holdsFloats(getExprType(const_cast<ExprNode*>(from))));
     if (value == InvalidIRValue || !target || !currentFunction_)
         return value;
 
@@ -17293,7 +17362,7 @@ IRValueID IRBuilder::convertComponents(BaseType target, IRTypeInfo& type, IRValu
         become(target == BaseType::Int ? IRType::Int32 : IRType::UInt32);
         // A constant vector stays one constant: it can be an index.
         const IRValueID folded = type.isVector() ? tryFoldVecConstruct(converted, {value}, target) : InvalidIRValue;
-        value = folded != InvalidIRValue ? folded : convertToInteger(converted, value, loc);
+        value = folded != InvalidIRValue ? folded : convertToInteger(converted, value, loc, holdsFloats(type));
     }
     else return value;
     type = converted;
