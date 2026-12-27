@@ -42,7 +42,9 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
+#include <chrono>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -775,6 +777,7 @@ public:
     // pairs it found.
     void setJoinLanes(bool join, size_t distance) { joinLanes_ = join; joinLaneDistance_ = distance; }
     int joinedLanePairs() const { return joinedLanePairs_; }
+    void setJoinLaneReasons(std::map<std::string, int>* reasons) { joinReasons_ = reasons; }
     void setKeepLoweredOrder(bool keep) { keepLoweredOrder_ = keep; }
     // Real IF blocks: CompileOptions::ifBlocks, and whether a texture read
     // can end the pixel although nothing reads its result.
@@ -13816,6 +13819,7 @@ private:
     bool joinLanes_ = false;
     size_t joinLaneDistance_ = 48;
     int joinedLanePairs_ = 0;
+    std::map<std::string, int>* joinReasons_ = nullptr;
     bool keepLoweredOrder_ = false;
     bool orderForFewLive_ = false;
     bool keepReads_ = false;
@@ -13885,22 +13889,49 @@ private:
             return a.op == b.op && a.dst.fp16 == b.dst.fp16 && a.sat == b.sat && a.fpScale == b.fpScale &&
                    a.fpPrecisionOverride == b.fpPrecisionOverride && a.disablePc == b.disablePc;
         };
+        // For the report only: why an instruction that writes one lane found
+        // no partner, judged at the nearest later instruction of its kind.
+        const auto oneLane = [&](const VInstr& vi) {
+            return joinable(vi.op) && tempDst(vi.dst) && vi.dst.writemask == 0x1;
+        };
+        const auto notCandidate = [&](const VInstr& vi) -> const char* {
+            const auto it = info.find(vi.dst.index);
+            if (it != info.end() && it->second.writes > 1)
+                return it->second.mask == 0x1 ? "several writes of lane x only" : "several writes, other lanes too";
+            if (it != info.end() && !it->second.movable) return "a reader takes another lane, or a kill reads it";
+            return "pinned, conditional or marked";
+        };
+        const auto note = [&](const char* why) { if (joinReasons_) ++(*joinReasons_)[why]; };
         int joined = 0;
         for (size_t i = 0; i < code.size(); ++i) {
-            if (!candidate(code[i])) continue;
+            if (!candidate(code[i])) {
+                if (joinReasons_ && oneLane(code[i])) note(notCandidate(code[i]));
+                continue;
+            }
+            const char* refused = "no instruction of its kind within the distance";
+            bool judged = false;
+            const auto refuse = [&](const char* why) { if (!judged) { refused = why; judged = true; } };
+            bool didJoin = false;
             for (size_t j = i + 1; j < code.size() && j - i <= distance; ++j) {
-                if (isRegionBoundary(code[j].op)) break;
+                if (isRegionBoundary(code[j].op)) { refuse("a region border comes first"); break; }
+                if (joinReasons_ && !judged && oneLane(code[j]) && code[j].op == code[i].op) {
+                    if (!candidate(code[j])) refuse(notCandidate(code[j]));
+                    else if (!sameShape(code[i], code[j])) refuse("other bank, saturate, scale or precision");
+                }
                 if (!candidate(code[j]) || !sameShape(code[i], code[j])) continue;
                 VInstr b = code[j];
                 const bool direct = oneRegister(code[i].srcs[0], b.srcs[0]) && oneRegister(code[i].srcs[1], b.srcs[1]);
                 const bool swappable = b.op == VOp::Mul || b.op == VOp::Add || b.op == VOp::Mad ||
                                        b.op == VOp::Seq || b.op == VOp::Sne;
                 if (!direct) {
-                    if (!swappable) continue;
+                    if (!swappable) { refuse("operands in different registers"); continue; }
                     std::swap(b.srcs[0], b.srcs[1]);
-                    if (!oneRegister(code[i].srcs[0], b.srcs[0]) || !oneRegister(code[i].srcs[1], b.srcs[1])) continue;
+                    if (!oneRegister(code[i].srcs[0], b.srcs[0]) || !oneRegister(code[i].srcs[1], b.srcs[1])) {
+                        refuse("operands in different registers");
+                        continue;
+                    }
                 }
-                if (!oneRegister(code[i].srcs[2], b.srcs[2])) continue;
+                if (!oneRegister(code[i].srcs[2], b.srcs[2])) { refuse("operands in different registers"); continue; }
                 bool free = true;
                 for (const VSrc& s : b.srcs)
                     if (s.kind == VSrcKind::Temp && s.index == code[i].dst.index) free = false;
@@ -13912,7 +13943,8 @@ private:
                     for (const VSrc& s : between.srcs)
                         if (s.kind == VSrcKind::Temp && s.index == b.dst.index) free = false;
                 }
-                if (!free) continue;
+                if (!free) { refuse("the second depends on the first or on something between them"); continue; }
+                didJoin = true;
                 ++joined;
                 if (!apply) return joined;
                 const int first = code[i].dst.index, second = b.dst.index;
@@ -13938,6 +13970,7 @@ private:
                 info[both] = Info{1, 0x3, false};
                 break;
             }
+            if (!didJoin) note(refused);
         }
         return joined;
     }
@@ -16920,6 +16953,9 @@ struct JoinLanesRequest
     bool apply = false;
     size_t distance = 48;
     int found = 0;
+    // The report (RSX_FP_JOIN_LANES=2): the first build that joins says why
+    // the other single-lane instructions stayed alone.
+    std::map<std::string, int>* reasons = nullptr;
 };
 static thread_local JoinLanesRequest joinLanesRequest;
 
@@ -16936,7 +16972,9 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
         builder.setOrderForFewLive(fewLive, keepReads);
         builder.setSplitProducts(splitProducts, shareInputs);
         builder.setJoinLanes(joinLanesRequest.apply, joinLanesRequest.distance);
+        if (joinLanesRequest.apply) builder.setJoinLaneReasons(joinLanesRequest.reasons);
         VirtualProgram program = builder.run();
+        if (joinLanesRequest.apply) joinLanesRequest.reasons = nullptr;
         joinLanesRequest.found = std::max(joinLanesRequest.found, builder.joinedLanePairs());
         split = split || builder.productSplit();
         if (loweredFewerLive)
@@ -17303,6 +17341,10 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     bool split = false;
     bool splitChosen = false, shareChosen = false;
     joinLanesRequest = JoinLanesRequest{};
+    const auto started = std::chrono::steady_clock::now();
+    const auto seconds = [&] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    };
     UcodeOutput out = buildFragmentProgram(module, entry, opts, &attrs, false, false, split);
     const char* setting = std::getenv("RSX_FP_SPLIT_PRODUCTS");
     if (split && out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
@@ -17332,10 +17374,13 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     if (out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(joinSetting && joinSetting[0] == '0') &&
         joinLanesRequest.found > 0) {
         const bool report = joinSetting && joinSetting[0] == '2';
+        const double before = seconds();
+        std::map<std::string, int> reasons;
         for (const size_t distance : {size_t{48}, size_t{8}}) {
             joinLanesRequest.apply = true;
             joinLanesRequest.distance = distance;
             joinLanesRequest.found = 0;
+            joinLanesRequest.reasons = report && distance == 48 ? &reasons : nullptr;
             FpAttributes other;
             bool ignored = false;
             UcodeOutput trial = buildFragmentProgram(module, entry, opts, &other, splitChosen, shareChosen, ignored);
@@ -17346,6 +17391,12 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                              distance, !trial.ok ? "failed" : taken ? "taken" : "thrown away",
                              other.instructionCount, other.registerCount, attrs.instructionCount,
                              attrs.registerCount);
+            if (report && distance == 48) {
+                std::fprintf(stderr, "join-lanes: %d pairs joined in the first build; %.3f s before, %.3f s for this build\n",
+                             joinLanesRequest.found, before, seconds() - before);
+                for (const auto& [why, count] : reasons)
+                    std::fprintf(stderr, "join-lanes-alone: %d %s\n", count, why.c_str());
+            }
             if (!taken) continue;
             out = std::move(trial);
             attrs = std::move(other);
