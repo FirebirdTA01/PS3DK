@@ -66,6 +66,14 @@ inline ExplicitUniformBindings resolveExplicitUniformBindings(
                                return static_cast<char>(std::toupper(c));
                            });
         }
+        // Bracketed C[n] on FP records no register (cb8, ffffffff), not shared.
+        // Bracketed C[n] on VP records register n, not shared.
+        // C1[n] (digits before bracket) records shared (flags 11) in both stages.
+        const bool bracketedConstant = !explicitBank && uniform.semanticName == "C" &&
+                                       !uniform.rawSemanticName.empty() &&
+                                       uniform.rawSemanticName.find('[') != std::string::npos;
+        const bool digitBracket = uniform.rawSemanticName.size() >= 2 &&
+                                  uniform.rawSemanticName.find('[') > 1;
         binding.registers.assign(static_cast<size_t>(std::max(0, count)), -1);
         bool ordinaryUsed = false;
         ArrayUniformUse arrayUse;

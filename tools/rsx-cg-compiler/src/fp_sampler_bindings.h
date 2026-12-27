@@ -53,6 +53,8 @@ template<class Declaration>
 inline bool samplerNamesConstantRegister(const Declaration& declaration) {
     if (declaration.explicitRegisterBank) return declaration.explicitRegisterBank == 'C';
     if (samplerSemanticUpper(declaration.semanticName) != "C") return false;
+    // Bracketed C[n]: the parser puts the bracket in bracketText, rawSemanticName is empty.
+    if (!declaration.bracketText.empty()) return true;
     const std::string& raw = declaration.rawSemanticName;
     if (raw.empty()) return false;
     // No bracket: raw is "C" + digits (C2, C009, C5) -> constant binding.
@@ -79,9 +81,16 @@ inline int explicitFpSamplerUnit(const Declaration& declaration) {
 // stays C009), empty for a unit the allocator picked (measured).
 template<class Declaration>
 inline std::string samplerRecordSemantic(const Declaration& declaration) {
-    if (samplerNamesConstantRegister(declaration))
-        return declaration.explicitRegisterBank ? "C" + std::to_string(declaration.explicitRegisterIndex)
-                                                : samplerSemanticUpper(declaration.rawSemanticName);
+    if (samplerNamesConstantRegister(declaration)) {
+        if (declaration.explicitRegisterBank)
+            return "C" + std::to_string(declaration.explicitRegisterIndex);
+        // Bracketed C[n] records as C[n] (with the bracket); C010 as C[8].
+        if (!declaration.bracketText.empty()) {
+            const int index = std::stoi(declaration.bracketText, nullptr, 0);
+            return "C[" + std::to_string(index) + "]";
+        }
+        return samplerSemanticUpper(declaration.rawSemanticName);
+    }
     const int unit = explicitFpSamplerUnit(declaration);
     if (unit >= 0) return "TEXUNIT" + std::to_string(unit);
     return samplerSemanticUpper(declaration.semanticName) == "C" ? "C" : std::string{};
@@ -324,7 +333,7 @@ inline FpSamplerLayout buildVpSamplerLayout(const IRModule& module,
                                            const IRFunction& entry) {
     if (hasSamplerArray(module, entry)) return buildArraySamplerLayout(module, entry, true);
     constexpr int kVpTextureUnits = 4;
-    struct Sampler { IRValueID id; std::string name; int explicitUnit; std::string semanticName; std::string rawSemanticName; char explicitRegisterBank; };
+    struct Sampler { IRValueID id; std::string name; int explicitUnit; std::string semanticName; std::string rawSemanticName; std::string bracketText; char explicitRegisterBank; };
     FpSamplerLayout layout;
     std::vector<Sampler> samplers;
     std::unordered_map<std::string, IRValueID> globals;
@@ -332,7 +341,7 @@ inline FpSamplerLayout buildVpSamplerLayout(const IRModule& module,
     const auto add = [&](const auto& d) {
         if (d.storage != StorageQualifier::Uniform ||
             !isSamplerIRType(d.type.baseType)) return;
-        samplers.push_back({d.valueId, d.name, explicitFpSamplerUnit(d), d.semanticName, d.rawSemanticName, d.explicitRegisterBank});
+        samplers.push_back({d.valueId, d.name, explicitFpSamplerUnit(d), d.semanticName, d.rawSemanticName, d.bracketText, d.explicitRegisterBank});
         identity[d.valueId] = d.valueId;
     };
     for (const auto& p : entry.parameters) add(p);
