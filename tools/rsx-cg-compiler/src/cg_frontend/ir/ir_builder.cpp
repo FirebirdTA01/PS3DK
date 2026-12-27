@@ -1237,6 +1237,7 @@ std::unique_ptr<IRModule> IRBuilder::build(TranslationUnit& unit, const Semantic
     module_ = std::make_unique<IRModule>(unit.filename);
     globalDeclarations_.clear();
     staticStructs_.clear();
+    startValueSlots_.clear();
     depthDecodeUniforms_.clear();
 
     // Set shader stage
@@ -1328,7 +1329,8 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
             // A struct is its members.  The writes to a `const` one have been
             // refused by now; what is left is a variable with a start value
             // (static) or uniforms with defaults (not static).
-            const bool isStruct = getStructFields(varDecl->type.get()) != nullptr;
+            const bool isStruct = getStructFields(varDecl->type.get()) != nullptr ||
+                                  structArrayElement(varDecl->type.get());
             if (isStruct && varDecl->storage == StorageQualifier::Const)
                 varDecl->storage = varDecl->isStatic ? StorageQualifier::Static : StorageQualifier::Uniform;
             const bool isFileScopeConst =
@@ -1351,7 +1353,7 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
             // the binding path is corrected. Explicit uniforms remain allowed.
             if (isStruct)
             {
-                if (isInitialisedStatic) runtimeStaticInits_.push_back(varDecl);
+                if (isInitialisedStatic && !varDecl->type->isArray()) runtimeStaticInits_.push_back(varDecl);
             }
             else if (isFileScopeConst || isInitialisedUniform || isInitialisedStatic)
             {
@@ -1392,7 +1394,10 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
             IRGlobal global;
             globalDeclarations_.insert(varDecl);
             if (varDecl->storage == StorageQualifier::Static && isStruct)
-                staticStructs_[varDecl->name] = varDecl->type.get();
+            {
+                if (varDecl->type->isArray()) declareStaticStructArray(*varDecl);
+                else staticStructs_[varDecl->name] = varDecl->type.get();
+            }
             global.name = varDecl->name;
             global.type = getIRType(varDecl->type.get());
             global.valueId = module_->allocateGlobalId();
@@ -1547,25 +1552,17 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                     // read could use, and the program was refused.
                     const auto flatten = [&](const auto& self, const std::vector<StructField>& members,
                                              const std::string& prefix, const ExprNode* value) -> void {
-                        const auto* values = value && value->kind == ExprKind::Constructor
-                            ? static_cast<const ConstructorExpr*>(value) : nullptr;
-                        const ExprNode* all = scalarOfStructCast(value);   // `S g = (S)0;`
-                        if (value && !all && (!values || values->arguments.size() != members.size()))
-                        {
-                            error(value->loc, "the default of uniform '" + prefix + "' is not a list of its members");
-                            return;
-                        }
+                        const auto defaults = memberDefaults(value, members, prefix);
                         for (size_t i = 0; i < members.size(); ++i)
                         {
                             const auto& field = members[i];
-                            const ExprNode* given = values ? values->arguments[i].get() : all ? value : nullptr;
                             std::string qualifiedName = prefix + "." + field.name;
                             if (field.type && field.type->baseType == BaseType::Struct &&
                                 !field.type->isArray())
                             {
                                 if (const auto* inner = getStructFields(field.type.get()))
                                 {
-                                    self(self, *inner, qualifiedName, given);
+                                    self(self, *inner, qualifiedName, defaults[i]);
                                     continue;
                                 }
                             }
@@ -1577,12 +1574,7 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                             memberGlobal.valueId = module_->allocateGlobalId();
                             memberGlobal.storage = StorageQualifier::Uniform;
                             carrySamplerFieldBinding(memberGlobal, field);
-                            if (given && all) given = all;
-                            if (given && !evaluateConstInitializerTyped(given, field.type.get(), memberGlobal.initialValue,
-                                                                        memberGlobal.initialIntValues, module_.get(), true))
-                                error(given->loc, "the default of uniform '" + qualifiedName + "' cannot be evaluated; "
-                                                  "refusing rather than compiling it as zero");
-
+                            setUniformDefault(memberGlobal, field.type.get(), defaults[i]);
                             module_->addGlobal(memberGlobal);
                             nameToValue_[qualifiedName] = memberGlobal.valueId;
                         }
@@ -1603,14 +1595,16 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                 {
                     uint32_t element = 0, leaf = 0;
                     const auto flatten = [&](const auto& self, const std::vector<StructField>& members,
-                                             const std::string& prefix) -> void {
-                        for (const auto& field : members)
+                                             const std::string& prefix, const ExprNode* value) -> void {
+                        const auto defaults = memberDefaults(value, members, prefix);
+                        for (size_t i = 0; i < members.size(); ++i)
                         {
+                            const auto& field = members[i];
                             const std::string qualifiedName = prefix + "." + field.name;
                             if (field.type && field.type->baseType == BaseType::Struct && !field.type->isArray())
                                 if (const auto* inner = getStructFields(field.type.get()))
                                 {
-                                    self(self, *inner, qualifiedName);
+                                    self(self, *inner, qualifiedName, defaults[i]);
                                     continue;
                                 }
                             IRGlobal memberGlobal;
@@ -1619,16 +1613,25 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                             memberGlobal.valueId = module_->allocateGlobalId();
                             memberGlobal.storage = StorageQualifier::Uniform;
                             carrySamplerFieldBinding(memberGlobal, field);
+                            setUniformDefault(memberGlobal, field.type.get(), defaults[i]);
                             memberGlobal.uniformStructMember = IRUniformStructMemberOrigin{
                                 global.valueId, element, leaf++,
                                 qualifiedName.substr((varDecl->name + "[" + std::to_string(element) + "].").size())};
                             module_->addGlobal(memberGlobal);
                         }
                     };
+                    const auto* list = varDecl->initializer && varDecl->initializer->kind == ExprKind::Constructor
+                        ? &static_cast<const ConstructorExpr*>(varDecl->initializer.get())->arguments : nullptr;
+                    if (varDecl->initializer && (!list || list->size() != static_cast<size_t>(varDecl->type->arraySize)))
+                    {
+                        error(varDecl->loc, "the default of uniform '" + varDecl->name + "' is not a list of its elements");
+                        continue;
+                    }
                     for (int k = 0; k < varDecl->type->arraySize; ++k) {
                         element = static_cast<uint32_t>(k);
                         leaf = 0;
-                        flatten(flatten, *fields, varDecl->name + "[" + std::to_string(k) + "]");
+                        flatten(flatten, *fields, varDecl->name + "[" + std::to_string(k) + "]",
+                                list ? (*list)[static_cast<size_t>(k)].get() : nullptr);
                     }
                 }
             }
@@ -2571,6 +2574,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
     {
         for (VarDecl* decl : runtimeStaticInits_)
         {
+            const BorrowedStartValue borrowed(*this, *decl);
             const IRTypeInfo declared = getIRType(decl->type.get());
             const IRTypeInfo built = getExprType(decl->initializer.get());
             const bool isStruct = getStructFields(decl->type.get()) != nullptr;
@@ -2601,8 +2605,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             // place, a write two calls deep went there and was lost.
             auto entryStash = std::exchange(shadowedGlobals_, {});
             auto entryStashArrays = std::exchange(shadowedGlobalArrays_, {});
-            const IRValueID value = isStruct ? InvalidIRValue : buildExpr(decl->initializer.get());
-            if (isStruct) buildStaticStruct(*decl);
+            const IRValueID value = buildStartValue(*decl);
             // A helper the initialiser calls may WRITE file-scope state, and
             // the write persists (review; measured: `g = .75` inside
             // f() of `static float y = f();` reads 0.75 afterwards - scalar,
@@ -3129,6 +3132,92 @@ void IRBuilder::makeStructElements(const DeclNode* declaration, TypeNode* type)
                                                      type->elementType));
 }
 
+// A file-scope static array of structs: each element is a static struct with a
+// start value of its own.  '$' cannot occur in a source name.
+void IRBuilder::declareStaticStructArray(VarDecl& decl)
+{
+    makeStructElements(&decl, decl.type.get());
+    auto* from = decl.initializer ? structElementsOf(decl.initializer.get()) : nullptr;
+    auto* list = decl.initializer && decl.initializer->kind == ExprKind::Constructor
+        ? &static_cast<ConstructorExpr*>(decl.initializer.get())->arguments : nullptr;
+    auto& elements = structArrays_.at(&decl);
+    if (decl.initializer && (from ? from->size() : list ? list->size() : 0) != elements.size())
+    {
+        error(decl.loc, "a static array of structs can only be initialized by another one or by a list of its "
+                        "elements (local-struct-initializer)");
+        return;
+    }
+    for (size_t i = 0; i < elements.size(); ++i)
+    {
+        VarDecl& element = *elements[i];
+        element.name = "$" + element.name;
+        element.storage = StorageQualifier::Static;
+        element.isStatic = true;
+        if (from) element.initializer = structElementName((*from)[i].get(), decl.loc);
+        if (list) startValueSlots_[&element] = &(*list)[i];
+        globalDeclarations_.insert(&element);
+        staticStructs_[element.name] = element.type.get();
+        IRGlobal global;
+        global.name = element.name;
+        global.type = getIRType(element.type.get());
+        global.valueId = module_->allocateGlobalId();
+        global.storage = StorageQualifier::Static;
+        global.declaredStatic = true;
+        module_->addGlobal(global);
+        nameToValue_[element.name] = global.valueId;
+        if (from || list) runtimeStaticInits_.push_back(&element);
+    }
+}
+
+// The start value of an element belongs to the list in the source, from which
+// the program can be built again: the element has it only while it is built.
+IRBuilder::BorrowedStartValue::BorrowedStartValue(IRBuilder& builder, VarDecl& element) : element_(element)
+{
+    const auto found = builder.startValueSlots_.find(&element);
+    if (found == builder.startValueSlots_.end()) return;
+    slot_ = found->second;
+    element_.initializer = std::move(*slot_);
+}
+
+IRBuilder::BorrowedStartValue::~BorrowedStartValue()
+{
+    if (slot_) *slot_ = std::move(element_.initializer);
+}
+
+// The start value of a file-scope static, or none for a struct, whose members
+// get theirs.
+IRValueID IRBuilder::buildStartValue(VarDecl& decl)
+{
+    const StructElements elements(*this, decl.initializer);
+    if (!getStructFields(decl.type.get())) return buildExpr(decl.initializer.get());
+    buildStaticStruct(decl);
+    return InvalidIRValue;
+}
+
+// The value for each member of a uniform struct in `value`, null for none.
+std::vector<const ExprNode*> IRBuilder::memberDefaults(const ExprNode* value, const std::vector<StructField>& members,
+                                                       const std::string& name)
+{
+    if (!value || scalarOfStructCast(value)) return std::vector<const ExprNode*>(members.size(), value);
+    std::vector<const ExprNode*> defaults;
+    if (value->kind == ExprKind::Constructor)
+        for (const auto& argument : static_cast<const ConstructorExpr*>(value)->arguments)
+            defaults.push_back(argument.get());
+    if (defaults.size() != members.size())
+        error(value->loc, "the default of uniform '" + name + "' is not a list of its members");
+    defaults.resize(members.size());
+    return defaults;
+}
+
+void IRBuilder::setUniformDefault(IRGlobal& global, TypeNode* type, const ExprNode* value)
+{
+    if (const ExprNode* all = scalarOfStructCast(value)) value = all;   // `S g = (S)0;`
+    if (value && !evaluateConstInitializerTyped(value, type, global.initialValue, global.initialIntValues,
+                                                module_.get(), true))
+        error(value->loc, "the default of uniform '" + global.name + "' cannot be evaluated; "
+                          "refusing rather than compiling it as zero");
+}
+
 void IRBuilder::declareStructElements(const DeclNode* declaration, TypeNode* type, ExprNode* initializer)
 {
     makeStructElements(declaration, type);
@@ -3153,6 +3242,13 @@ void IRBuilder::declareStructElements(const DeclNode* declaration, TypeNode* typ
         if (from) spentElements_.push_back(std::move(element->initializer));
         elements[i].reset(static_cast<VarDecl*>(statement.declarations[0].release()));
     }
+}
+
+// "z#" for the elements z#0, z#1, ... and "$g#" for those of a static g.
+std::string IRBuilder::structElementPrefix(const std::vector<std::unique_ptr<VarDecl>>& elements)
+{
+    const std::string& first = elements.front()->name;
+    return first.substr(0, first.rfind('#') + 1);
 }
 
 std::vector<std::unique_ptr<VarDecl>>* IRBuilder::structElementsOf(const ExprNode* expr)
@@ -10414,7 +10510,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         }
         if (structArrayElement(param->type.get()) && !param->name.empty() && structElementsOf(arg))
         {
-            structCopyOut.push_back({i, param->name + "#", static_cast<const IdentifierExpr*>(arg)->name + "#"});
+            structCopyOut.push_back({i, param->name + "#", structElementPrefix(*structElementsOf(arg))});
             continue;
         }
         if (pt.isArray() || getStructFields(param->type.get()) || param->name.empty() || !lvalue)
@@ -10672,7 +10768,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
                                      "(local-struct-array)");
                     return false;
                 }
-                const std::string to = param->name + "#", from = static_cast<IdentifierExpr*>(argument)->name + "#";
+                const std::string to = param->name + "#", from = structElementPrefix(*elements);
                 const auto rename = [&](auto& current, const auto& saved) {
                     for (auto it = current.begin(); it != current.end(); )
                         if (it->first.compare(0, to.size(), to) == 0) it = current.erase(it);
