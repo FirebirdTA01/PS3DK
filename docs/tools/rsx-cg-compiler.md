@@ -259,8 +259,9 @@ took 58% of the time in 12 registers that they took in 26). So the compiler
 builds each fragment program up to four times, with and without its scalar
 temporaries packed four to a register and each in up to two instruction
 orders, and keeps the build with the fewest registers, then the fewest
-instructions. A packed build can be a few instructions longer than the
-unpacked one: a copy that is dropped when two values share a register
+instructions. Other instruction orders and the retries for merged texture
+reads and `--simplify-all` can add more builds. A packed build can be a few
+instructions longer than the unpacked one: a copy that is dropped when two values share a register
 survives when they sit in different lanes.
 
 The last step gives the values of the finished program new registers. A scalar
@@ -378,8 +379,9 @@ does not pack this way, or to take the optional packing out while chasing a
 rendering difference. A program that holds more values at once than there
 are registers is still packed at `-O0`, since it cannot be emitted
 otherwise. Leave `-O0` off otherwise: the unpacked build never has fewer
-registers. Cost of the default: compile time, since the back end runs up to
-four times for a fragment program (up to twice at `-O0`). Vertex programs
+registers. Cost of the default: compile time. The first comparison of packed
+and unpacked builds tries up to four builds for a fragment program (up to two
+at `-O0`); other instruction orders and retries can add more. Vertex programs
 are not affected.
 
 **When to use `-O4`:** not yet. It gives the default program today, at the
