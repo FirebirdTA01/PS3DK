@@ -50,24 +50,26 @@ PLACES = [("vp", "POSITION", 0, 0, "", 0x841), ("vp", "TEXCOORD0", 8, 7, "POSITI
           ("vp", "COLOR0", 3, 1, "POSITION", 0x844), ("fp", "COLOR", "COL0", 0, "", 0xAC5),
           ("fp", "COLOR1", "COL1", 1, "COLOR0", 0xAC6)]
 # (stage, source, text of the refusal).  C numbers are those of the established
-# compiler; the others are accepted there and not implemented here.
+# compiler; the others are accepted there and not implemented here.  A known
+# name in the wrong place is refused here with our own text ("cannot be used
+# for an input" / "... an output"), not with a C number.
 REFUSED = [
-    ("vp", "void main(inout float4 a : NORMAL, out float4 q : POSITION) { q = a; }", "C5109"),
-    ("vp", "void main(inout float4 a : ATTR0, out float4 q : POSITION) { q = a; }", "C5109"),
-    ("vp", "void main(inout float a : FOG, out float4 q : POSITION) { q = a; }", "C5109"),
+    ("vp", "void main(inout float4 a : NORMAL, out float4 q : POSITION) { q = a; }", "cannot be used for an output"),
+    ("vp", "void main(inout float4 a : ATTR0, out float4 q : POSITION) { q = a; }", "cannot be used for an output"),
+    ("vp", "void main(inout float a : FOG, out float4 q : POSITION) { q = a; }", "cannot be used for an input"),
     ("vp", "void main(inout float4 a : TEXCOORD8, out float4 q : POSITION) { q = a; }", "C5102"),
     ("vp", "void main(inout float4 a : COLOR2, out float4 q : POSITION) { q = a; }", "C5102"),
-    ("fp", "void main(inout float4 a : TEXCOORD0, out float4 q : COLOR0) { q = a; }", "C5109"),
-    ("fp", "void main(inout float4 a : WPOS, out float4 q : COLOR0) { q = a; }", "C5109"),
-    ("fp", "void main(inout float a : DEPTH, out float4 q : COLOR0) { q = 1; a = 0.5; }", "C5109"),
+    ("fp", "void main(inout float4 a : TEXCOORD0, out float4 q : COLOR0) { q = a; }", "cannot be used for an output"),
+    ("fp", "void main(inout float4 a : WPOS, out float4 q : COLOR0) { q = a; }", "cannot be used for an output"),
+    ("fp", "void main(inout float a : DEPTH, out float4 q : COLOR0) { q = 1; a = 0.5; }", "cannot be used for an input"),
     ("fp", "void main(inout float4 a : COLOR2, out float4 q : COLOR0) { q = a; }", "C5102"),
     ("vp", "void main(inout float4 a : POSITION, out float4 b : POSITION) { a = 1; b = 2; }", "C5121"),
     ("vp", "void main(out float4 a : POSITION, out float4 b : HPOS) { a = 1; b = 2; }", "C5121"),
     ("vp", "float4 main(out float4 a : POSITION) : POSITION { a = 1; return 2; }", "C5121"),
     ("vp", "void main(out float4 a : TEXCOORD0, out float4 b : TEX0, out float4 q : POSITION) { q = 1; a = 1; }", "C5121"),
     # Other names of the same vertex output.  The established compiler refuses these names as outputs.
-    ("vp", "void main(inout float4 a : COLOR0, out float4 b : DIFFUSE, out float4 p : POSITION) { p = 1; a += 1; b = 2; }", "C5121"),
-    ("vp", "void main(out float4 b : SPECULAR, inout float4 a : COLOR1, out float4 p : POSITION) { p = 1; b = 2; a += 1; }", "C5121"),
+    ("vp", "void main(inout float4 a : COLOR0, out float4 b : DIFFUSE, out float4 p : POSITION) { p = 1; a += 1; b = 2; }", "cannot be used for an output"),
+    ("vp", "void main(out float4 b : SPECULAR, inout float4 a : COLOR1, out float4 p : POSITION) { p = 1; b = 2; a += 1; }", "cannot be used for an output"),
     ("vp", "void main(inout float4 a : COLOR0, out float4 b : COLOR2, out float4 p : POSITION) { p = 1; a += 1; b = 2; }", "C5102"),
     ("vp", "void main(out float4 b : COL3, out float4 p : POSITION) { p = 1; b = 2; }", "C5102"),
     ("vp", "void main(inout float4 a : POSITION, out float4 b : POSITION1) { a += 1; b = 2; }", "C5102"),
