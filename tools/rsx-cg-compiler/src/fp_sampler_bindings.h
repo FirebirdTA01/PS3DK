@@ -47,12 +47,21 @@ inline std::string samplerSemanticUpper(std::string semantic) {
 
 // `: C<n>` and `: register(C<n>)` on a sampler name texture unit n, like
 // `: TEXUNIT<n>` and `: register(S<n>)` (measured).  A bare `: C` names none.
+// A bracketed `C[2]` names unit 2 as well; the digits before a bracket, `C1[2]`,
+// make the name C1 (semanticName "C1" != "C"), so the sampler takes no unit.
 template<class Declaration>
 inline bool samplerNamesConstantRegister(const Declaration& declaration) {
     if (declaration.explicitRegisterBank) return declaration.explicitRegisterBank == 'C';
+    if (samplerSemanticUpper(declaration.semanticName) != "C") return false;
     const std::string& raw = declaration.rawSemanticName;
-    return samplerSemanticUpper(declaration.semanticName) == "C" && !raw.empty() &&
-           std::isdigit(static_cast<unsigned char>(raw.back()));
+    if (raw.empty()) return false;
+    // No bracket: raw is "C" + digits (C2, C009, C5) -> constant binding.
+    // Bracket: part before '[' is "C" (semanticName already confirmed) -> constant binding.
+    // Bracket with digits before it (C1[2]): semanticName is "C1" not "C", rejected above.
+    const size_t bracket = raw.find('[');
+    if (bracket == std::string::npos)
+        return std::isdigit(static_cast<unsigned char>(raw.back()));
+    return true;
 }
 
 template<class Declaration>
@@ -315,7 +324,7 @@ inline FpSamplerLayout buildVpSamplerLayout(const IRModule& module,
                                            const IRFunction& entry) {
     if (hasSamplerArray(module, entry)) return buildArraySamplerLayout(module, entry, true);
     constexpr int kVpTextureUnits = 4;
-    struct Sampler { IRValueID id; std::string name; int explicitUnit; };
+    struct Sampler { IRValueID id; std::string name; int explicitUnit; std::string semanticName; std::string rawSemanticName; char explicitRegisterBank; };
     FpSamplerLayout layout;
     std::vector<Sampler> samplers;
     std::unordered_map<std::string, IRValueID> globals;
@@ -323,7 +332,7 @@ inline FpSamplerLayout buildVpSamplerLayout(const IRModule& module,
     const auto add = [&](const auto& d) {
         if (d.storage != StorageQualifier::Uniform ||
             !isSamplerIRType(d.type.baseType)) return;
-        samplers.push_back({d.valueId, d.name, explicitFpSamplerUnit(d)});
+        samplers.push_back({d.valueId, d.name, explicitFpSamplerUnit(d), d.semanticName, d.rawSemanticName, d.explicitRegisterBank});
         identity[d.valueId] = d.valueId;
     };
     for (const auto& p : entry.parameters) add(p);
@@ -364,14 +373,19 @@ inline FpSamplerLayout buildVpSamplerLayout(const IRModule& module,
     for (const auto& s : samplers) {
         const bool used = layout.used.count(s.id) != 0;
         const int n = s.explicitUnit;
-        layout.units[s.id] = n >= 0 && n < kVpTextureUnits ? n : -1;
+        // C-name samplers (C2, C009, C[2], C[010]) name a unit directly and are
+        // NOT capped at the VP TEXUNIT0..3 limit (measured: vp C009 -> 809, vp
+        // C[010] -> 808, both accepted).  Only TEXUNIT<n> is capped.
+        const bool cName = samplerNamesConstantRegister(s);
+        layout.units[s.id] = cName ? (n >= 0 ? n : -1)
+                                    : (n >= 0 && n < kVpTextureUnits ? n : -1);
         if (!used || n < 0) continue;
-        if (n >= kVpTextureUnits) {
+        if (!cName && n >= kVpTextureUnits) {
             layout.diagnostics.push_back(
                 "vertex texture unit: error C5102: input semantic attribute "
                 "\"TEXUNIT\" has too big of a numeric index (" + std::to_string(n) +
                 ") on sampler '" + s.name + "'; the vertex unit has TEXUNIT0..3; refusing");
-        } else {
+        } else if (n < kVpTextureUnits) {
             reserved[static_cast<size_t>(n)] = true;
         }
     }
