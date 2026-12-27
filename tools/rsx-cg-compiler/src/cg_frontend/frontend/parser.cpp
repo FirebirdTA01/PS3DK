@@ -2379,11 +2379,6 @@ Semantic Parser::parseSemantic()
             sem.name = semName;
             sem.bracket = written;
             sem.index = static_cast<int>(std::min(std::get<int64_t>(index->value), kLargestSemanticNumber));
-            // The container records the bracketed number with the name, as
-            // written: TEXUNIT[2] is TEXUNIT2, C[010] is C[8].  The name keeps
-            // its digits (TEXUNIT1[2] stays TEXUNIT1[2]) so the name lookup is
-            // unchanged; the recorded string carries the bracket.
-            sem.rawName = semName + "[" + std::to_string(sem.index) + "]";
         }
         else
             error("Expected integer index in semantic brackets");
