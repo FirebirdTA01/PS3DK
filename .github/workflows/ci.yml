@@ -3187,6 +3187,8 @@ jobs:
         run: bash tests/shader-compiler/file-scope-struct-value-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Writes to file-scope variables that a caller hides
         run: bash tests/shader-compiler/hidden-global-write-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Array members of the struct that a function returns
+        run: bash tests/shader-compiler/call-result-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Compact containers list arrays and structs as trees
         run: bash tests/shader-compiler/compact-parameter-tree-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test dead texture removal preserves live fetches and discard
