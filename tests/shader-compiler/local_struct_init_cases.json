@@ -28,7 +28,7 @@
   "wrong_struct": "struct A {float2 uv;}; struct B {A inner; float gain;};\nstruct C{float2 uv;};float4 main(float4 t:TEXCOORD0):COLOR{C c={t.xy};B b={c,t.z};return float4(b.inner.uv*b.gain,0,1);}\n",
   "fixed_field": "struct A {fixed v;};float4 main(float4 t:TEXCOORD0):COLOR{A a={t.x};return float4(float(a.v),0,0,1);}\n",
   "short_field": "struct A {short v;};float4 main(float4 t:TEXCOORD0):COLOR{A a={t.x};return float4(float(a.v),0,0,1);}\n",
-  "uint_field": "struct A {uint v;};float4 main(float4 t:TEXCOORD0):COLOR{A a={t.x};return float4(float(a.v),0,0,1);}\n",
+  "uint_field": "struct A {unsigned int v;};float4 main(float4 t:TEXCOORD0):COLOR{A a={t.x};return float4(float(a.v),0,0,1);}\n",
   "bool_field": "struct A {bool v;};float4 main(float4 t:TEXCOORD0):COLOR{A a={t.x};return float4(float(a.v),0,0,1);}\n",
   "unreachable_fixed_ctor": "struct A {fixed2 uv;}; A unused(float2 v){return A(v);}\nfloat4 main(float4 t:TEXCOORD0):COLOR{return t;}\n",
   "unreachable_short_ctor": "struct A {short v;}; A unused(float v){return A(v);}\nfloat4 main(float4 t:TEXCOORD0):COLOR{return t;}\n",

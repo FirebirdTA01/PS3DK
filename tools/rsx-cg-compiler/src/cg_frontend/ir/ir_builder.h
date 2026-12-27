@@ -546,6 +546,7 @@ private:
     // A negative constant int as the unsigned int it converts to.
     IRValueID constantToUnsigned(IRValueID value);
     IRValueID changeSignedness(const IRTypeInfo& sourceType, const IRTypeInfo& targetType, IRValueID value);
+    IRValueID wholeConstantVector(IRType element, const IRTypeInfo& type, IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
     IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);
     IRValueID foldNarrowConstantConversion(TypeNode* target, IRValueID value, const ExprNode* from = nullptr);

@@ -158,6 +158,25 @@ std::string IRBuilder::makeLabel(const std::string& prefix)
     return prefix + std::to_string(labelCounter_++);
 }
 
+// min and max of constants.  Of two equal zeros min gives the second and max the
+// first (measured); fmin and fmax leave that sign to the C library.
+static float constantMin(float a, float b)
+{
+    return std::isnan(b) || a < b ? a : b;
+}
+
+static float constantMax(float a, float b)
+{
+    return std::isnan(a) || a < b ? b : a;
+}
+
+// A number without its fraction modulo 2^32, for the unsigned types; 0 when it
+// is not finite.  The remainder comes before the cast: -1e20 fits no integer type.
+static uint32_t lowWord(double d)
+{
+    return std::isfinite(d) ? static_cast<uint32_t>(static_cast<int64_t>(std::fmod(d, 4294967296.0))) : 0;
+}
+
 // ============================================================================
 // Main Build Entry Point
 // ============================================================================
@@ -292,13 +311,7 @@ static bool convertScalar(const ConstEvalScalar& in, BaseType targetType, ConstE
             out = ConstEvalScalar::fromUInt(static_cast<uint32_t>(in.u));
             return true;
         case ConstEvalScalar::Kind::Float: {
-            double d = in.f;
-            if (std::isnan(d) || std::isinf(d))
-                out = ConstEvalScalar::fromUInt(0);
-            else if (d < 0.0)
-                out = ConstEvalScalar::fromUInt(static_cast<uint32_t>(static_cast<int64_t>(d)));
-            else
-                out = ConstEvalScalar::fromUInt(static_cast<uint32_t>(static_cast<uint64_t>(std::fmod(d, 4294967296.0))));
+            out = ConstEvalScalar::fromUInt(lowWord(in.f));
             return true;
         }
         case ConstEvalScalar::Kind::Bool:
@@ -340,11 +353,7 @@ static bool convertScalar(const ConstEvalScalar& in, BaseType targetType, ConstE
             out = ConstEvalScalar::fromUInt(static_cast<uint16_t>(in.u));
             return true;
         case ConstEvalScalar::Kind::Float: {
-            double d = in.f;
-            uint32_t u32 = (std::isnan(d) || std::isinf(d))
-                               ? 0
-                               : (d < 0.0 ? static_cast<uint32_t>(static_cast<int64_t>(d))
-                                          : static_cast<uint32_t>(static_cast<uint64_t>(std::fmod(d, 4294967296.0))));
+            const uint32_t u32 = lowWord(in.f);
             out = ConstEvalScalar::fromUInt(static_cast<uint16_t>(u32));
             return true;
         }
@@ -387,11 +396,7 @@ static bool convertScalar(const ConstEvalScalar& in, BaseType targetType, ConstE
             out = ConstEvalScalar::fromUInt(static_cast<uint8_t>(in.u));
             return true;
         case ConstEvalScalar::Kind::Float: {
-            double d = in.f;
-            uint32_t u32 = (std::isnan(d) || std::isinf(d))
-                               ? 0
-                               : (d < 0.0 ? static_cast<uint32_t>(static_cast<int64_t>(d))
-                                          : static_cast<uint32_t>(static_cast<uint64_t>(std::fmod(d, 4294967296.0))));
+            const uint32_t u32 = lowWord(in.f);
             out = ConstEvalScalar::fromUInt(static_cast<uint8_t>(u32));
             return true;
         }
@@ -479,7 +484,8 @@ static bool evaluateConstScalar(const ExprNode* e, ConstEvalScalar& out)
             out = ConstEvalScalar::fromBool(std::get<bool>(lit->value));
             return true;
         case LiteralExpr::LiteralKind::Float:
-            out = ConstEvalScalar::fromFloat(std::get<double>(lit->value));
+            // 16777217.0 is the float 16777216; (float)16777217 keeps the 1 (measured).
+            out = ConstEvalScalar::fromFloat(static_cast<float>(std::get<double>(lit->value)));
             return true;
         default:
             return false;
@@ -506,7 +512,7 @@ static bool evaluateConstScalar(const ExprNode* e, ConstEvalScalar& out)
                 out = ConstEvalScalar::fromUInt(static_cast<uint32_t>(-static_cast<int64_t>(operandVal.u & 0xFFFFFFFFULL)));
                 return true;
             case ConstEvalScalar::Kind::Float:
-                out = ConstEvalScalar::fromFloat(-operandVal.f);
+                out = ConstEvalScalar::fromFloat(-static_cast<float>(operandVal.f));
                 return true;
             case ConstEvalScalar::Kind::Bool:
                 return false;
@@ -678,19 +684,19 @@ bool foldBinaryScalar(BinaryOp op, const ConstEvalScalar& a, const ConstEvalScal
     const K kind = promotedKind(a, b);
     if (kind == K::Float)
     {
-        const float x = static_cast<float>(a.asDouble());
-        const float y = static_cast<float>(b.asDouble());
-        float r = 0.0f;
+        // Only the result is rounded: (float)16777217 - 1.0 is 16777216 (measured).
+        const double x = a.asDouble(), y = b.asDouble();
+        double r = 0.0;
         switch (op)
         {
         case BinaryOp::Add: r = x + y; break;
         case BinaryOp::Sub: r = x - y; break;
         case BinaryOp::Mul: r = x * y; break;
         case BinaryOp::Div:
-            if (y == 0.0f) return false;   // the established compiler's value for x/0 is unmeasured
+            if (y == 0.0) return false;   // the established compiler's value for x/0 is unmeasured
             r = x / y; break;
         case BinaryOp::Mod:
-            if (y == 0.0f) return false;
+            if (y == 0.0) return false;
             r = std::fmod(x, y); break;
         case BinaryOp::Equal:        out = ConstEvalScalar::fromBool(x == y); return true;
         case BinaryOp::NotEqual:     out = ConstEvalScalar::fromBool(x != y); return true;
@@ -700,8 +706,9 @@ bool foldBinaryScalar(BinaryOp op, const ConstEvalScalar& a, const ConstEvalScal
         case BinaryOp::GreaterEqual: out = ConstEvalScalar::fromBool(x >= y); return true;
         default: return false;       // bitwise, shifts, assignments
         }
-        if (!std::isfinite(r)) return false;
-        out = ConstEvalScalar::fromFloat(static_cast<double>(r));
+        const float rounded = static_cast<float>(r);
+        if (!std::isfinite(rounded)) return false;
+        out = ConstEvalScalar::fromFloat(rounded);
         return true;
     }
     if (kind == K::UInt)
@@ -783,7 +790,7 @@ bool foldUnaryScalar(UnaryOp op, const ConstEvalScalar& v, ConstEvalScalar& out)
         {
         case K::Int:   out = ConstEvalScalar::fromInt(wrapInt32(-v.i)); return true;
         case K::UInt:  out = ConstEvalScalar::fromUInt(static_cast<uint64_t>(-static_cast<int64_t>(v.u & 0xFFFFFFFFULL)) & 0xFFFFFFFFULL); return true;
-        case K::Float: out = ConstEvalScalar::fromFloat(-v.f); return true;
+        case K::Float: out = ConstEvalScalar::fromFloat(-static_cast<float>(v.f)); return true;
         case K::Bool:  return false;
         }
         return false;
@@ -933,19 +940,13 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
             float v[3] = {};
             for (size_t i = 0; i < arity; ++i)
                 v[i] = static_cast<float>(args[i][args[i].size() == 1 ? 0 : lane].asDouble());
-            // Equal signed zeros have an ordering-dependent result in min/max.
-            // Keep that unmeasured boundary refused; ceil preserves -0 and
-            // abs clears it, as the ordinary floating-point operations do.
+            // ceil keeps -0 and abs clears it, as the ordinary operations do.
             // clamp is measured: of two equal zeros the first one below stays.
-            for (size_t i = 0; name != "clamp" && i < arity; ++i)
-                for (size_t j = i + 1; j < arity; ++j)
-                    if (v[i] == 0 && v[j] == 0 && std::signbit(v[i]) != std::signbit(v[j]))
-                        return false;
             float result = 0;
             if (name == "ceil") result = std::ceil(v[0]);
             else if (name == "abs") result = std::fabs(v[0]);
-            else if (name == "min") result = std::min(v[0], v[1]);
-            else if (name == "max") result = std::max(v[0], v[1]);
+            else if (name == "min") result = constantMin(v[0], v[1]);
+            else if (name == "max") result = constantMax(v[0], v[1]);
             else
             {
                 // Reversed bounds give the lower one, as at run time.
@@ -1377,7 +1378,8 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                     // `static float g = f(0.25);` - stays accepted, as it was
                     // before statics were seeded (fp_reach_init_root_valid_f),
                     // and a READ of it still refuses at the read.
-                    if (isInitialisedStatic)
+                    // A static const is bound the same way, `m = g.k` for a static g.
+                    if (isInitialisedStatic || (isFileScopeConst && varDecl->isStatic))
                         runtimeStaticInits_.push_back(varDecl);
                     else
                         error(varDecl->loc,
@@ -2565,8 +2567,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
     // A mutable static whose initialiser the constant evaluator cannot fold
     // (`static float g = f(0.25);`) starts at that initialiser BUILT here,
     // at program start: the established compiler folds the call (measured: a read of g
-    // is 0.5).  Only when the built value's type is the declared type - no
-    // conversion is invented - otherwise the static stays unseeded and a
+    // is 0.5).  An array or a matrix of another type stays unseeded and a
     // read refuses as before.  A same-named entry parameter has already
     // stashed the name, so the value goes to the stash, not over the
     // parameter.  An unread static's build is dead and removed.
@@ -2578,9 +2579,17 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             const IRTypeInfo declared = getIRType(decl->type.get());
             const IRTypeInfo built = getExprType(decl->initializer.get());
             const bool isStruct = getStructFields(decl->type.get()) != nullptr;
-            if (!isStruct && (built.baseType != declared.baseType || built.vectorSize != declared.vectorSize ||
-                built.matrixRows != declared.matrixRows || built.isArray() || declared.isArray()))
+            // A number or vector becomes the declared type as in an assignment.
+            const bool same = built.baseType == declared.baseType && built.vectorSize == declared.vectorSize &&
+                              built.matrixRows == declared.matrixRows;
+            const bool assigned = (built.isScalar() || built.isVector()) && (declared.isScalar() || declared.isVector());
+            if (!isStruct && (built.isArray() || declared.isArray() || (!same && !assigned)))
+            {
+                if (decl->storage == StorageQualifier::Const)
+                    error(decl->loc, "file-scope const '" + decl->name + "' has an initialiser this compiler cannot "
+                                     "evaluate; refusing rather than compiling it as zero");
                 continue;
+            }
             // The initialiser is FILE-SCOPE code: build it with the file-scope
             // bindings, not the entry's parameters that have since shadowed
             // some of them (review - `static float y = f(x);` under
@@ -3141,7 +3150,13 @@ void IRBuilder::declareStaticStructArray(VarDecl& decl)
     auto* list = decl.initializer && decl.initializer->kind == ExprKind::Constructor
         ? &static_cast<ConstructorExpr*>(decl.initializer.get())->arguments : nullptr;
     auto& elements = structArrays_.at(&decl);
-    if (decl.initializer && (from ? from->size() : list ? list->size() : 0) != elements.size())
+    // A uniform array has no elements of its own; g[0], g[1], .. are read.
+    const auto* named = decl.initializer && !from && decl.initializer->kind == ExprKind::Identifier
+        ? static_cast<const IdentifierExpr*>(decl.initializer.get()) : nullptr;
+    TypeNode* whole = named ? named->resolvedType.get() : nullptr;
+    if (whole && !structArrayElement(whole)) whole = nullptr;
+    const size_t given = from ? from->size() : list ? list->size() : whole ? static_cast<size_t>(whole->arraySize) : 0;
+    if (decl.initializer && given != elements.size())
     {
         error(decl.loc, "a static array of structs can only be initialized by another one or by a list of its "
                         "elements (local-struct-initializer)");
@@ -3155,6 +3170,17 @@ void IRBuilder::declareStaticStructArray(VarDecl& decl)
         element.isStatic = true;
         if (from) element.initializer = structElementName((*from)[i].get(), decl.loc);
         if (list) startValueSlots_[&element] = &(*list)[i];
+        if (whole)
+        {
+            auto array = std::make_unique<IdentifierExpr>(decl.loc, named->name);
+            array->resolvedDecl = named->resolvedDecl;
+            array->resolvedType = named->resolvedType;
+            auto index = std::make_unique<LiteralExpr>(decl.loc, static_cast<int64_t>(i));
+            index->resolvedType = std::make_shared<TypeNode>();
+            index->resolvedType->baseType = BaseType::Int;
+            element.initializer = std::make_unique<IndexExpr>(decl.loc, std::move(array), std::move(index));
+            element.initializer->resolvedType = element.type;
+        }
         globalDeclarations_.insert(&element);
         staticStructs_[element.name] = element.type.get();
         IRGlobal global;
@@ -3165,7 +3191,7 @@ void IRBuilder::declareStaticStructArray(VarDecl& decl)
         global.declaredStatic = true;
         module_->addGlobal(global);
         nameToValue_[element.name] = global.valueId;
-        if (from || list) runtimeStaticInits_.push_back(&element);
+        if (decl.initializer) runtimeStaticInits_.push_back(&element);
     }
 }
 
@@ -3189,7 +3215,11 @@ IRBuilder::BorrowedStartValue::~BorrowedStartValue()
 IRValueID IRBuilder::buildStartValue(VarDecl& decl)
 {
     const StructElements elements(*this, decl.initializer);
-    if (!getStructFields(decl.type.get())) return buildExpr(decl.initializer.get());
+    if (!getStructFields(decl.type.get()))
+    {
+        const auto target = structElementName(&decl, decl.loc);   // its name and type
+        return coerceAssignmentValue(target.get(), buildExpr(decl.initializer.get()), decl.initializer.get());
+    }
     buildStaticStruct(decl);
     return InvalidIRValue;
 }
@@ -8215,8 +8245,8 @@ IRValueID IRBuilder::tryFoldBinaryOp(IROp op, const IRTypeInfo& resultType,
             if (resultType.elementType == IRType::Int32 || resultType.elementType == IRType::UInt32)
                 r[i] = static_cast<float>(std::trunc(static_cast<double>(a[i]) / b[i])) + 0.0f;
             break;
-        case IROp::Min: r[i] = std::fmin(a[i], b[i]); break;
-        case IROp::Max: r[i] = std::fmax(a[i], b[i]); break;
+        case IROp::Min: r[i] = constantMin(a[i], b[i]); break;
+        case IROp::Max: r[i] = constantMax(a[i], b[i]); break;
         default: return InvalidIRValue;
         }
     }
@@ -10119,8 +10149,8 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
                     switch (*builtinOp)
                     {
                     case IROp::Abs:      folded[l] = std::fabs(x); break;
-                    case IROp::Max:      folded[l] = std::fmax(x, args[1][l]); break;
-                    case IROp::Min:      folded[l] = std::fmin(x, args[1][l]); break;
+                    case IROp::Max:      folded[l] = constantMax(x, args[1][l]); break;
+                    case IROp::Min:      folded[l] = constantMin(x, args[1][l]); break;
                     // Reversed bounds give the lower one.  Of two equal zeros
                     // std::min and std::max keep the first, as measured; fmin
                     // and fmax leave the sign open.
@@ -13056,12 +13086,17 @@ bool IRBuilder::buildLocalStructInitializer(const std::string& destination, Type
             return type && (type->baseType == BaseType::Float ||
                             type->baseType == BaseType::Half ||
                             type->baseType == BaseType::Fixed ||
-                            type->baseType == BaseType::Int);
+                            type->baseType == BaseType::Int ||
+                            type->baseType == BaseType::UInt);
         };
         const auto isBool = [](const TypeNode* type) { return type && type->baseType == BaseType::Bool; };
         const bool toBool = isBool(target) &&
                             (isBool(value->resolvedType.get()) || supportedKind(value->resolvedType.get()));
-        if (!toBool && (!supportedKind(target) || !supportedKind(value->resolvedType.get())))
+        // To an unsigned member from any number, and from one to an int member.
+        const bool toWhole = target->baseType == BaseType::UInt ||
+            (target->baseType == BaseType::Int && value->resolvedType && value->resolvedType->baseType == BaseType::UInt);
+        if (!toBool && (!supportedKind(target) ||
+                        !(supportedKind(value->resolvedType.get()) || (toWhole && isBool(value->resolvedType.get())))))
         {
             error(value->loc, "struct initializer numeric kind is not supported (local-struct-initializer)");
             return false;
@@ -13071,7 +13106,13 @@ bool IRBuilder::buildLocalStructInitializer(const std::string& destination, Type
         const auto from = getExprType(value), to = getIRType(target);
         const auto f = from.isVector() || from.isMatrix() ? from.elementType : from.baseType;
         const auto t = to.isVector() || to.isMatrix() ? to.elementType : to.baseType;
-        if (const IRValueID known = foldNarrowConstantConversion(target, v, value); known != v)
+        if (toWhole)
+        {
+            IRTypeInfo type = from;
+            v = convertComponents(target->baseType, type, v, value->loc);
+            if (v == InvalidIRValue) return false;
+        }
+        else if (const IRValueID known = foldNarrowConstantConversion(target, v, value); known != v)
             v = known;
         else if (f != t && toBool)
         {
@@ -16265,6 +16306,11 @@ IRValueID IRBuilder::emitScalarNarrowing(const IRTypeInfo& sourceType, const IRT
 {
     IRTypeInfo laneType = targetType;
     laneType.baseType = sourceType.elementType;
+    if (const IRValueID whole = wholeConstantVector(targetType.baseType, sourceType, value); whole != InvalidIRValue)
+    {
+        value = whole;
+        laneType.baseType = targetType.baseType;
+    }
     const IRValueID lane = emitInstruction(IROp::VecExtract, laneType,
         {value, createConstant(static_cast<int32_t>(0))}, loc);
     return emitScalarConversion(laneType, targetType, lane, loc);
@@ -16904,6 +16950,18 @@ IRValueID IRBuilder::constantToUnsigned(IRValueID value)
     return createConstant(type, floats, integers);
 }
 
+// A constant vector with each number converted to `element`, int or unsigned int;
+// invalid for any other value.
+IRValueID IRBuilder::wholeConstantVector(IRType element, const IRTypeInfo& type, IRValueID value)
+{
+    if ((element != IRType::Int32 && element != IRType::UInt32) || !type.isVector() || type.arraySize != 0 ||
+        type.elementType == element || !dynamic_cast<const IRConstant*>(currentFunction_->getValue(value)))
+        return InvalidIRValue;
+    IRTypeInfo converted = type;
+    converted.elementType = element;
+    return tryFoldVecConstruct(converted, {value}, element == IRType::Int32 ? BaseType::Int : BaseType::UInt);
+}
+
 IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc)
 {
     const auto element = [](const IRTypeInfo& t) { return t.isVector() ? t.elementType : t.baseType; };
@@ -16922,6 +16980,14 @@ IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID va
                 return createConstant(static_cast<int32_t>(*natural));
         }
     const IRTypeInfo sourceType = valueType(value);
+    // So does each number of a constant vector, before the vector gets shorter.
+    if (targetType.isVector())
+        if (const IRValueID whole = wholeConstantVector(element(targetType), sourceType, value); whole != InvalidIRValue)
+        {
+            const IRTypeInfo type = valueType(whole);
+            return type.componentCount() > targetType.componentCount() ? emitVectorNarrowing(type, targetType, whole, loc)
+                                                                       : whole;
+        }
     if (sourceType.isMatrix() || sourceType.arraySize != 0 ||
         (element(sourceType) != IRType::Float32 && element(sourceType) != IRType::Float16) ||
         (sourceType.isVector() && !targetType.isVector()) ||
@@ -17014,11 +17080,10 @@ IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value, co
         if (sourceType.isVector() && sourceType.arraySize == 0 && !sourceType.isMatrix())
             return emitScalarNarrowing(sourceType, targetType, value, target->loc);
     }
-    if (!srcValue) return value;
-
-    if (!targetType.isVector() || !srcValue->type.isVector())
-        return value;
-    if (srcValue->type.vectorSize <= targetType.vectorSize)
+    // Not only a constant: `static float2 n = g;` for a uniform float4 g.
+    const IRTypeInfo sourceType = valueType(value);
+    if (targetType.arraySize != 0 || sourceType.arraySize != 0 || !targetType.isVector() || !sourceType.isVector() ||
+        sourceType.vectorSize <= targetType.vectorSize)
         return value;
 
     static const char lanes[4] = {'x', 'y', 'z', 'w'};
