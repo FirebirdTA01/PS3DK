@@ -21,6 +21,7 @@
 // Before the nv40 headers: nvfx_shader.h defines a function-like
 // `abs` macro that poisons <cmath> if the standard header is included
 // after it (std::isfinite is used by the CF-1a finite-arm check).
+#include <chrono>
 #include <cmath>
 
 #include "nv40_fp_assembler.h"
@@ -42,7 +43,6 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
-#include <chrono>
 #include <limits>
 #include <map>
 #include <optional>
