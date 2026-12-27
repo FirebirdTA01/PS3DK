@@ -62,7 +62,10 @@ mod avc;
 mod create;
 
 pub use avc::AvcError;
-pub use create::{create_pamf, CreateError, CreateOptions, FrameRate, DEFAULT_MUX_RATE, FRAME_RATES, MAX_MUX_RATE};
+pub use create::{
+    check_lpcm, create_pamf, video_facts, CreateError, CreateOptions, FrameRate, VideoFacts, DEFAULT_MUX_RATE, FRAME_RATES, LPCM_UNIT, MAX_ENTRY_PICTURES,
+    MAX_MUX_RATE,
+};
 
 use std::io;
 

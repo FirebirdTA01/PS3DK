@@ -5,7 +5,7 @@
 //! but everything `create` reads is there.  The finished files are read by the
 //! small demultiplexer below, which shares no code with the tool.
 
-use pamftool::{create_pamf, CreateOptions, FrameRate};
+use pamftool::{check_lpcm, create_pamf, video_facts, CreateError, CreateOptions, FrameRate, MAX_ENTRY_PICTURES};
 use std::process::Command;
 
 // ---- synthetic H.264 -------------------------------------------------------
@@ -891,6 +891,64 @@ fn bad_lpcm_is_refused() {
     }
 }
 
+// ---- the facts of a video --------------------------------------------------
+
+#[test]
+fn facts_name_what_is_in_the_video() {
+    let v = Video { profile: 100, level: 41, width_mbs: 120, height_mbs: 68, crop: Some([1, 2, 0, 4]), ..Video::default() };
+    // Entry points at 0 and 7; the IDR picture at 14 has no parameter sets.
+    let mut pics = pictures(3, 7, false, |i| if i == 9 || i == 12 { 5000 } else { 80 });
+    pics[14].kind = Kind::BareIdr;
+    let video = v.stream(&pics);
+    let facts = video_facts(&video).unwrap();
+    assert_eq!((facts.profile, facts.level), (100, 41));
+    assert_eq!((facts.coded_size, facts.shown_size), ((1920, 1088), (1914, 1080)));
+    assert_eq!(facts.stated_rate, Some((60000, 2002)));
+    assert_eq!(facts.frame_rate(None).unwrap().name(), "29.97");
+    assert_eq!((facts.pictures, facts.entry_points, facts.longest_entry), (21, 2, (7, 14)));
+    assert_eq!(facts.largest_picture, (9, v.units(&pics)[9].len()));
+    assert!(facts.check_pictures().is_ok());
+    // Without the fixed flag the numbers are no frame rate.
+    let v = Video { timing: Some((1001, 60000, false)), ..Video::default() };
+    let facts = video_facts(&v.stream(&pics)).unwrap();
+    assert_eq!(facts.stated_rate, None);
+    assert!(matches!(facts.frame_rate(None), Err(CreateError::FrameRateNeeded)));
+    assert_eq!(facts.frame_rate(FrameRate::from_name("25")).unwrap().name(), "25");
+}
+
+/// The facts are there although the video cannot be used, and the reason is the
+/// one that `create` gives.
+#[test]
+fn facts_and_create_give_the_same_verdict() {
+    let base = Video::default;
+    let short = pictures(2, 6, true, |_| 100);
+    let big = |size| pictures(1, 40, false, move |i| if i == 30 || i == 35 { size + i } else { 20 });
+    let cases: [(Video, Vec<Pic>, Option<&str>); 9] = [
+        (base(), short.clone(), None),
+        (base(), short.clone(), Some("29.97")),
+        (base(), short.clone(), Some("25")),
+        (Video { timing: None, ..base() }, short.clone(), None),
+        (Video { timing: Some((1, 30, true)), ..base() }, short, None),
+        (base(), pictures(1, MAX_ENTRY_PICTURES, false, |_| 20), None),
+        (base(), pictures(2, MAX_ENTRY_PICTURES + 1, false, |_| 20), None),
+        (base(), big(3_000_000), None),
+        (base(), big(1_000_000), None),
+    ];
+    let mut refused = 0;
+    for (n, (v, pics, fps)) in cases.into_iter().enumerate() {
+        let video = v.stream(&pics);
+        let option = fps.map(|f| FrameRate::from_name(f).unwrap());
+        let facts = video_facts(&video).unwrap();
+        assert_eq!(facts.pictures, pics.len());
+        let verdict = facts.frame_rate(option).and_then(|_| facts.check_pictures()).map_err(|e| e.to_string());
+        let made = create_pamf(&video, None, &CreateOptions { frame_rate: option, ..Default::default() }).map(|_| ()).map_err(|e| e.to_string());
+        assert_eq!(verdict, made, "case {n}");
+        refused += usize::from(made.is_err());
+    }
+    assert_eq!(refused, 5);
+    assert!(check_lpcm(&[0; 960]).is_ok() && check_lpcm(&[]).is_err() && check_lpcm(&[0; 959]).is_err());
+}
+
 /// Cut and damaged streams give an error or a file, never a panic.
 #[test]
 fn damaged_streams_never_panic() {
@@ -903,7 +961,9 @@ fn damaged_streams_never_panic() {
         for bit in 0..8 {
             let mut bad = video.clone();
             bad[i] ^= 1 << bit;
-            let _ = create_pamf(&bad, None, &options);
+            let made = create_pamf(&bad, None, &options);
+            let facts = video_facts(&bad);
+            assert!(facts.is_ok() || made.is_err(), "byte {i}, bit {bit}");
         }
     }
 }
