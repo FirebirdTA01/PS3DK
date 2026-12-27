@@ -250,6 +250,17 @@ def main():
         bad.append('a block that skips little was taken')
     if not any(k == 'if' for k, _ in branches(build(compiler, little, 2))):
         bad.append('a block that skips little cannot be built, so the choice was not tested')
+    # 0 and -0 in two calculations that are equal otherwise: 1 / x shows which.
+    zeros = HEAD % '' + MAIN + ('float4 p=a+b,f=p*float4(0.,1.,2.,3.),g=p*float4(-0.,1.,2.,3.);if(a.y>0){r=1./f;' + M * 12 +
+                                '}else{r=1./g;' + N * 12 + '}return saturate(r);}')
+    want = None
+    for mode, steps in ((0, None), (1, None), (2, None), (2, 1), (2, 17)):
+        done += 1
+        got = [E.evaluate(build(compiler, zeros, mode, steps=steps), {'TEX0': [1, y, .5, .75], 'TEX1': [.25, .25, .75, .5]},
+                          texture=texture) for y in (-.5, .5)]
+        want = want or got
+        if got != want or got[0][0] == got[1][0]:
+            bad.append('0 and -0 (mode %d, steps %s): %s, expected %s' % (mode, steps, got, want))
     # Planted faults: the comparison above has to see each of them.
     both = built[[j[0] for j in jobs].index('both arms')]
     good = values(both[0])

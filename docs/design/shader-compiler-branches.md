@@ -235,9 +235,10 @@ several versions are built. Compiling takes 0.15 to 1.1 seconds longer for the
 large filters that were measured.
 
 **When a block is taken (setting 1).** The estimated time is the number of
-instructions a pixel runs times the measured cost of the registers. The mean of
-the shortest and the longest path must be 15 percent better than the program
-without blocks, and the longest path at most 15 percent worse. Both limits are
+instructions a pixel runs times the measured cost of the registers. The program
+without blocks must take at least 15 percent longer than the mean of the shortest
+and the longest path, and the longest path at most 15 percent longer than the
+program without blocks. Both limits are
 provisional until programs with blocks are timed on the PS3.
 
 **Choosing the version.** The complete best program without blocks is always

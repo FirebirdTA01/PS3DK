@@ -2127,10 +2127,12 @@ private:
                vi.predicate == 0 && !vi.ccUpdate && !vi.dst.none && !vi.dst.output && !vi.dst.address;
     }
 
+    // The numbers by their bits: 0 and -0 are equal, but not for what divides
+    // by the result.
     static bool sameSource(const VSrc& a, const VSrc& b)
     {
         return a.kind == b.kind && a.index == b.index && a.fp16 == b.fp16 && a.neg == b.neg && a.abs == b.abs &&
-               a.swizzle == b.swizzle && a.literal == b.literal;
+               a.swizzle == b.swizzle && std::memcmp(a.literal.data(), b.literal.data(), sizeof(a.literal)) == 0;
     }
 
     // Operations of the source: a fused multiply-add is two, a copy is none
@@ -17071,10 +17073,11 @@ UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunct
 namespace nv40
 {
 
-// Instructions a pixel runs times what the registers cost.  The mean of the
-// shortest and the longest path has to be 15 percent better, and the longest
-// path at most 15 percent worse.  Both limits are provisional: no program with
-// a block has been timed for them yet.
+// Instructions a pixel runs times what the registers cost.  The program before
+// has to take at least 15 percent longer than the mean of the shortest and the
+// longest path, as for new registers, and the longest path may take at most 15
+// percent longer than the program before.  Both limits are provisional: no
+// program with a block has been timed for them yet.
 bool fragmentBlocksWorthIt(const UcodeOutput& before, const FpAttributes& beforeAttrs,
                            const UcodeOutput& after, const FpAttributes& afterAttrs)
 {
