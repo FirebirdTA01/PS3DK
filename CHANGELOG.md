@@ -181,7 +181,8 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: an unknown semantic on the entry function is refused.**  `SV_POSITION`, `SV_TARGET` or a
   misspelt name on a parameter or the result of `main` was accepted without a message.  It is an error now,
   `unknown semantic 'SV_POSITION' on 'pos'`, also in a struct and for a parameter that is not used.  A known
-  one in the wrong place, like `DIFFUSE` for an output, is an error as well.
+  one in the wrong place, like `DIFFUSE` for an output, is an error as well, and so is one with a number that
+  is too large for its place, like `TEXCOORD8` for a vertex input.
 
 - **`rsx-cg-compiler`: `#line`, `# 30` and `#` alone.**  After `#line 30` without a file name an error in the
   next line named line 30, the established compiler names 29; with a file name both say 30.  `# 30` and

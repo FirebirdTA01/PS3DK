@@ -21,7 +21,7 @@ def run(compiler, work):
                   ', out float q:PSIZE', 'q=uv.x;', None))
     cases.append(('tc9-CLP0', 9, 'float4(uv,0.25,0.75)',
                   ', out float q:CLP0', 'q=uv.x;', None))
-    cases.append(('tc10', 10, 'float4(uv,0.25,0.75)', '', '', 'unsupported output semantic'))
+    cases.append(('tc10', 10, 'float4(uv,0.25,0.75)', '', '', 'has a number that is too large'))
     for name, n, value, extra, statement, refusal in cases:
         source = work / (name + '.vcg')
         output = work / (name + '.vpo')
