@@ -21,8 +21,7 @@ CASES = json.loads(Path(__file__).with_name('local_struct_init_cases.json').read
 REFUSED = {'few', 'many', 'wrong_struct', 'numeric_splat', 'numeric_narrow'}
 DEBTS = {'sampler_field',
          'constructor_as_argument', 'constructor_member',
-         'uniform_default_nested',
-         'short_field'}
+         'uniform_default_nested'}
 # implicit_member and numeric_half left this list once the vertex path gained
 # int-to-float and float<->half conversions; both are now value rows.
 VP_DEBTS = {}
@@ -51,7 +50,7 @@ def expected(name, t, u):
         return [t[0], 0., 0., 1.]
     if name == 'fixed_source':
         return [t[0], t[1], 0., 1.]
-    if name == 'int_field':
+    if name in ('int_field', 'short_field'):
         return [float(math.trunc(t[0])), 0., 0., 1.]
     # To unsigned at run time rounds down, -.5 to -1, and stays negative (measured).
     if name == 'uint_field':
