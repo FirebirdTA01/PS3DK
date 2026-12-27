@@ -991,6 +991,9 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
             ConstEvalScalar r;
             if (!foldUnaryScalar(u->op, lane, r)) return false;
             if (isFixedExpr(e)) convertScalar(ConstEvalScalar(r), BaseType::Fixed, r);
+            // -(unsigned short)5 stays one: 65531.
+            if (e->resolvedType && isSmallInteger(e->resolvedType->baseType) &&
+                !convertScalar(ConstEvalScalar(r), e->resolvedType->baseType, r)) return false;
             out.push_back(r);
         }
         shape = sh;
@@ -1013,7 +1016,8 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
             // An unsigned short or char counts as an int next to an int:
             // (-8 | (unsigned short)0) >> 1 is -4.
             const auto promote = [](const ExprNode* side, ConstEvalScalar& number) {
-                if (number.kind == ConstEvalScalar::Kind::UInt && side->resolvedType && isSmallInteger(side->resolvedType->baseType))
+                if (number.kind == ConstEvalScalar::Kind::UInt && side->resolvedType && isSmallInteger(side->resolvedType->baseType) &&
+                    convertScalar(ConstEvalScalar(number), side->resolvedType->baseType, number))
                     number = ConstEvalScalar::fromInt(number.asInt64());
             };
             promote(b->left.get(), a);
