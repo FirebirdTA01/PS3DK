@@ -15,6 +15,13 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`vag-gui`: VAG sounds in a window.**  Opens a WAV or VAG file, shows its waveform and loop, and plays
+  the source, the encoded sound and the join of the loop.  A loop value that is not on a 28-sample block
+  is refused with the valid ones beside it.  Exports a mono file or a `_L` / `_R` pair, asks before it
+  replaces a file, and leaves both old files in place when one of a pair cannot be written.  The `vagconv`
+  library has two new parts for it: `vag_info`, and `VagPlayer`, which decodes on through a loop.
+  Guide: `docs/tools/vag-gui.md`.
+
 - **`pamftool create`: a new PAMF from separate streams.**  One progressive H.264 stream and, if
   wanted, one LPCM stream (48 kHz, 16 bit, stereo) become a PAMF without a template: header, times,
   packs and entry points are computed, and `extract` gives the streams back unchanged.  Everything

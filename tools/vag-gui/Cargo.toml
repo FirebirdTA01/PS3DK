@@ -1,0 +1,33 @@
+[package]
+name = "vag-gui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Make VAG sounds in a window, with a preview of the loop"
+
+[lib]
+name = "vag_gui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vag-gui"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+cpal = "0.15"
+eframe = { version = "0.29.1", default-features = false, features = ["glow", "default_fonts"] }
+ps3dk-ui.workspace = true
+ps3dk-version.workspace = true
+rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "async-std"] }
+same-file = "1.0"
+vagconv = { path = "../vagconv" }
+
+# The number of a file on its disk; same-file uses it for the same purpose.
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"
+
+[dev-dependencies]
+tempfile = "3"

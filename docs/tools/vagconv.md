@@ -9,6 +9,8 @@ The VAG rules implemented here are the published format, checked against the
 SDK's own decoder (`sdk/libsnd3/com.c`) with hand-worked blocks and
 round-trip tests.
 
+[`vag-gui`](vag-gui.md) does the same in a window and plays the result.
+
 Source: `tools/vagconv` (Rust workspace).
 
 ## Install and locate

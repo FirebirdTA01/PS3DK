@@ -26,6 +26,7 @@ in `$PS3DEV/bin` (mirrored to `$PS3DK/bin`); in the Windows release they are
 | `make_sdata` | [make-sdata.md](make-sdata.md) | SDATA files for `cellFsSdataOpen`; `ps3_make_sdata` |
 | `psarc` | [psarc.md](psarc.md) | Create, list and extract PSARC archives |
 | `vagconv` | [vagconv.md](vagconv.md) | Convert between WAV (PCM 16-bit) and VAG (SPU ADPCM) |
+| `vag-gui` | [vag-gui.md](vag-gui.md) | The same in a window: hear the encoded sound and its loop before the export |
 | `gtfconv` | [gtfconv.md](gtfconv.md) | Convert between GTF texture files and DDS |
 | `pamftool` | [pamftool.md](pamftool.md) | Inspect, extract, create and rebuild PAMF (PlayStation Advanced Media Format) files |
 | `cellOvisConfigAuto`, `cellOvisMkLdscript` | [ovis.md](ovis.md) | SPU overlay support |
