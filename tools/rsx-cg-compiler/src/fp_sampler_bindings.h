@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <iostream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -81,7 +82,12 @@ inline int explicitFpSamplerUnit(const Declaration& declaration) {
 // stays C009), empty for a unit the allocator picked (measured).
 template<class Declaration>
 inline std::string samplerRecordSemantic(const Declaration& declaration) {
-    if (samplerNamesConstantRegister(declaration)) {
+    bool isC = samplerNamesConstantRegister(declaration);
+    std::cerr << "DEBUG samplerRecordSemantic: semanticName='" << declaration.semanticName 
+              << "' rawSemanticName='" << declaration.rawSemanticName 
+              << "' bracketText='" << declaration.bracketText 
+              << "' isC=" << isC << std::endl;
+    if (isC) {
         if (declaration.explicitRegisterBank)
             return "C" + std::to_string(declaration.explicitRegisterIndex);
         // Bracketed C[n] records as C[n] (with the bracket); C010 as C[8].
