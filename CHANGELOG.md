@@ -15,6 +15,12 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`pamftool create`: a new PAMF from separate streams.**  One progressive H.264 stream and, if
+  wanted, one LPCM stream (48 kHz, 16 bit, stereo) become a PAMF without a template: header, times,
+  packs and entry points are computed, and `extract` gives the streams back unchanged.  Everything
+  else is refused with a message.  Playback on a console has not been tried yet.
+  See `docs/tools/pamftool.md`.
+
 - **`libmstream`: a reverb.**  `cellMSFXReverb*` with the effect `reverb`: early reflections and a
   dense tail with settings for the room size, damping, diffusion, pre-delay and the balance of the
   two.  An own design; its loudness over time and its decay are fitted to measurements.
