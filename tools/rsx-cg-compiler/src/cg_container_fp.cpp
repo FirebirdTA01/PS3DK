@@ -692,7 +692,8 @@ ContainerResult emitFragmentContainerImpl(
         // semantic-string offset, matching the established compiler.
         d.semantic  = p.inferredSemantic
                         ? std::string{}
-                        : (p.rawSemanticName.empty() ? p.semanticName : p.rawSemanticName);
+                        : (!p.bracketText.empty() ? p.semanticName + "[" + std::to_string(std::stoi(p.bracketText, nullptr, 0)) + "]"
+                                                   : (p.rawSemanticName.empty() ? p.semanticName : p.rawSemanticName));
         d.type      = cgTypeForIRType(p.type);
         if (p.storage == StorageQualifier::Out &&
             isFpDepthOutput(toUpper(p.semanticName), p.semanticIndex))
@@ -977,7 +978,8 @@ ContainerResult emitFragmentContainerImpl(
 
             ParamDesc d;
             d.name      = g.name;
-            d.semantic  = std::string{};   // file-scope uniforms have no semantic string
+            d.semantic  = (!g.bracketText.empty() ? g.semanticName + "[" + std::to_string(std::stoi(g.bracketText, nullptr, 0)) + "]"
+                                                   : std::string{});   // file-scope uniforms have no semantic string unless bracketed
             d.type      = cgTypeForIRType(g.type);
             d.paramno   = kInvalidIndex;
             d.isReferenced = 1;
