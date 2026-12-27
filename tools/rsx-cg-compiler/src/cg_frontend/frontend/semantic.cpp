@@ -200,8 +200,67 @@ void SemanticAnalyzer::note(const SourceLocation& loc, const std::string& messag
 // Pass 1: Collect Declarations
 // ============================================================================
 
+// A struct that contains itself, directly, through another struct, an alias or
+// an array, has no layout; everything that flattens structs would not end.
+bool SemanticAnalyzer::refuseRecursiveStructs(const TranslationUnit& unit)
+{
+    std::unordered_map<std::string, const StructDecl*> structs;
+    std::unordered_map<std::string, const TypeNode*> aliases;
+    for (const auto& decl : unit.declarations)
+        if (decl->kind == DeclKind::Struct)
+            structs.emplace(decl->name, static_cast<const StructDecl*>(decl.get()));
+        else if (decl->kind == DeclKind::Typedef)
+            aliases.emplace(decl->name, static_cast<const TypedefDecl*>(decl.get())->aliasedType.get());
+
+    enum class State { Open, Done };
+    std::unordered_map<std::string, State> state;
+    bool found = false;
+    const auto visit = [&](const auto& self, const TypeNode* type) -> void {
+        for (size_t steps = 0; type && steps <= aliases.size(); ++steps)
+        {
+            while (type->elementType)
+                type = type->elementType.get();
+            if (type->baseType != BaseType::Struct || type->structName.empty())
+                return;
+            const auto decl = structs.find(type->structName);
+            if (decl == structs.end())
+            {
+                const auto alias = aliases.find(type->structName);
+                type = alias == aliases.end() ? nullptr : alias->second;
+                continue;
+            }
+            const auto [entry, first] = state.emplace(decl->first, State::Open);
+            if (!first)
+            {
+                if (entry->second == State::Open && !found)
+                {
+                    error(decl->second->loc, "struct '" + decl->first + "' contains itself");
+                    found = true;
+                }
+                return;
+            }
+            for (const auto& field : decl->second->fields)
+                self(self, field.type.get());
+            state[decl->first] = State::Done;
+            return;
+        }
+    };
+    for (const auto& decl : unit.declarations)
+        if (decl->kind == DeclKind::Struct)
+        {
+            TypeNode named;
+            named.baseType = BaseType::Struct;
+            named.structName = decl->name;
+            visit(visit, &named);
+        }
+    return found;
+}
+
 void SemanticAnalyzer::collectDeclarations(TranslationUnit& unit)
 {
+    if (refuseRecursiveStructs(unit))
+        return;
+
     // ONE INDEX PER TOP-LEVEL DECLARATION, in parser order.  Pass 2 replays
     // the same order, so a call inside declaration #N sees exactly #0..#N -
     // its own index included, which is what makes direct recursion resolve.
