@@ -214,7 +214,7 @@ R main(float4 t : TEXCOORD0) {
         # 6. Untouched nested leaf and output control: untouched fields emit NO StoreOutput
         code6 = """
 struct I { float4 v; float4 untouched_leaf; };
-struct R { float4 p : COLOR; float4 unwritten_out : TEXCOORD1; I i; };
+struct R { float4 p : COLOR; float4 unwritten_out : COLOR1; I i; };
 R main(float4 t : TEXCOORD0) {
     R r;
     r.i.v = t;
@@ -224,7 +224,7 @@ R main(float4 t : TEXCOORD0) {
 """
         blob6, out6 = compile_shader(compiler, work, 'untouched', 'sce_fp_rsx', code6)
         assert re.search(r'stout.*COLOR', out6, re.I), "untouched control missing StoreOutput to COLOR"
-        assert not re.search(r'stout.*TEXCOORD1', out6, re.I), "untouched output emitted unexpected StoreOutput"
+        assert not re.search(r'stout.*COLOR1', out6, re.I), "untouched output emitted unexpected StoreOutput"
         check_fp_predication('untouched', blob6)
         print("PASS: untouched leaves and untouched exports emit no spurious StoreOutput", flush=True)
 

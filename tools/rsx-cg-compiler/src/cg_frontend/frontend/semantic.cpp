@@ -3550,44 +3550,69 @@ void SemanticAnalyzer::validateEntryPoint()
 // else - SV_POSITION, SV_TARGET, FOO, and the stage-crossing names - is
 // unknown on the entry function and refused there.  The codes noted in the
 // measurement table come from that table; the wording below is ours.
-static const char* const kKnownFragmentSemantics[] = {
+static const std::vector<std::string> kKnownFragmentSemantics = {
     "POSITION", "HPOS", "COLOR", "COL", "BCOL", "DEPTH", "DEPR", "FOG",
     "FOGC", "FOGFRAC", "FOGP", "PSIZE", "PSIZ", "TEXCOORD", "TEX", "TEXUNIT",
     "WPOS", "FACE", "CLP", "C",
 };
 
-static const char* const kKnownVertexSemantics[] = {
+static const std::vector<std::string> kKnownVertexSemantics = {
     "POSITION", "HPOS", "COLOR", "COL", "BCOL", "DIFFUSE", "SPECULAR",
     "FOG", "FOGC", "FOGCOORD", "FOGP", "PSIZE", "PSIZ", "TEXCOORD", "TEX",
     "TEXUNIT", "NORMAL", "TANGENT", "BINORMAL", "BLENDWEIGHT",
     "BLENDINDICES", "TESSFACTOR", "ATTR", "WPOS", "CLP", "C",
 };
 
-// Strip a trailing run of digits: "TEXCOORD3" -> "TEXCOORD", "C0" -> "C".
-static std::string semanticBaseName(const std::string& name)
-{
-    size_t cut = name.size();
-    while (cut > 0 && std::isdigit(static_cast<unsigned char>(name[cut - 1])))
-        --cut;
-    return name.substr(0, cut);
-}
+// A semantic name that IS known on the stage but may not be used in a place:
+// a vertex INPUT, a vertex OUTPUT, a fragment INPUT, a fragment OUTPUT
+// (measured on the established compiler).  An INOUT parameter is both an
+// input and an output.  The comparison is the same as above: without case,
+// without a trailing digit run.
+static const std::vector<std::string> kVertexInputMisplaces = {
+    "HPOS", "COL", "BCOL", "FOG", "FOGC", "FOGP", "PSIZ", "TEX", "TEXUNIT",
+    "WPOS", "CLP", "C",
+};
+static const std::vector<std::string> kVertexOutputMisplaces = {
+    "DIFFUSE", "SPECULAR", "FOGCOORD", "TEXUNIT", "NORMAL", "TANGENT",
+    "BINORMAL", "BLENDWEIGHT", "BLENDINDICES", "TESSFACTOR", "ATTR", "C",
+};
+static const std::vector<std::string> kFragmentInputMisplaces = {
+    "DEPTH", "DEPR", "TEXUNIT", "C",
+};
+static const std::vector<std::string> kFragmentOutputMisplaces = {
+    "POSITION", "HPOS", "BCOL", "FOG", "FOGC", "FOGFRAC", "FOGP", "PSIZE",
+    "PSIZ", "TEXCOORD", "TEX", "TEXUNIT", "WPOS", "FACE", "CLP", "C",
+};
 
-static bool isKnownSemanticName(const std::string& name, ShaderStage stage)
+// The place a semantic is checked against: an input, an output, or both (an
+// inout parameter).  A parameter's storage says which, also for the members of
+// a struct parameter; the function result and its members are outputs.
+enum class SemanticPlace { Input, Output, Both };
+
+// The upper-case base name a semantic is compared by: without case and
+// without a trailing digit run, so TEXCOORD3 and texcoord are TEXCOORD.
+static std::string semanticBaseName(const std::string& name)
 {
     std::string up;
     up.reserve(name.size());
     for (char c : name)
         up.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
-    const std::string base = semanticBaseName(up);
-    const auto& table = (stage == ShaderStage::Vertex) ? kKnownVertexSemantics
-                                                        : kKnownFragmentSemantics;
-    const size_t count = (stage == ShaderStage::Vertex)
-        ? sizeof(kKnownVertexSemantics) / sizeof(kKnownVertexSemantics[0])
-        : sizeof(kKnownFragmentSemantics) / sizeof(kKnownFragmentSemantics[0]);
-    for (size_t i = 0; i < count; ++i)
-        if (base == table[i])
-            return true;
-    return false;
+    size_t cut = up.size();
+    while (cut > 0 && std::isdigit(static_cast<unsigned char>(up[cut - 1])))
+        --cut;
+    return up.substr(0, cut);
+}
+
+static bool semanticInTable(const std::vector<std::string>& table, const std::string& base)
+{
+    return std::find(table.begin(), table.end(), base) != table.end();
+}
+
+static bool isKnownSemanticName(const std::string& name, ShaderStage stage)
+{
+    const std::string base = semanticBaseName(name);
+    return semanticInTable(stage == ShaderStage::Vertex ? kKnownVertexSemantics
+                                                         : kKnownFragmentSemantics, base);
 }
 
 // A struct member is a uniform when declared `uniform`, and always when it
@@ -3606,23 +3631,59 @@ static bool uniformMember(const StructField& field)
 // with an unknown semantic is refused too.  Samplers are uniforms without
 // the keyword.  Only a scalar or a vector is checked: the established
 // compiler takes any name on an array, a matrix or a whole struct.
+//
+// A semantic that IS known on the stage can still be in the wrong place: a
+// vertex INPUT, a vertex OUTPUT, a fragment INPUT or a fragment OUTPUT
+// (measured on the established compiler).  An inout parameter is both an
+// input and an output.  The place tables above list the names each stage
+// refuses in each place; POSITION as a fragment input and the too-large
+// numbers and the twice-bound output are left out for now.
 void SemanticAnalyzer::checkEntrySemantics(FunctionDecl* entryPoint)
 {
     if (!entryPoint)
         return;
 
-    auto refuse = [&](const Semantic& sem, const CgType& type, const SourceLocation& loc, const std::string& onName) {
-        // `: register(C5)` binds a register; `: register0` is just a name.
-        if (sem.isEmpty() || sem.hasExplicitRegister() || type.isArray() || type.isMatrix() || type.isStruct() ||
-            isKnownSemanticName(sem.name, shaderInfo_.stage))
+    // One error per semantic on the entry function: unknown on the stage, or
+    // known but used in a place the stage refuses.  `: register(C5)` binds a
+    // register and is not a semantic; an array, a matrix or a whole struct
+    // takes any name.  The place tables list the names each stage refuses as
+    // an input, as an output, or as both (an inout parameter); an inout
+    // parameter is named by the direction whose table has it, and by the
+    // input when both have it.
+    auto refuse = [&](const Semantic& sem, const CgType& type, const SourceLocation& loc,
+                      const std::string& onName, SemanticPlace place) {
+        if (sem.isEmpty() || sem.hasExplicitRegister() || type.isArray() || type.isMatrix() ||
+            type.isStruct())
             return;
-        error(loc, "unknown semantic '" + (sem.rawName.empty() ? sem.name : sem.rawName) + "' on '" + onName + "'");
+        const std::string shown = sem.rawName.empty() ? sem.name : sem.rawName;
+        if (!isKnownSemanticName(sem.name, shaderInfo_.stage))
+        {
+            error(loc, "unknown semantic '" + shown + "' on '" + onName + "'");
+            return;
+        }
+        const std::string base = semanticBaseName(sem.name);
+        const bool badInput = place != SemanticPlace::Output &&
+            semanticInTable(shaderInfo_.stage == ShaderStage::Vertex ? kVertexInputMisplaces
+                                                                      : kFragmentInputMisplaces, base);
+        const bool badOutput = place != SemanticPlace::Input &&
+            semanticInTable(shaderInfo_.stage == ShaderStage::Vertex ? kVertexOutputMisplaces
+                                                                      : kFragmentOutputMisplaces, base);
+        if (badInput || badOutput)
+            error(loc, "semantic '" + shown + "' cannot be used for an " +
+                  (badInput ? "input" : "output") + ", on '" + onName + "'");
+    };
+
+    // The place a parameter's storage names: an inout parameter is both.
+    auto placeOf = [](StorageQualifier storage) {
+        return storage == StorageQualifier::InOut ? SemanticPlace::Both
+             : storage == StorageQualifier::Out ? SemanticPlace::Output
+             : SemanticPlace::Input;
     };
 
     // The members of a struct, or of the structs in an array, with their full
     // path: 's.i.k'.  A struct cannot contain itself, that is refused before.
-    const std::function<void(CgType, const std::string&, const SourceLocation&)> checkMembers =
-        [&](CgType type, const std::string& path, const SourceLocation& loc) {
+    const std::function<void(CgType, const std::string&, const SourceLocation&, SemanticPlace)> checkMembers =
+        [&](CgType type, const std::string& path, const SourceLocation& loc, SemanticPlace place) {
             while (type.isArray()) type = CgType(type.elementType());
             if (!type.isStruct()) return;
             for (const auto& field : type.structFields())
@@ -3632,8 +3693,8 @@ void SemanticAnalyzer::checkEntrySemantics(FunctionDecl* entryPoint)
                 const CgType member = resolveType(field.type.get());
                 CgType element = member;
                 while (element.isArray()) element = CgType(element.elementType());
-                if (element.isStruct()) checkMembers(member, name, loc);
-                else refuse(field.semantic, member, loc, name);
+                if (element.isStruct()) checkMembers(member, name, loc, place);
+                else refuse(field.semantic, member, loc, name, place);
             }
         };
 
@@ -3647,16 +3708,17 @@ void SemanticAnalyzer::checkEntrySemantics(FunctionDecl* entryPoint)
         // (collectShaderIO normalizes it the same way), so it is skipped too.
         if (param->storage == StorageQualifier::Uniform || paramType.isSampler())
             continue;
-        refuse(param->semantic, paramType, param->loc, param->name);
-        checkMembers(paramType, param->name, param->loc);
+        const SemanticPlace place = placeOf(param->storage);
+        refuse(param->semantic, paramType, param->loc, param->name, place);
+        checkMembers(paramType, param->name, param->loc, place);
     }
 
     // The function result: the established compiler names the function itself.
     if (entryPoint->returnType)
     {
         const CgType returnType = resolveType(entryPoint->returnType.get());
-        refuse(entryPoint->returnSemantic, returnType, entryPoint->loc, entryPoint->name);
-        checkMembers(returnType, entryPoint->name, entryPoint->loc);
+        refuse(entryPoint->returnSemantic, returnType, entryPoint->loc, entryPoint->name, SemanticPlace::Output);
+        checkMembers(returnType, entryPoint->name, entryPoint->loc, SemanticPlace::Output);
     }
 }
 
