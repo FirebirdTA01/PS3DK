@@ -10,9 +10,10 @@
  * the byte-exact diff harness, so that it compares like-for-like without
  * requiring extra flags on either side of the test.
  *
- * Today's reality check:
+ * What was measured on the ESTABLISHED compiler (the other side of the
+ * harness), which is why these options exist here:
  *
- *   - At least TWO parts of the surface change output on the shaders we
+ *   - At least TWO parts of its surface change its output on the shaders we
  *     emit.  (An earlier note here said "exactly ONE"; that was measured
  *     before the optimization levels were probed with the right flag
  *     spelling, and it is false — see the O0..O3 entry below.)
@@ -42,14 +43,11 @@
  *   - VP output is completely insensitive to every optimisation flag
  *     probed — the VP pipeline is effectively hand-scheduled.
  *
- *   - OUR OWN output does not vary with the level AT ALL: all 18 in-repo
- *     shaders emit byte-identical containers at O0, O1, O2 and O3,
- *     because nothing in our pipeline gates on `opt` yet.  Two things
- *     follow.  First, changing our default level cannot change our
- *     bytes, so it moves no comparison number - it makes the DECLARED
- *     default honest, nothing more.  Second, the real work is still
- *     ahead: passes have to actually gate on this field before the
- *     level means anything on our side.
+ * OUR OWN output: only the comparison with O0 is tested anywhere.  -O0
+ * keeps the unpacked fragment build and leaves out five optional steps of
+ * the fragment back end (see OptLevel below); O1, O2, O3 and O4 give the
+ * same program.  Fast-math is recorded and tested nowhere.  Vertex programs
+ * are the same at every level.
  *
  * Design contract: every *real optimization pass* we write should
  * gate on `CompileOptions` at the IR / lowering layer.  When a pass
@@ -65,33 +63,28 @@ namespace rsx_cg
 
 enum class OptLevel
 {
-    // `--O0` — disable most optimizations: keep literal expression
-    // trees, no register reuse, no dead-code removal.  (An earlier
-    // comment here called the FP levels unimplemented in the shaders we
-    // had probed.  That is false: 4 of our own 18 in-repo shaders and 67
-    // of 116 community shaders change bytes across the levels.)
+    // `-O0` — the fragment back end keeps the unpacked build (scalars are
+    // packed only where a program does not fit the register budget
+    // otherwise) and leaves out the steps that test for it: the register
+    // step, the order with few values held, the build without copies, the
+    // removal of loads of 0 and the merging of equal texture reads.  The
+    // cleanup of the front end runs as at every level.
     O0 = 0,
 
-    // `--O1` — light pass: dead-code elimination, constant folding,
-    // remove unused parameters.  OUR DEFAULT, and the level the diff
-    // harness pins against.
+    // `-O1` — OUR DEFAULT, and the level the diff harness pins against.
     O1 = 1,
 
-    // `--O2` — MAD fusion, register reuse across disjoint lifetimes,
-    // common-subexpression elimination.
+    // `-O2`, `-O3` — accepted under the established compiler's names.  No
+    // pass tests for them: both give the program of `-O1`.
     O2 = 2,
-
-    // `--O3` — aggressive: also cross-basic-block propagation, more
-    // speculative reg reuse.  Not distinguishable from O2 in our
-    // probes today.
     O3 = 3,
 
-    // `-O4` — ours, not the established compiler's: everything O3 does plus the
-    // optimisations the established compiler never applies (project decision 2026-10-12).
-    // Scalar packing of fragment temporaries started here and moved into the
-    // default level once the console measurement showed registers decide a
-    // fragment program's speed (-O0 turns it off); -O4 stays for what is not
-    // safe to apply by default.
+    // `-O4` — ours, not the established compiler's.  Scalar packing of
+    // fragment temporaries started here and moved into the default level once
+    // the console measurement showed registers decide a fragment program's
+    // speed (-O0 turns it off).  Nothing tests for O4 today, so it gives the
+    // program of `-O1`; it stays for searches that keep every value but cost
+    // compile time.
     O4 = 4,
 };
 

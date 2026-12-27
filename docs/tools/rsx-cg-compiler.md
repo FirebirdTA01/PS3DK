@@ -167,17 +167,26 @@ printed to stdout.
 
 | Option | Default | Effect |
 |---|---|---|
-| `-O0` / `--O0` | | Fragment programs are packed only when they do not fit the register budget otherwise (see [below](#which-setting-is-faster-for-my-shader)). Everything else as at `-O1`. |
+| `-O0` / `--O0` | | Fragment scalars are packed only when a program is estimated to need more than 48 registers, and five optional fragment steps are left out (named under "Current behaviour"). Everything else as at `-O1`. |
 | `-O1`, `-O2`, `-O3` (also `--O1` ... `--O3`) | `-O1` | Optimisation level, named to match the established compiler's levels. All three give the same output today. |
-| `-O4` / `--O4` | | Reserved for optimisations that are not safe to apply by default. Gives the default program today. |
+| `-O4` / `--O4` | | Reserved for searches that cost compile time, for example a wider search over instruction orders. Gives the default program today. |
 | `--simplify-all` | off | Remove every operation of a fragment program that does nothing. Can make a program faster or slower: see [Which setting is faster for my shader](#which-setting-is-faster-for-my-shader). |
 | `--fastmath` | on | Fast-math. |
 | `--nofastmath` | | Disable fast-math. Accepted for compatibility: no effect today. |
 
-**Current behaviour:** `-O1` to `-O3` and the fast-math switches are accepted
+**Current behaviour:** `-O1` to `-O4` and the fast-math switches are accepted
 and recorded, but no pass in this compiler is gated on them yet, so they all
-produce the same output today. `-O0` turns the optional scalar packing off, and
-`--simplify-all` is the only other option that changes the speed of a program. The cleanup the
+produce the same output today. `-O0` is different. It packs fragment scalars
+only when a program is estimated to need more than 48 registers, and it leaves
+out five optional steps of the fragment back end: assigning registers again over
+the finished program, the instruction order that holds fewer values at once, the
+build without copies between registers, the removal of loads of 0, and the
+merging of equal texture reads. Of the 1018 real fragment programs that every
+measured level of this compiler and of the established compiler accepts, 449
+had other instruction or register counts at `-O0`: 4.6 percent more
+instructions and 27 percent more registers in total, and no program had fewer
+registers. `--simplify-all` is the only other option that changes the speed of a
+program. The cleanup the
 compiler always does (algebraic simplification, common-subexpression
 elimination, dead-code elimination, constant folding and constant sharing,
 if-conversion, expansion of `for` loops with constant bounds) runs at every level.
@@ -250,8 +259,9 @@ took 58% of the time in 12 registers that they took in 26). So the compiler
 builds each fragment program up to four times, with and without its scalar
 temporaries packed four to a register and each in up to two instruction
 orders, and keeps the build with the fewest registers, then the fewest
-instructions. A packed build can be a few instructions longer than the
-unpacked one: a copy that is dropped when two values share a register
+instructions. Other instruction orders and the retries for merged texture
+reads and `--simplify-all` can add more builds. A packed build can be a few
+instructions longer than the unpacked one: a copy that is dropped when two values share a register
 survives when they sit in different lanes.
 
 The last step gives the values of the finished program new registers. A scalar
@@ -369,9 +379,19 @@ does not pack this way, or to take the optional packing out while chasing a
 rendering difference. A program that holds more values at once than there
 are registers is still packed at `-O0`, since it cannot be emitted
 otherwise. Leave `-O0` off otherwise: the unpacked build never has fewer
-registers. Cost of the default: compile time, since the back end runs up to
-four times for a fragment program (up to twice at `-O0`). Vertex programs
+registers. Cost of the default: compile time. The first comparison of packed
+and unpacked builds tries up to four builds for a fragment program (up to two
+at `-O0`); other instruction orders and retries can add more. Vertex programs
 are not affected.
+
+**When to use `-O4`:** not yet. It gives the default program today, at the
+default compile time, so it has no advantage over `-O1`. An improvement that
+keeps every value and is measured faster on the console goes into the default
+level. `-O4` is kept for searches whose price is compile time: a wider search
+over instruction orders than the default already makes, or calculating a cheap
+value again instead of holding it in a register. When the first one is
+in, this section will say what it gains and what it costs. Until then a build
+script may pass `-O4` without harm, and gains nothing by it.
 
 **How to measure it.** Build the shader both ways and compare the time on the
 console, with the textures of your game. With CMake one program can hold both
@@ -1211,7 +1231,7 @@ from the front end; one that does not comes from the back end.
 
 ## Known limits
 
-- **`-O1` to `-O4` and the fast-math switches have no effect yet** (see [Optimisation](#optimisation)).
+- **`-O1` to `-O4` all give the same program, and the fast-math switches have no effect yet** (see [Optimisation](#optimisation)). Only `-O0` differs.
   The fast/nofast pairs in the differential rig exist to catch the day they
   do.
 - **Loops:** `while` and `do`/`while` are refused; `for` is expanded (up to 64
@@ -1271,7 +1291,8 @@ from the front end; one that does not comes from the back end.
   (`rsx_cg::atLeast(opts.opt, rsx_cg::OptLevel::O2) && opts.fastmath`). A
   pass that changes behaviour gets its own `CompileOptions` field. An
   improvement that is measured faster on the console and keeps every value
-  goes into the default level; `-O4` is for what is not safe by default.
+  goes into the default level; `-O4` is for searches that keep every value
+  too but cost compile time.
 - Extensions are registered in `src/extensions.{h,cpp}`. Each is off by
   default, has exactly one table row, and must reduce to a construct the
   unflagged compiler already accepts; its disabled-mode diagnostic names the
