@@ -2273,6 +2273,18 @@ bool Parser::swallowAfterTypeQualifiers(StorageQualifier& storage)
     return after;
 }
 
+// The largest number of a semantic or a register that is kept.  Later steps
+// add the rows and elements of a matrix or an array to it, in an int; this
+// leaves room for real shaders, not for every array size the parser takes.
+static constexpr int64_t kLargestSemanticNumber = 2000000000;
+
+static int semanticNumber(const std::string& digits)
+{
+    int64_t number = 0;
+    for (const char digit : digits) number = std::min(number * 10 + (digit - '0'), kLargestSemanticNumber);
+    return static_cast<int>(number);
+}
+
 Semantic Parser::parseSemantic()
 {
     Semantic sem;
@@ -2314,7 +2326,7 @@ Semantic Parser::parseSemantic()
                 }
                 else if (cut > 1)
                 {
-                    sem.explicitRegisterIndex = std::stoi(body.substr(1));
+                    sem.explicitRegisterIndex = semanticNumber(body.substr(1));
                 }
                 else
                 {
@@ -2347,7 +2359,7 @@ Semantic Parser::parseSemantic()
     if (digitStart < semName.length())
     {
         sem.name = semName.substr(0, digitStart);
-        sem.index = std::stoi(semName.substr(digitStart));
+        sem.index = semanticNumber(semName.substr(digitStart));
     }
     else
     {
@@ -2359,9 +2371,15 @@ Semantic Parser::parseSemantic()
     if (match(TokenType::LBRACKET))
     {
         // An integer literal, so [0x1] and [010] too, but not [2u].
+        const std::string written = peek().lexeme;
         const auto index = check(TokenType::NUMBER) ? parseNumberLiteral() : nullptr;
         if (index && index->literalKind == LiteralExpr::LiteralKind::Int && index->suffix.empty())
-            sem.index = static_cast<int>(std::get<int64_t>(index->value));
+        {
+            // The digits of TEXCOORD1[2] belong to the name.
+            sem.name = semName;
+            sem.bracket = written;
+            sem.index = static_cast<int>(std::min(std::get<int64_t>(index->value), kLargestSemanticNumber));
+        }
         else
             error("Expected integer index in semantic brackets");
         consume(TokenType::RBRACKET, "Expected ']' after semantic index");

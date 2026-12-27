@@ -172,12 +172,10 @@ def main():
             out, _, _, _, _ = inspect(blob,inputs,{'q':q})
             assert out[6][0] == max(q,.125), ('uniform point size',q,out)
         for sem in ['CLP6','BOGUS']:
-            # CLP6 is a known semantic; the back end refuses it.  BOGUS is
-            # unknown, so the front end refuses it first (measured: the
-            # established compiler refuses an unknown semantic on the entry
-            # function); expect the front-end message for that one.
+            # CLP6 is a known name with a number that is too large, BOGUS is
+            # an unknown name.
             compile_case('refuse_'+sem, single(sem,'p.y'), True,
-                        refusal_text=b'unknown semantic' if sem == 'BOGUS' else b'unsupported output semantic')
+                        refusal_text=b'unknown semantic' if sem == 'BOGUS' else b'has a number that is too large')
     print('vp-special-output: PASS (clip lanes, PSIZE clamp, packed outputs, named refusals)')
 
 

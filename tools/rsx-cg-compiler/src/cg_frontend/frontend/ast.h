@@ -60,6 +60,7 @@ struct Semantic
 {
     std::string name;      // e.g., "POSITION", "TEXCOORD", "COLOR" — digit suffix stripped
     std::string rawName;   // original source spelling, e.g., "TEXCOORD0" — preserved for byte-exact .vpo/.fpo emit
+    std::string bracket;   // the number of TEXCOORD[010] as written, "010"; for messages only
     int index = 0;         // e.g., 0 for TEXCOORD0, 1 for TEXCOORD1
     // True when assigned by the front-end's default-binding pass for an
     // entry-point parameter the user left unbound. The established compiler
