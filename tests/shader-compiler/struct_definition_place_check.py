@@ -190,6 +190,16 @@ ROWS = [
      'struct V{float4 p;};for(int V=0;V<2;V++){struct V v;struct V{float p;};v.p=a;b+=v.p;}return b;', [7, 10, 13, 16]),
     ('',
      'struct V{float4 p;};{float4 V=b;{struct V v;struct V{float p;};V w;v.p=a;w.p=b.x;b=v.p+w.p;}}return b;', [6, 7, 8, 9]),
+    # Controls for the duplicate rows: one name in two structs, and a member of
+    # the same name as a nested struct's member.
+    ('',
+     'struct A{float4 p;};struct B{float4 p;};A x;B y;x.p=a;y.p=b;return x.p+y.p;', [6, 8, 10, 12]),
+    ('',
+     'struct O{float4 p;struct I{float4 p;} i;} o;o.i.p=a;return o.i.p;', [1, 2, 3, 4]),
+    ('',
+     'struct V{float4 V;} v;v.V=a;return v.V;', [1, 2, 3, 4]),
+    ('',
+     'struct S{float4 p;float4 P;};return a;', [1, 2, 3, 4]),
 ]
 REFUSED = [
     ('static struct V{float4 p;};',
@@ -238,6 +248,41 @@ REFUSED = [
      'struct V x;struct V;struct V{float4 p;} v;x.p=a;return x.p;', None),
     ('',
      'struct V{float4 q;};V v=a.x>0?V(a):V(b);return v.q;', None),
+]
+# Two members of one name in one struct.  Each of these must be refused with
+# the name of the member in the message, so that a row refused for another
+# reason - a syntax error, a missing return - does not pass here.
+DUPLICATES = [
+    ('',
+     'struct S{float4 p;float4 p;};return a;', 'p'),
+    ('',
+     'struct S{float4 p,p;};return a;', 'p'),
+    ('',
+     'struct S{float4 p,q,p;};return a;', 'p'),
+    ('',
+     'struct V{float4 p;float4 p;} v;return v.p;', 'p'),
+    ('',
+     'struct V{float4 p;float4 p;};struct V v;v.p=a;return v.p;', 'p'),
+    ('',
+     'typedef struct V{float4 p;float4 p;} T;return a;', 'p'),
+    ('',
+     'typedef struct{float4 p;float4 p;} T;return a;', 'p'),
+    ('',
+     'struct V{float p;float2 p;};return a;', 'p'),
+    ('',
+     'struct V{float4 p;float4 p[2];};return a;', 'p'),
+    ('',
+     'struct V{float4 p;float p;};return a;', 'p'),
+    ('',
+     'struct V{float4 p;float4 p:TEXCOORD1;};return a;', 'p'),
+    ('',
+     'struct V{float4 p;float4 p;float4 q;};return a;', 'p'),
+    ('',
+     'struct O{struct I{float4 p;float4 p;} i;};return a;', 'p'),
+    ('',
+     'struct O{struct I{float4 p;} i;float4 i;};return a;', 'i'),
+    ('float4 F(float4 x){struct V{float4 p;float4 p;} v;return v.p;}',
+     'return a;', 'p'),
 ]
 
 
@@ -352,6 +397,29 @@ def same(job):
     return "seed %d %s: %s\n  %s\n  twin %s" % (seed, stage, (ours[2] or want[2]).strip()[:200], text, twin)
 
 
+def duplicates():
+    """One job per duplicate row and stage: refused, exit 1, no file, and the
+    message names the member."""
+    jobs = []
+    for stage, result in (("fp", "COLOR"), ("vp", "POSITION")):
+        for scope, body, member in DUPLICATES:
+            text = "%s\nfloat4 main(float4 a:TEXCOORD0,float4 b:TEXCOORD1):%s{%s}\n" % (scope, result, body)
+            jobs.append((sys.argv[1], stage, text, None, member))
+    with ThreadPoolExecutor(2) as pool:
+        problems = list(pool.map(duplicate_job, jobs))
+    return ["%s %s: %s" % (*item[1:3], problem) for item, problem in zip(jobs, problems) if problem]
+
+
+def duplicate_job(item):
+    compiler, stage, text, _unused, member = item
+    status, blob, message = base.compile_program(compiler, stage, text)
+    if status != 1 or blob is not None:
+        return "want exit 1 and no file, exit %d" % status
+    if "the name '%s' is already defined" % member not in message:
+        return "want the name '%s' in the message: %s" % (member, message.strip()[-160:])
+    return None
+
+
 def main():
     jobs = []
     for stage, result in (("fp", "COLOR"), ("vp", "POSITION")):
@@ -361,12 +429,15 @@ def main():
     for entry, body in ENTRIES:
         jobs.append((sys.argv[1], "fp", "float4 main(%s):COLOR{%s}\n" % (entry, body), [[6, 8, 10, 12]], body))
     failed = base.report("struct-definition-place", jobs)
+    duplicate_failures = duplicates()
     pairs = [(seed, stage, result) for seed in range(200) for stage, result in (("fp", "COLOR"), ("vp", "POSITION"))]
     with ThreadPoolExecutor(2) as pool:
         problems = [problem for problem in pool.map(same, pairs) if problem]
     print("\n".join(problems[:5]))
     print("struct-definition-scopes: %d pairs, %d failures" % (len(pairs), len(problems)))
-    return 1 if failed or problems else 0
+    print("\n".join(duplicate_failures[:20]))
+    print("struct-duplicate-members: %d rows, %d failures" % (len(DUPLICATES) * 2, len(duplicate_failures)))
+    return 1 if failed or problems or duplicate_failures else 0
 
 
 if __name__ == "__main__":

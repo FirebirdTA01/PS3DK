@@ -1569,6 +1569,10 @@ std::unique_ptr<StructDecl> Parser::parseStructBody()
 
     consume(TokenType::LBRACE, "Expected '{' after struct name");
 
+    // One set for the whole body: `float4 p; float4 p;` are two member
+    // statements, and the second one is the fault.
+    std::set<std::string> memberNames;
+
     while (!check(TokenType::RBRACE) && !isAtEnd())
     {
         // A member may lead with a storage/interface qualifier.  The
@@ -1615,8 +1619,12 @@ std::unique_ptr<StructDecl> Parser::parseStructBody()
             }
 
             StructField field;
-            field.name = advance().lexeme;
+            const Token& nameToken = advance();
+            field.name = nameToken.lexeme;
             field.type = type;
+            // Two members of one name in a struct are refused (C1002 there).
+            if (!memberNames.insert(field.name).second)
+                error(tokenLocation(nameToken), "the name '" + field.name + "' is already defined");
             // On a member `uniform` decides where the value comes from, also
             // next to const or static.
             field.storage = qualifiers_.isUniform ? StorageQualifier::Uniform : memberStorage;
