@@ -42,6 +42,9 @@ CASES = [
     return o;
 }""",
      lambda t: ([t[1] * 2.0, t[2] * 2.0, t[3] * 2.0] if t[0] > 0.0 else [0.0] * 3) + [0.0]),
+    ("forwarded", "fp",
+     "O g(float4 t) { O o; o.c = t * 2.0; return o; }\nO f(float4 t) { return g(t.wzyx); }",
+     lambda t: [v * 2.0 for v in t[::-1]]),
     ("vertex", "vp",
      "O f(float4 t) { O o; o.p = t; o.c = t * 2.0; return o; }",
      None),
@@ -50,9 +53,6 @@ CASES = [
 # name, stage, complete source, diagnostic
 REFUSALS = [
     ("cast_zero", "fp", FP_OUT + FP_MAIN % "return (O)0;", "entry-struct-return"),
-    ("forwarded_twice", "fp",
-     FP_OUT + "O f(float4 t) { O o; o.c = t; return o; }\nO g(float4 t) { return f(t); }\n" +
-     FP_MAIN % "return g(t);", "entry-struct-return"),
 ]
 
 INPUTS = [
