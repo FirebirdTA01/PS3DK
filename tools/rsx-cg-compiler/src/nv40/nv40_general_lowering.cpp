@@ -770,6 +770,11 @@ public:
     void setSplitProducts(bool on, bool shareInputs) { splitProducts_ = on; shareInputCopies_ = shareInputs; }
     bool productSplit() const { return productSplit_; }
     void setPackScalarsAlways(bool always) { packScalarsAlways_ = always; }
+    // joinFragmentLaneOperations: whether it changes the program (otherwise it
+    // only looks for a first pair), how far apart a pair may be, and how many
+    // pairs it found.
+    void setJoinLanes(bool join, size_t distance) { joinLanes_ = join; joinLaneDistance_ = distance; }
+    int joinedLanePairs() const { return joinedLanePairs_; }
     void setKeepLoweredOrder(bool keep) { keepLoweredOrder_ = keep; }
     // Real IF blocks: CompileOptions::ifBlocks, and whether a texture read
     // can end the pixel although nothing reads its result.
@@ -844,6 +849,7 @@ public:
         writeVertexOutputsDirectly();
         shareFragmentSelectConditions();
         fuseFragmentSelectConditions();
+        joinedLanePairs_ = joinFragmentLaneOperations(joinLanes_, joinLaneDistance_);
         packFragmentScalarsWhenOverBudget();
         preferPinnedSlotForCopiedTemps();
         allocatePhysicalTemps();
@@ -13807,10 +13813,135 @@ private:
     // iteration from outside it, or from the iteration before, keeps its lane
     // for the whole loop.
     bool packScalarsAlways_ = false;
+    bool joinLanes_ = false;
+    size_t joinLaneDistance_ = 48;
+    int joinedLanePairs_ = 0;
     bool keepLoweredOrder_ = false;
     bool orderForFewLive_ = false;
     bool keepReads_ = false;
     bool loweredOrderFewerLive_ = false;
+    // FP: two instructions that do the same operation on one lane each
+    // become one instruction on two lanes:
+    //     MUL H1.x, H5.x, H7.x;  ...;  MUL H2.x, H5.w, H7.y
+    // is  MUL H9.xy, H5.xwww, H7.xyyy
+    // with the readers of H1.x and H2.x reading H9.x and H9.y.  The second
+    // instruction moves up to the first, so nothing between them may write
+    // what it reads or read what it writes, and no region border may lie
+    // between them.  Each operand slot has to name one register for both
+    // lanes (the same temporary, input or constant; a joined pair counts,
+    // which lets a chain join from the top), with the same negate and
+    // absolute value.  Operands are swapped only where the order cannot
+    // change a value: never for MIN and MAX (a NaN on one side).  No copy is
+    // ever added.  Runs on the virtual program, before scalar packing and
+    // register allocation, where the lanes are still free.  With apply ==
+    // false it only counts whether a first pair exists.
+    int joinFragmentLaneOperations(bool apply, size_t distance)
+    {
+        if (profile_ != GeneralProfile::Fragment) return 0;
+        auto& code = program_.instrs;
+        const auto tempDst = [](const VDst& d) { return !d.none && !d.output && !d.address; };
+        const auto joinable = [](VOp op) {
+            return op == VOp::Mov || op == VOp::Add || op == VOp::Mul || op == VOp::Mad ||
+                   op == VOp::Min || op == VOp::Max || op == VOp::Sge || op == VOp::Slt ||
+                   op == VOp::Sgt || op == VOp::Sle || op == VOp::Seq || op == VOp::Sne;
+        };
+        struct Info { int writes = 0; int mask = 0; bool movable = true; };
+        std::unordered_map<int, Info> info;
+        for (const VInstr& vi : code) {
+            for (size_t n = 0; n < vi.srcs.size(); ++n) {
+                const VSrc& s = vi.srcs[n];
+                if (s.kind != VSrcKind::Temp) continue;
+                Info& r = info[s.index];
+                if (vi.op == VOp::Kil) r.movable = false;
+                const int req = requiredSourceMask(vi, n);
+                for (int l = 0; l < 4; ++l)
+                    if ((req & (1 << l)) && s.swizzle[l] != 0) r.movable = false;
+            }
+            if (!tempDst(vi.dst)) continue;
+            Info& w = info[vi.dst.index];
+            ++w.writes;
+            w.mask |= vi.dst.writemask;
+        }
+        const auto candidate = [&](const VInstr& vi) {
+            if (!joinable(vi.op) || !tempDst(vi.dst) || vi.dst.writemask != 0x1) return false;
+            if (vi.dst.preferredPhys >= 0 || vi.dst.outputPin || vi.ccUpdate || vi.predicate != 0 ||
+                vi.selPerLane || vi.selCcPreset || vi.stubCoIssuePartner || vi.stubFenceBefore ||
+                vi.stubFenceBrBefore || vi.scalarSourceDemandMask != 0 || vi.preservePartialOutputMask ||
+                vi.branch != 0 || vi.arms >= 0)
+                return false;
+            for (const VSrc& s : vi.srcs)
+                if (s.kind != VSrcKind::None && s.relative) return false;
+            const auto it = info.find(vi.dst.index);
+            return it != info.end() && it->second.writes == 1 && it->second.mask == 0x1 && it->second.movable;
+        };
+        const auto oneRegister = [](const VSrc& a, const VSrc& b) {
+            if (a.kind != b.kind || a.neg != b.neg || a.abs != b.abs || a.fp16 != b.fp16) return false;
+            if (a.kind == VSrcKind::None) return true;
+            if (a.kind == VSrcKind::Literal)
+                return a.literal == b.literal && a.literalLanes == b.literalLanes && a.swizzle[0] == b.swizzle[0];
+            return a.index == b.index && a.embeddedUniform == b.embeddedUniform;
+        };
+        const auto sameShape = [](const VInstr& a, const VInstr& b) {
+            return a.op == b.op && a.dst.fp16 == b.dst.fp16 && a.sat == b.sat && a.fpScale == b.fpScale &&
+                   a.fpPrecisionOverride == b.fpPrecisionOverride && a.disablePc == b.disablePc;
+        };
+        int joined = 0;
+        for (size_t i = 0; i < code.size(); ++i) {
+            if (!candidate(code[i])) continue;
+            for (size_t j = i + 1; j < code.size() && j - i <= distance; ++j) {
+                if (isRegionBoundary(code[j].op)) break;
+                if (!candidate(code[j]) || !sameShape(code[i], code[j])) continue;
+                VInstr b = code[j];
+                const bool direct = oneRegister(code[i].srcs[0], b.srcs[0]) && oneRegister(code[i].srcs[1], b.srcs[1]);
+                const bool swappable = b.op == VOp::Mul || b.op == VOp::Add || b.op == VOp::Mad ||
+                                       b.op == VOp::Seq || b.op == VOp::Sne;
+                if (!direct) {
+                    if (!swappable) continue;
+                    std::swap(b.srcs[0], b.srcs[1]);
+                    if (!oneRegister(code[i].srcs[0], b.srcs[0]) || !oneRegister(code[i].srcs[1], b.srcs[1])) continue;
+                }
+                if (!oneRegister(code[i].srcs[2], b.srcs[2])) continue;
+                bool free = true;
+                for (const VSrc& s : b.srcs)
+                    if (s.kind == VSrcKind::Temp && s.index == code[i].dst.index) free = false;
+                for (size_t k = i + 1; k < j && free; ++k) {
+                    const VInstr& between = code[k];
+                    if (tempDst(between.dst))
+                        for (const VSrc& s : b.srcs)
+                            if (s.kind == VSrcKind::Temp && s.index == between.dst.index) free = false;
+                    for (const VSrc& s : between.srcs)
+                        if (s.kind == VSrcKind::Temp && s.index == b.dst.index) free = false;
+                }
+                if (!free) continue;
+                ++joined;
+                if (!apply) return joined;
+                const int first = code[i].dst.index, second = b.dst.index;
+                const int both = newVReg();
+                program_.vregToFp16[both] = code[i].dst.fp16;
+                VInstr& a = code[i];
+                for (size_t n = 0; n < a.srcs.size(); ++n) {
+                    if (a.srcs[n].kind == VSrcKind::None) continue;
+                    const uint8_t la = a.srcs[n].swizzle[0], lb = b.srcs[n].swizzle[0];
+                    a.srcs[n].swizzle = {la, lb, lb, lb};
+                }
+                a.dst.index = both;
+                a.dst.writemask = 0x3;
+                code.erase(code.begin() + static_cast<std::ptrdiff_t>(j));
+                for (VInstr& vi : code)
+                    for (VSrc& s : vi.srcs) {
+                        if (s.kind != VSrcKind::Temp || (s.index != first && s.index != second)) continue;
+                        if (s.index == second)
+                            for (uint8_t& lane : s.swizzle)
+                                if (lane == 0) lane = 1;
+                        s.index = both;
+                    }
+                info[both] = Info{1, 0x3, false};
+                break;
+            }
+        }
+        return joined;
+    }
+
     void packFragmentScalarsWhenOverBudget()
     {
         if (profile_ != GeneralProfile::Fragment) return;
@@ -16782,6 +16913,16 @@ namespace nv40::detail
 
 // splitProducts: v * c that only adds read becomes part of each of them; split
 // tells whether there was one.
+// What lowerFragmentProgramGeneral asks of joinFragmentLaneOperations in the
+// builds below it, and whether any build found a pair to join.
+struct JoinLanesRequest
+{
+    bool apply = false;
+    size_t distance = 48;
+    int found = 0;
+};
+static thread_local JoinLanesRequest joinLanesRequest;
+
 static UcodeOutput buildFragmentProgram(const IRModule& module,
                                         const IRFunction& entry,
                                         const rsx_cg::CompileOptions& opts,
@@ -16794,7 +16935,9 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
         builder.setKeepLoweredOrder(keepLowered);
         builder.setOrderForFewLive(fewLive, keepReads);
         builder.setSplitProducts(splitProducts, shareInputs);
+        builder.setJoinLanes(joinLanesRequest.apply, joinLanesRequest.distance);
         VirtualProgram program = builder.run();
+        joinLanesRequest.found = std::max(joinLanesRequest.found, builder.joinedLanePairs());
         split = split || builder.productSplit();
         if (loweredFewerLive)
             *loweredFewerLive = builder.loweredOrderFewerLive();
@@ -17158,6 +17301,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
 {
     FpAttributes attrs;
     bool split = false;
+    bool splitChosen = false, shareChosen = false;
+    joinLanesRequest = JoinLanesRequest{};
     UcodeOutput out = buildFragmentProgram(module, entry, opts, &attrs, false, false, split);
     const char* setting = std::getenv("RSX_FP_SPLIT_PRODUCTS");
     if (split && out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
@@ -17173,9 +17318,41 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                  (other.instructionCount == attrs.instructionCount && other.registerCount < attrs.registerCount))) {
                 out = std::move(trial);
                 attrs = std::move(other);
+                splitChosen = true;
+                shareChosen = shareInputs;
             }
         }
     }
+    // Equal operations on single lanes joined into one instruction: built
+    // again only when a pair exists, and kept only when the program is
+    // shorter and needs no more registers.  Joining moves the second result
+    // up, which can cost a register; then pairs that lie close together are
+    // tried alone.  RSX_FP_JOIN_LANES=0 turns the step off, =2 reports.
+    const char* joinSetting = std::getenv("RSX_FP_JOIN_LANES");
+    if (out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(joinSetting && joinSetting[0] == '0') &&
+        joinLanesRequest.found > 0) {
+        const bool report = joinSetting && joinSetting[0] == '2';
+        for (const size_t distance : {size_t{48}, size_t{8}}) {
+            joinLanesRequest.apply = true;
+            joinLanesRequest.distance = distance;
+            joinLanesRequest.found = 0;
+            FpAttributes other;
+            bool ignored = false;
+            UcodeOutput trial = buildFragmentProgram(module, entry, opts, &other, splitChosen, shareChosen, ignored);
+            const bool taken = trial.ok && other.registerCount <= attrs.registerCount &&
+                               other.instructionCount < attrs.instructionCount;
+            if (report)
+                std::fprintf(stderr, "join-lanes: distance %zu, %s: %u instructions in %d registers, without %u in %d\n",
+                             distance, !trial.ok ? "failed" : taken ? "taken" : "thrown away",
+                             other.instructionCount, other.registerCount, attrs.instructionCount,
+                             attrs.registerCount);
+            if (!taken) continue;
+            out = std::move(trial);
+            attrs = std::move(other);
+            break;
+        }
+    }
+    joinLanesRequest = JoinLanesRequest{};
     if (attrsOut) *attrsOut = std::move(attrs);
     return out;
 }
