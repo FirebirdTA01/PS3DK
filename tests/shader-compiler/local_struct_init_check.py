@@ -22,8 +22,8 @@ REFUSED = {'few', 'many', 'wrong_struct', 'numeric_splat', 'numeric_narrow',
            'uint_field'}  # The established compiler rejects the bare uint spelling (C0000).
 DEBTS = {'sampler_field',
          'constructor_as_argument', 'constructor_member',
-         'global_const_nested', 'uniform_default_nested',
-         'short_field', 'bool_field'}
+         'uniform_default_nested',
+         'short_field'}
 # implicit_member and numeric_half left this list once the vertex path gained
 # int-to-float and float<->half conversions; both are now value rows.
 VP_DEBTS = {}
@@ -32,6 +32,10 @@ VP_DEBTS = {}
 def expected(name, t, u):
     if name.startswith('unreachable_') or name == 'array_braces':
         return list(t)
+    if name == 'bool_field':
+        return [float(t[0] != 0), 0., 0., 1.]
+    if name == 'global_const_nested':
+        return [3., 6., 0., 1.]
     if name == 'array_member':
         return [t[0], t[1], t[2], 1.]
     if name == 'argument_once':

@@ -2277,11 +2277,6 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
     if (constructedType.isStruct())
     {
         const auto& fields = constructedType.structFields();
-        if (!currentFunction_)
-        {
-            error(expr->loc, "file-scope struct constructors are not supported (local-struct-initializer)");
-            return CgType::Error();
-        }
         if (expr->arguments.size() != fields.size())
         {
             error(expr->loc, "struct initializer requires one argument per field (local-struct-initializer)");
