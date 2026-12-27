@@ -311,32 +311,18 @@ fn extract_cmd(args: &[std::ffi::OsString]) -> ExitCode {
     };
     let outdir = std::path::Path::new(&positional[1]);
     // Check every pack FIRST, collecting each stream's payload, so that a
-    // refused file leaves no partial output behind.  The shared walker (the same
-    // one mux uses) routes each PES to its stream and excludes the four
-    // private-id bytes of a BD packet from the elementary stream, so extract and
-    // mux can never disagree about where a stream's bytes sit.
-    let spans = match pamftool::walk_packs(&file) {
-        Ok(s) => s,
+    // refused file leaves no partial output behind.
+    let payloads = match pamftool::extract_streams(&file) {
+        Ok(p) => p,
         Err(e) => return fail(e.to_string()),
     };
-    let mut payloads: Vec<Vec<u8>> = vec![Vec::new(); file.streams.len()];
-    for (p, pack_spans) in spans.iter().enumerate() {
-        let pack_base = p * 2048;
-        for s in pack_spans {
-            if let Some(idx) = s.stream_index {
-                // es_offset is relative to the pack, not to the whole data region.
-                let payload = &file.data[pack_base + s.es_offset..pack_base + s.es_offset + s.es_len];
-                payloads[idx].extend_from_slice(payload);
-            }
-        }
-    }
     // Check ALL output paths before the first write: whatever exists there and
     // is not a regular file (directory, symlink, device) is refused, with or
     // without --force.  A dangling symlink is refused too: only NotFound means
     // "free".  With --force a regular file is replaced.
     let mut out_paths: Vec<std::path::PathBuf> = Vec::new();
     for (i, stream) in file.streams.iter().enumerate() {
-        let path = outdir.join(format!("stream-{i}.{}", stream_extension(stream)));
+        let path = outdir.join(stream.file_name(i));
         if let Err(code) = check_output_path(&path, force) {
             return code;
         }
@@ -359,24 +345,8 @@ fn extract_cmd(args: &[std::ffi::OsString]) -> ExitCode {
             return fail(format!("write error: {e}"));
         }
     }
-    println!("extracted {} packs to {} streams under {}", spans.len(), file.streams.len(), outdir.display());
+    println!("extracted {} packs to {} streams under {}", file.data.len() / 2048, file.streams.len(), outdir.display());
     ExitCode::SUCCESS
-}
-
-/// The file extension for a stream's elementary stream, by type.  LPCM is
-/// written raw, so it is named .pcm, not .wav (a .wav needs a RIFF header,
-/// which the raw LPCM does not have); the channels, rate and sample size are
-/// documented in docs/tools/pamftool.md.
-fn stream_extension(stream: &pamftool::Stream) -> &'static str {
-    match stream.stream_type {
-        pamftool::StreamType::Avc => "h264",
-        pamftool::StreamType::M2v => "m2v",
-        pamftool::StreamType::Atrac3Plus => "at3",
-        pamftool::StreamType::Lpcm => "pcm",
-        pamftool::StreamType::Ac3 => "ac3",
-        pamftool::StreamType::UserData => "bin",
-        pamftool::StreamType::Unknown(_) => "bin",
-    }
 }
 
 /// `pamftool create --video IN.h264 [--lpcm IN.pcm] OUT.pam`: make a new PAMF.

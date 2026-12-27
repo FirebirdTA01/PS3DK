@@ -885,6 +885,42 @@ pub fn walk_packs(file: &PamfFile<'_>) -> Result<Vec<Vec<PesSpan>>, MuxError> {
     Ok(out)
 }
 
+/// The elementary stream of every stream, in stream table order.
+///
+/// Every pack is checked.  The walker is the one that [`mux_pamf`] uses: it routes
+/// each PES to its stream and leaves out the four private id bytes of a BD packet,
+/// so extracting and muxing cannot disagree about where the bytes of a stream sit.
+pub fn extract_streams(file: &PamfFile<'_>) -> Result<Vec<Vec<u8>>, MuxError> {
+    let mut streams = vec![Vec::new(); file.streams.len()];
+    for (p, spans) in walk_packs(file)?.iter().enumerate() {
+        for s in spans {
+            if let Some(index) = s.stream_index {
+                // es_offset counts from the start of the pack.
+                let at = p * 2048 + s.es_offset;
+                streams[index].extend_from_slice(&file.data[at..at + s.es_len]);
+            }
+        }
+    }
+    Ok(streams)
+}
+
+impl Stream {
+    /// The name of the file that takes this stream when it is extracted; `index`
+    /// is its place in the stream table.  LPCM is raw, without a RIFF header, so
+    /// it is named .pcm and not .wav.
+    pub fn file_name(&self, index: usize) -> String {
+        let extension = match self.stream_type {
+            StreamType::Avc => "h264",
+            StreamType::M2v => "m2v",
+            StreamType::Atrac3Plus => "at3",
+            StreamType::Lpcm => "pcm",
+            StreamType::Ac3 => "ac3",
+            StreamType::UserData | StreamType::Unknown(_) => "bin",
+        };
+        format!("stream-{index}.{extension}")
+    }
+}
+
 /// The presentation timestamp (PTS) of a PES packet, as a 33-bit unsigned 90 kHz
 /// value, or None if the packet carries no PTS.
 ///
