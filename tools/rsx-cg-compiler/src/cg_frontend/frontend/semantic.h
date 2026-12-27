@@ -202,6 +202,7 @@ private:
 
     // Declaration analysis
     void collectStructDecl(StructDecl* decl);
+    bool refuseRecursiveStructs(const TranslationUnit& unit);
     void collectFunctionDecl(FunctionDecl* decl);
     void collectVarDecl(VarDecl* decl);
     // Validates the SHAPE of a uniform entry parameter's default value

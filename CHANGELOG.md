@@ -136,6 +136,14 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: qualifiers in any order, and `struct S` as a type.**  `float static const k`,
+  `uniform const float k`, `typedef const float T`, `struct S f(struct S s)` and
+  `struct S { ... } a, b;` were refused.  `const float k;` and `extern float k;` at file scope are
+  parameters like `float k;`.  Refused now, as the established compiler does: a local `uniform`,
+  an `extern` variable with a value, and `static` or `extern` in a typedef.
+  A struct that contains itself is an error; it could crash the compiler.  After `float static T = 2;`
+  with a type `T`, `(T)-1` is the variable minus one, no longer a cast.
+
 - **`rsx-cg-compiler`: `#line`, `# 30` and `#` alone.**  After `#line 30` without a file name an error in the
   next line named line 30, the established compiler names 29; with a file name both say 30.  `# 30` and
   `# 30 "file.cg"` are accepted as line markers, and `#` alone, `# !!` and `#(x)` are ignored instead of

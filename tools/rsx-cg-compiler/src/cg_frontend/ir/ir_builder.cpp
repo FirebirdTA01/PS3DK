@@ -1302,7 +1302,10 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
 
             // Cg implicitly treats file-scope variables with no explicit
             // storage qualifier as `uniform` (e.g. `float4x4 gMtx;`).
-            if (varDecl->storage == StorageQualifier::None)
+            // So are `extern float k;` and `const float k;` without a value;
+            // semantic analysis has already refused writes to the latter.
+            if (varDecl->storage == StorageQualifier::None || varDecl->storage == StorageQualifier::Extern ||
+                (varDecl->storage == StorageQualifier::Const && !varDecl->isStatic && !varDecl->initializer))
                 varDecl->storage = StorageQualifier::Uniform;
 
             // A file-scope declaration's initialiser is evaluated here, and
