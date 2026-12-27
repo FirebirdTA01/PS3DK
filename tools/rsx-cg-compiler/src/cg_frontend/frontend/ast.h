@@ -17,6 +17,19 @@ struct DeclNode;
 struct TypeNode;
 
 // Source location for error reporting
+// A message with the names as in the source: Parser::moveStructDefinitions
+// calls the struct V of a block V$1.
+inline std::string withSourceNames(std::string message)
+{
+    for (size_t at = message.find('$'); at != std::string::npos; at = message.find('$', at + 1))
+    {
+        size_t end = at + 1;
+        while (end < message.size() && message[end] >= '0' && message[end] <= '9') ++end;
+        if (at > 0 && end > at + 1 && message[at - 1] != '\'') message.erase(at, end - at);
+    }
+    return message;
+}
+
 struct SourceLocation
 {
     std::string filename;

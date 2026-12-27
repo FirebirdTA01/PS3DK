@@ -145,12 +145,12 @@ IRBuilder::~IRBuilder() = default;
 
 void IRBuilder::error(const std::string& msg)
 {
-    errors_.push_back("IR generation error: " + msg);
+    errors_.push_back("IR generation error: " + withSourceNames(msg));
 }
 
 void IRBuilder::error(const SourceLocation& loc, const std::string& msg)
 {
-    errors_.push_back(loc.toString() + ": IR generation error: " + msg);
+    errors_.push_back(loc.toString() + ": IR generation error: " + withSourceNames(msg));
 }
 
 std::string IRBuilder::makeLabel(const std::string& prefix)

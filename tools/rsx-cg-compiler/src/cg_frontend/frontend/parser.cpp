@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
+#include <map>
+#include <set>
 #include <tuple>
 
 namespace {
@@ -302,8 +305,219 @@ void Parser::retypeShadowedTypeNames()
         }
 }
 
+// A STRUCT DEFINITION WHERE A TYPE STANDS: `static struct V { .. } g;`, one
+// with its variable inside a function, a member's, a parameter's, one without
+// a name.  Such a definition moves in front of the file-scope declaration it is
+// in, and `struct V` stays in its place; the rest of the compiler sees plain
+// definitions only.  A tag from a block or from another struct is known there
+// alone (measured), so it gets a name of its own, V$1, up to the closing brace.
+// `struct V { .. };` and `struct V { .. } g;` at file scope and the struct of a
+// file-scope typedef stay for the parser.
+void Parser::moveStructDefinitions()
+{
+    struct Open
+    {
+        size_t brace;
+        size_t definition;   // the `struct` token, or none
+        int id;
+    };
+    constexpr size_t none = static_cast<size_t>(-1);
+    std::vector<Open> open;
+    std::map<std::string, int> block;       // a new tag -> the braces it was made in
+    std::set<std::string> fileTags;
+    int braces = 0, made = 0;
+    size_t declaration = 0;                 // where the file-scope declaration starts
+
+    const auto is = [&](size_t i, TokenType type) { return i < tokens.size() && tokens[i].type == type; };
+    const auto isIn = [&](size_t i, std::initializer_list<TokenType> types) {
+        return i < tokens.size() && std::find(types.begin(), types.end(), tokens[i].type) != types.end();
+    };
+    const auto startsStatement = [&](size_t i) {
+        while (i > 0 && isIn(i - 1, {TokenType::KW_CONST, TokenType::KW_STATIC, TokenType::KW_UNIFORM,
+                                     TokenType::KW_EXTERN, TokenType::KW_TYPEDEF})) --i;
+        return i > 0 && isIn(i - 1, {TokenType::SEMICOLON, TokenType::LBRACE, TokenType::RBRACE});
+    };
+
+    // The closing brace of the block that k is in.
+    const auto scopeEnd = [&](size_t k) {
+        int depth = 1;
+        for (++k; k + 1 < tokens.size(); ++k)
+        {
+            if (is(k, TokenType::LBRACE)) ++depth;
+            if (is(k, TokenType::RBRACE) && --depth == 0) break;
+        }
+        return k;
+    };
+    // The `for` whose parentheses k is in, or none.
+    const auto forHeader = [&](size_t k) {
+        int depth = 0;
+        while (k-- > 1 && !isIn(k, {TokenType::LBRACE, TokenType::RBRACE}))
+        {
+            if (is(k, TokenType::RPAREN)) ++depth;
+            if (is(k, TokenType::LPAREN) && depth-- == 0) return is(k - 1, TokenType::KW_FOR) ? k - 1 : none;
+        }
+        return none;
+    };
+    // One past the end of the statement that starts at k.
+    const std::function<size_t(size_t)> statementEnd = [&](size_t k) -> size_t {
+        if (is(k, TokenType::LBRACE)) return scopeEnd(k) + 1;
+        if (isIn(k, {TokenType::KW_FOR, TokenType::KW_WHILE, TokenType::KW_IF}))
+        {
+            const bool condition = is(k, TokenType::KW_IF);
+            int depth = 0;
+            for (++k; k + 1 < tokens.size(); ++k)
+            {
+                if (is(k, TokenType::LPAREN)) ++depth;
+                if (is(k, TokenType::RPAREN) && --depth == 0) break;
+            }
+            k = statementEnd(k + 1);
+            return condition && is(k, TokenType::KW_ELSE) ? statementEnd(k + 1) : k;
+        }
+        if (is(k, TokenType::KW_DO)) k = statementEnd(k + 1);
+        while (k + 1 < tokens.size() && !is(k, TokenType::SEMICOLON)) ++k;
+        return std::min(k + 1, tokens.size());
+    };
+
+    for (size_t i = 0; i < tokens.size(); ++i)
+    {
+        if (open.empty() && is(i, TokenType::KW_STRUCT) && is(i + 1, TokenType::IDENTIFIER))
+            fileTags.insert(tokens[i + 1].lexeme);
+        if (is(i, TokenType::LBRACE))
+        {
+            size_t definition = none;
+            if (i > 0 && is(i - 1, TokenType::KW_STRUCT)) definition = i - 1;
+            else if (i > 1 && is(i - 1, TokenType::IDENTIFIER) && is(i - 2, TokenType::KW_STRUCT)) definition = i - 2;
+            open.push_back({i, definition, ++braces});
+            continue;
+        }
+        if (is(i, TokenType::SEMICOLON) && open.empty())
+            declaration = i + 1;
+        if (!is(i, TokenType::RBRACE) || open.empty())
+            continue;
+
+        const Open body = open.back();
+        open.pop_back();
+        if (body.definition == none)
+        {
+            // The end of a function; the braces of an initialiser end nothing.
+            if (open.empty() && !(body.brace > 0 && is(body.brace - 1, TokenType::OP_ASSIGN)))
+                declaration = i + 1;
+            continue;
+        }
+
+        size_t start = body.definition;
+        const bool named = body.brace == start + 2;
+        if (open.empty())
+        {
+            const bool plain = start == declaration && named &&
+                (is(i + 1, TokenType::SEMICOLON) || (is(i + 1, TokenType::IDENTIFIER) && !is(i + 2, TokenType::LPAREN)));
+            if (plain || is(declaration, TokenType::KW_TYPEDEF) || is(i + 1, TokenType::SEMICOLON)) continue;
+        }
+        else if (!startsStatement(start))
+            continue;   // a cast, or behind if (..): the parser reports it
+
+        // `struct V v; struct V { .. } w;` in a block: a tag that is unknown so
+        // far is this one, and `struct V;` makes a new one in any case.
+        size_t from = start;
+        if (named && !open.empty())
+        {
+            int depth = 0;
+            for (size_t k = open.back().brace + 1; k < start; ++k)
+            {
+                if (is(k, TokenType::LBRACE)) ++depth;
+                if (is(k, TokenType::RBRACE)) --depth;
+                if (depth != 0 || !is(k, TokenType::KW_STRUCT) || !is(k + 1, TokenType::IDENTIFIER) ||
+                    tokens[k + 1].lexeme != tokens[start + 1].lexeme) continue;
+                const std::string& used = tokens[k + 1].lexeme;
+                const bool forward = is(k + 2, TokenType::SEMICOLON);
+                if (!forward && from == start && (fileTags.count(used) || block.count(used))) continue;
+                const bool first = from == start;
+                if (forward)
+                {
+                    tokens.erase(tokens.begin() + k, tokens.begin() + k + 3);
+                    start -= 3;
+                    i -= 3;
+                }
+                if (first) from = k;
+                if (forward) --k;
+            }
+        }
+
+        Token tag = named ? tokens[start + 1] : tokens[start];
+        tag.type = TokenType::IDENTIFIER;
+        const std::string old = tag.lexeme;
+        const auto known = block.find(old);
+        // The second definition in one block keeps the name of the first: an error.
+        const bool again = named && !open.empty() && known != block.end() && known->second == open.back().id;
+        if (!named) tag.lexeme = "struct$" + std::to_string(++made);
+        else if (!open.empty() && !again)
+        {
+            const std::string bare = old.substr(0, old.find('$'));
+            tag.lexeme = bare + "$" + std::to_string(++made);
+            // A variable of that name hides V up to here, but not struct V.
+            size_t hidden = 0;
+            int depth = 1;
+            for (size_t k = from; k < tokens.size() && depth > 0; ++k)
+            {
+                if (is(k, TokenType::LBRACE)) ++depth;
+                if (is(k, TokenType::RBRACE)) --depth;
+                if (!is(k, TokenType::IDENTIFIER) || (tokens[k].lexeme != old && tokens[k].lexeme != bare) ||
+                    is(k - 1, TokenType::DOT) || (k < hidden && !is(k - 1, TokenType::KW_STRUCT))) continue;
+                // A semantic; behind the ':' of `c ? x : V(..)` it is the struct.
+                if (is(k - 1, TokenType::COLON) && !is(k + 1, TokenType::LPAREN)) continue;
+                const bool declared = isIn(k + 1, {TokenType::SEMICOLON, TokenType::COMMA, TokenType::OP_ASSIGN,
+                                                   TokenType::LBRACKET, TokenType::COLON}) &&
+                    (isIn(k - 1, {TokenType::IDENTIFIER, TokenType::COMMA, TokenType::KW_CONST, TokenType::KW_STATIC}) ||
+                     k - 1 == i || typeNames.count(tokens[k - 1].lexeme));
+                if (!declared)
+                {
+                    tokens[k].lexeme = tag.lexeme;
+                    continue;
+                }
+                const size_t loop = forHeader(k);
+                if (loop != none) hidden = statementEnd(loop);
+                else if (depth > 1) hidden = scopeEnd(k);
+                else
+                {
+                    current = k;
+                    error("the name '" + bare + "' is already defined");
+                    current = 0;
+                    return;
+                }
+            }
+        }
+        if (!open.empty()) block[tag.lexeme] = open.back().id;
+
+        std::vector<Token> definition(tokens.begin() + start, tokens.begin() + i + 1);
+        if (named) definition[1] = tag;
+        else definition.insert(definition.begin() + 1, tag);
+        Token end = tokens[i];
+        end.type = TokenType::SEMICOLON;
+        end.lexeme = ";";
+        definition.push_back(end);
+
+        // `struct V { .. };` in a block leaves nothing, any other one `struct V`.
+        const bool alone = is(i + 1, TokenType::SEMICOLON) &&
+            isIn(start - 1, {TokenType::SEMICOLON, TokenType::LBRACE, TokenType::RBRACE});
+        std::vector<Token> rest;
+        if (!alone) rest = {tokens[start], tag};
+        tokens.erase(tokens.begin() + start, tokens.begin() + i + (alone ? 2 : 1));
+        tokens.insert(tokens.begin() + start, rest.begin(), rest.end());
+        tokens.insert(tokens.begin() + declaration, definition.begin(), definition.end());
+
+        for (Open& outer : open)
+        {
+            outer.brace += definition.size();
+            if (outer.definition != none) outer.definition += definition.size();
+        }
+        declaration += definition.size();
+        i = start + definition.size() + rest.size() - 1;
+    }
+}
+
 std::unique_ptr<TranslationUnit> Parser::parse()
 {
+    moveStructDefinitions();
     retypeShadowedTypeNames();
     collectGlobalValueNames();
     auto unit = std::make_unique<TranslationUnit>();
@@ -491,7 +705,7 @@ void Parser::error(const std::string& message)
 
 void Parser::error(const SourceLocation& loc, const std::string& message)
 {
-    errors.push_back({loc, message, false});
+    errors.push_back({loc, withSourceNames(message), false});
     panicMode = true;
     // Hard cap for every recovery loop, not only the top-level one: a loop
     // that records an error without advancing must not grow without bound.
