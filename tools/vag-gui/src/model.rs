@@ -493,11 +493,12 @@ impl Model {
         let state = editor.state();
         let last = self.exported.as_ref().map(|e| &e.loop_range);
         // The numbers in a file are places only at the rate of that file.  The moved ones
-        // are right at every rate; when the file has no loop, there is none in them.
+        // are right at every rate, and so is no loop in the last VAG: a step from before
+        // that export does not know of it.
         let known = [
             Some(&opened).filter(|_| self.opened_rate == sound.rate),
             Some(&state.opened_loop),
-            last.filter(|_| self.exported.as_ref().is_some_and(|e| e.rate == sound.rate)),
+            self.exported.as_ref().filter(|e| e.loop_range.is_none() || e.rate == sound.rate).map(|e| &e.loop_range),
             last.and(Some(&state.saved_loop)),
         ];
         let looped = range.is_none() || !known.contains(&range.as_ref());

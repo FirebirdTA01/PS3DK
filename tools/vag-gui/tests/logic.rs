@@ -2311,3 +2311,32 @@ fn an_open_question_and_a_change_of_the_rate_wait_for_each_other() {
     wait(&mut model);
     assert_eq!((fs::read(&file).unwrap(), model.sound.as_ref().unwrap().rate), (b"old".to_vec(), 11_025));
 }
+
+#[test]
+fn no_loop_in_the_last_vag_counts_before_a_change_of_the_rate() {
+    // The loop that is exported at 22050 Hz, then no loop and that loop at 44100 Hz.
+    for (range, off, same_numbers) in [(None, None, Some("the loop")), (Some((280, 1120)), Some("the loop"), Some("the loop"))] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut model = open_vag(dir.path(), &tone(2800, 0.11), Some((560, 2800)));
+        let with = |model: &mut Model, range: Option<(u32, u32)>| {
+            model.loop_on = range.is_some();
+            let (start, end) = range.unwrap_or((0, 28));
+            (model.loop_start, model.loop_end) = (start.to_string(), end.to_string());
+            model.unsaved()
+        };
+        model.new_rate = 22_050;
+        model.change_rate();
+        wait(&mut model);
+        with(&mut model, range);
+        model.set_format(Format::Vag);
+        // Before any export, no loop is a change.
+        assert_eq!(model.unsaved(), Some("the edits and the loop"));
+        model.export();
+        wait(&mut model);
+        assert_eq!(vag_info(&fs::read(dir.path().join("b.vag")).unwrap()).unwrap().sample_rate, 22_050);
+        model.undo();
+        assert_eq!((model.sound.as_ref().unwrap().rate, model.loop_range(), model.unsaved()), (44_100, Ok(Some((560, 2800))), None));
+        assert_eq!(with(&mut model, None), off, "{range:?}");
+        assert_eq!(with(&mut model, Some((280, 1120))), same_numbers, "{range:?}");
+    }
+}
