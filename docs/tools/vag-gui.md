@@ -35,8 +35,10 @@ The first card shows the channels, the sample rate, the length and the waveform
 of each channel.  When a file cannot be opened, the message
 is in the status bar and the open sound stays.
 
-Opening another file drops the edits of the one before it, without a question.
-Export first.
+Before another file is opened or the window closes, `vag-gui` asks when changes would
+be lost, and names them: the edits, the loop, or both.  It asks when the samples or a
+loop that you have set are neither those of the opened file nor those of the last
+export.  It does not ask for a changed name, or for a loop that has only moved with an edit.
 
 ## Look at the waveform and select
 

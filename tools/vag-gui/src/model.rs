@@ -17,6 +17,10 @@ const BLOCK: u64 = vagconv::VAG_SAMPLES_PER_BLOCK as u64;
 /// The device still plays its last buffers when the source has ended.
 const TAIL: Duration = Duration::from_millis(400);
 
+fn samples((start, end): (u64, u64)) -> Range<usize> {
+    start as usize..end as usize
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     /// The opened WAV file.
@@ -87,6 +91,8 @@ pub struct Model {
     editor: Option<Editor>,
     /// The samples as they were opened, and the VAG file that holds them.
     original: Option<(Samples, Option<Vag>)>,
+    /// The samples and the loop of the last export.
+    exported: Option<(Samples, Option<Range<usize>>)>,
     clip: Option<Clip>,
     output: Box<dyn Output>,
     preview: Option<Preview>,
@@ -114,6 +120,7 @@ impl Model {
             opened: 0,
             editor: None,
             original: None,
+            exported: None,
             clip: None,
             output,
             preview: None,
@@ -154,12 +161,8 @@ impl Model {
         self.selection = 0..0;
         self.opened += 1;
         self.original = Some((sound.channels.clone(), sound.vag.clone()));
-        self.editor = Some(Editor::new(State {
-            channels: sound.channels.clone(),
-            rate: sound.rate,
-            loop_range: range.map(|(start, end)| start as usize..end as usize),
-            selection: 0..0,
-        }));
+        self.exported = None;
+        self.editor = Some(Editor::new(State::new(sound.channels.clone(), sound.rate, range.map(samples))));
         self.status = (Level::Good, format!("Opened {}", path.display()));
         self.sound = Some(sound);
     }
@@ -256,6 +259,33 @@ impl Model {
     /// Whether the opened file is a VAG, also when its samples were edited since.
     pub fn from_vag(&self) -> bool {
         self.original.as_ref().is_some_and(|(_, vag)| vag.is_some())
+    }
+
+    /// What would be lost with this sound: samples or a loop that are neither
+    /// those of the opened file nor those of the last export.  A loop that has only
+    /// moved with an edit is not named.
+    pub fn unsaved(&self) -> Option<&'static str> {
+        let (sound, editor, (original, vag)) = (self.sound.as_ref()?, self.editor.as_ref()?, self.original.as_ref()?);
+        // The loop of a VAG file cannot be changed before its samples are.
+        if sound.vag.is_some() {
+            return None;
+        }
+        // What is typed and is no loop counts as a change.
+        let range = self.typed_loop().ok();
+        let opened = vag.as_ref().and_then(|vag| vag.loop_range).map(samples);
+        let known = |old: &Samples| Arc::ptr_eq(&sound.channels, old);
+        let exported = self.exported.as_ref();
+        if (known(original) && range == Some(opened)) || exported.is_some_and(|(old, with)| known(old) && range.as_ref() == Some(with)) {
+            return None;
+        }
+        let edits = !known(original) && !exported.is_some_and(|(old, _)| known(old));
+        let looped = range.as_ref() != Some(&editor.state().saved_loop);
+        match (edits, looped) {
+            (true, true) => Some("the edits and the loop"),
+            (true, false) => Some("the edits"),
+            (false, true) => Some("the loop"),
+            (false, false) => None,
+        }
     }
 
     pub fn has_clip(&self) -> bool {
@@ -523,7 +553,9 @@ impl Model {
         if sound.vag.is_some() {
             let wav = vagconv::write_wav(&sound.channels[0], 1, sound.rate).map_err(|e| e.to_string());
             return match wav {
-                Ok(wav) => self.write(paths, vec![wav], replace),
+                Ok(wav) => {
+                    self.write(paths, vec![wav], replace);
+                }
                 Err(e) => self.fail_export(e),
             };
         }
@@ -533,12 +565,19 @@ impl Model {
         }
     }
 
-    fn write(&mut self, paths: Vec<PathBuf>, contents: Vec<Vec<u8>>, replace: Vec<Existing>) {
+    /// Gives whether the files were written.
+    fn write(&mut self, paths: Vec<PathBuf>, contents: Vec<Vec<u8>>, replace: Vec<Existing>) -> bool {
         let names = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" and ");
         let files: Vec<_> = paths.into_iter().zip(contents).collect();
         match write_files(&files, &replace) {
-            Ok(()) => self.status = (Level::Good, format!("Wrote {names}")),
-            Err(e) => self.fail_export(e),
+            Ok(()) => {
+                self.status = (Level::Good, format!("Wrote {names}"));
+                true
+            }
+            Err(e) => {
+                self.fail_export(e);
+                false
+            }
         }
     }
 
@@ -570,7 +609,17 @@ impl Model {
     fn finish(&mut self, key: &Key, encoded: &Encoded, then: Then) {
         match then {
             Then::Play(mode) => self.play_encoded(mode, encoded, key.1),
-            Then::Export { paths, replace } => self.write(paths, encoded.to_vec(), replace),
+            Then::Export { paths, replace } => {
+                if !self.write(paths, encoded.to_vec(), replace) {
+                    return;
+                }
+                // Not the loop as it is typed now: that can have changed since.
+                let range = key.1.map(samples);
+                if let (Some(sound), Some(editor)) = (&self.sound, &mut self.editor) {
+                    editor.mark_saved(range.clone());
+                    self.exported = Some((sound.channels.clone(), range));
+                }
+            }
         }
     }
 

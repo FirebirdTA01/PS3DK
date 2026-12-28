@@ -597,6 +597,95 @@ fn nothing_changes_during_an_export() {
     assert!(dir.path().join("a.vag").exists());
 }
 
+#[test]
+fn unsaved_names_what_would_be_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    let export = |model: &mut Model| {
+        model.export();
+        model.answer(true);
+        wait(model);
+        assert!(model.status.1.starts_with("Wrote"), "{}", model.status.1);
+    };
+    model.name = "other".into();
+    model.selection = 5..50;
+    assert_eq!(model.unsaved(), None, "a name and a selection are no work that is lost");
+    // The loop, set by the user, and put back.
+    model.loop_on = true;
+    assert_eq!(model.unsaved(), Some("the loop"));
+    model.loop_on = false;
+    assert_eq!(model.unsaved(), None);
+    model.loop_on = true;
+    (model.loop_start, model.loop_end) = ("280".into(), "x".into());
+    assert_eq!(model.unsaved(), Some("the loop"), "typed, but no loop yet");
+    model.loop_end = "2800".into();
+    export(&mut model);
+    assert_eq!(model.unsaved(), None);
+    model.loop_on = false;
+    assert_eq!(model.unsaved(), None, "this is the opened file");
+    model.loop_on = true;
+    assert_eq!(model.unsaved(), None, "this is the export");
+    // It moves with an edit, and that is no change of the loop.
+    model.selection = 0..28;
+    model.delete();
+    assert_eq!((model.loop_start.as_str(), model.unsaved()), ("252", Some("the edits")));
+    model.loop_end = "2744".into();
+    assert_eq!(model.unsaved(), Some("the edits and the loop"));
+    model.undo();
+    assert_eq!((model.loop_end.as_str(), model.unsaved()), ("2800", None), "as it was exported");
+    model.redo();
+    assert_eq!(model.unsaved(), Some("the edits and the loop"));
+    export(&mut model);
+    assert_eq!(model.unsaved(), None);
+    // The second export has replaced the first, and its loop is in no file now.
+    model.undo();
+    assert_eq!(model.unsaved(), Some("the loop"));
+    model.loop_on = false;
+    assert_eq!(model.unsaved(), None, "the opened file still has these samples");
+}
+
+#[test]
+fn an_export_that_writes_nothing_saves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    model.selection = 0..28;
+    model.delete();
+    fs::write(dir.path().join("a.vag"), b"old").unwrap();
+    model.export();
+    model.answer(false);
+    assert_eq!(model.unsaved(), Some("the edits"));
+    model.folder = dir.path().join("missing");
+    model.export();
+    wait(&mut model);
+    assert!(!model.export_errors.is_empty() && model.unsaved() == Some("the edits"));
+    // A loop that is set while the encoder works is not in the file.
+    model.folder = dir.path().to_owned();
+    model.stem = "b".into();
+    // Another name, or the sound that is encoded already is written at once.
+    model.name = "b".into();
+    model.export();
+    assert!(model.is_exporting() && model.unsaved() == Some("the edits"));
+    model.loop_on = true;
+    wait(&mut model);
+    assert!(dir.path().join("b.vag").exists());
+    assert_eq!(model.unsaved(), Some("the loop"));
+}
+
+#[test]
+fn the_loop_of_an_opened_vag_is_no_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = encode_vag_channel(&tone(2810, 0.11), 22_050, "bell", Some((280, 2800))).unwrap();
+    let mut model = open(dir.path(), "a.vag", &file, NoDevice);
+    assert_eq!(model.unsaved(), None);
+    model.selection = 0..28;
+    model.delete();
+    assert_eq!(model.unsaved(), Some("the edits"));
+    model.loop_on = false;
+    assert_eq!(model.unsaved(), Some("the edits and the loop"));
+    model.undo();
+    assert_eq!(model.unsaved(), None);
+}
+
 /// Plays a very quiet tone on the real device; run it with `--ignored`.
 #[test]
 #[ignore = "needs a sound device"]

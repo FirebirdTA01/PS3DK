@@ -626,6 +626,8 @@ fn an_edited_vag_warns_about_its_quality() {
     assert_eq!(seen(&w), (true, false, true));
     // A WAV is encoded only once, edited or not.
     w.drop_file(&stereo(dir.path()));
+    w.frame(vec![]);
+    w.press("Discard and open");
     w.app.model.selection = 0..28;
     w.key(Key::Delete, Modifiers::NONE);
     assert!(w.app.model.is_edited());
@@ -641,4 +643,95 @@ fn closing_with_edits_asks_first() {
     w.key(Key::Delete, Modifiers::NONE);
     assert!(w.app.model.is_edited());
     assert!(!w.close(), "the window closes and the edits are lost");
+}
+
+#[test]
+fn a_close_request_does_not_pass_the_replace_question() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("bell_L.vag"), b"old").unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    w.app.model.selection = 100..300;
+    w.key(Key::Delete, Modifiers::NONE);
+    w.press("Export");
+    assert!(w.sees("Replace this file?"));
+    assert!(!w.close(), "the window closes behind the question");
+    assert!(w.sees("Close the window?") && !w.sees("Replace this file?"), "one question at a time");
+    w.press("Cancel");
+    assert!(w.sees("Replace this file?") && !w.sees("Close the window?"));
+    assert!(!w.commands.contains(&ViewportCommand::Close));
+}
+
+#[test]
+fn the_window_closes_after_discard_or_an_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = stereo(dir.path());
+    let mut w = Window::open(&path);
+    // The switch is left of its label.
+    w.click(w.at("The sound repeats") - egui::vec2(75.0, 0.0));
+    assert!(!w.close() && w.sees("lost when you go on: the loop."));
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.sees("Close the window?") && w.app.model.loop_on);
+    w.press("Export");
+    w.wait();
+    assert!(w.close(), "exported");
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(!w.close() && w.sees("lost when you go on: the edits."));
+    w.press("Discard and close");
+    assert!(w.commands.contains(&ViewportCommand::Close));
+    assert!(w.close(), "it does not ask twice");
+}
+
+#[test]
+fn another_file_is_opened_only_after_the_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    let (other, wrong) = (dir.path().join("other.wav"), dir.path().join("wrong.wav"));
+    fs::write(&other, write_wav(&[500; 300], 1, 22_050).unwrap()).unwrap();
+    fs::write(&wrong, b"no sound").unwrap();
+    let len = |w: &Window| w.app.model.sound.as_ref().unwrap().len();
+    w.app.model.selection = 100..300;
+    w.key(Key::Delete, Modifiers::NONE);
+    w.drop_file(&other);
+    w.frame(vec![]);
+    assert!(w.sees("Open another sound?") && len(&w) == 2610);
+    // The keys do not reach the sound behind the question.
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(len(&w), 2610);
+    w.press("Cancel");
+    assert!(!w.sees("Open another sound?") && len(&w) == 2610);
+    // A file that cannot be read costs nothing.
+    w.drop_file(&wrong);
+    w.frame(vec![]);
+    w.press("Discard and open");
+    assert!(w.app.model.status.0 == Level::Bad && len(&w) == 2610 && w.app.model.undo_name().is_some());
+    w.drop_file(&other);
+    w.frame(vec![]);
+    w.press("Discard and open");
+    assert_eq!(len(&w), 300);
+    // Nothing is lost now.
+    w.drop_file(&dir.path().join("bell.wav"));
+    assert_eq!(len(&w), 2810);
+}
+
+#[test]
+fn the_question_goes_away_when_the_export_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    w.app.model.selection = 100..300;
+    w.key(Key::Delete, Modifiers::NONE);
+    // The model takes the result only in a frame, so the export is still open here.
+    w.app.model.export();
+    assert!(w.app.model.is_exporting());
+    let before = w.app.model.unsaved();
+    assert_eq!(before, Some("the edits"));
+    w.wait();
+    assert!(w.app.model.unsaved().is_none() && w.close());
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(!w.close() && w.sees("Close the window?"));
+    w.app.model.export();
+    w.app.model.answer(true);
+    w.wait();
+    assert!(!w.sees("Close the window?") && !w.commands.contains(&ViewportCommand::Close), "the window stays");
 }

@@ -27,7 +27,8 @@ The version stamped into builds is generated from the most recent
   The waveform zooms down to single samples and scrolls; samples are selected with the mouse, keys or
   numbers and played alone, and the loop ends can be dragged.
   Samples can be cut, copied, pasted, deleted, trimmed and replaced by silence, with undo and redo.  The
-  loop moves with its samples, and the opened file is never changed.
+  loop moves with its samples, and the opened file is never changed.  The window asks before edits or a
+  loop that were not exported are lost.
   Guide: `docs/tools/vag-gui.md`.
 
 - **`pamftool create`: a new PAMF from separate streams.**  One progressive H.264 stream and, if

@@ -48,12 +48,21 @@ struct Wave {
     view: WaveView,
 }
 
+/// What waits until the user has said that unsaved changes can go.
+enum Ask {
+    Open(PathBuf),
+    Close,
+}
+
 /// The window's content.
 pub struct App {
     pub model: Model,
     /// The waveform of the open sound and the part of it that is visible.
     wave: Option<Wave>,
     title: String,
+    ask: Option<Ask>,
+    /// The user has said that the window can close.
+    may_close: bool,
 }
 
 impl eframe::App for App {
@@ -64,7 +73,7 @@ impl eframe::App for App {
 
 impl App {
     pub fn new(model: Model) -> App {
-        App { model, wave: None, title: String::new() }
+        App { model, wave: None, title: String::new(), ask: None, may_close: false }
     }
 
     /// The visible part of the waveform, in samples.
@@ -90,7 +99,12 @@ impl App {
             self.preview_card(ui);
             self.export_card(ui);
         });
-        self.replace_dialog(ctx);
+        // One question at a time.
+        if self.ask.is_some() {
+            self.unsaved_dialog(ctx);
+        } else {
+            self.replace_dialog(ctx);
+        }
         drop_overlay(ctx);
         if self.model.is_busy() || self.model.playing().is_some() {
             ctx.request_repaint_after(Duration::from_millis(30));
@@ -98,11 +112,16 @@ impl App {
     }
 
     fn input(&mut self, ctx: &egui::Context) {
-        if self.model.confirm.is_some() {
+        // Before anything else: the window also closes while a question is open.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.may_close && self.model.unsaved().is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.ask = Some(Ask::Close);
+        }
+        if self.model.confirm.is_some() || self.ask.is_some() {
             return;
         }
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone())) {
-            self.model.open(&path);
+            self.open(path);
         }
         use egui::{Key, KeyboardShortcut, Modifiers};
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O))) {
@@ -257,6 +276,16 @@ impl App {
             dialog = dialog.set_directory(&self.model.folder);
         }
         if let Some(path) = dialog.pick_file() {
+            self.open(path);
+        }
+    }
+
+    /// Open a file, or ask first when changes would be lost.
+    fn open(&mut self, path: PathBuf) {
+        // During an export the model refuses, so there is nothing to ask.
+        if self.model.unsaved().is_some() && !self.model.is_exporting() {
+            self.ask = Some(Ask::Open(path));
+        } else {
             self.model.open(&path);
         }
     }
@@ -465,7 +494,7 @@ impl App {
                 ui::field_message(ui, ui::Tone::Neutral, text);
             }
             if self.model.from_vag() && !self.model.is_vag() {
-                let text = "This VAG is encoded again from its decoded samples, which costs some quality. Undo all edits to get the file as it was.";
+                let text = "This VAG is encoded again from its decoded samples, which costs some quality. Open the file again to get it as it was.";
                 ui::field_message(ui, ui::Tone::Warning, text);
             }
         });
@@ -594,6 +623,38 @@ impl App {
                 Err(e) => ui::field_message(ui, ui::Tone::Danger, &e),
             }
         });
+    }
+
+    fn unsaved_dialog(&mut self, ctx: &egui::Context) {
+        let Some(ask) = self.ask.take() else { return };
+        // An export can have ended since the question came.
+        let Some(what) = self.model.unsaved() else { return };
+        let (title, discard) = match ask {
+            Ask::Open(_) => ("Open another sound?", "Discard and open"),
+            Ask::Close => ("Close the window?", "Discard and close"),
+        };
+        let text = format!("Not exported yet, and lost when you go on: {what}.");
+        let answer = ui::modal(ctx, "unsaved", title, Some(&text), |ui| {
+            let mut answer = None;
+            ui::dialog_buttons(ui, |ui| {
+                if ui::danger_button(ui, discard).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    answer = Some(false);
+                }
+            });
+            answer
+        });
+        match (answer, ask) {
+            (None, ask) => self.ask = Some(ask),
+            (Some(false), _) => {}
+            (Some(true), Ask::Open(path)) => self.model.open(&path),
+            (Some(true), Ask::Close) => {
+                self.may_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
     }
 
     fn replace_dialog(&mut self, ctx: &egui::Context) {

@@ -17,10 +17,20 @@ pub struct State {
     pub channels: Arc<Vec<Vec<i16>>>,
     pub rate: u32,
     pub loop_range: Option<Range<usize>>,
+    /// Where the loop of the opened sound is after the edits.  With another
+    /// `loop_range` the user has changed the loop.
+    pub opened_loop: Option<Range<usize>>,
+    /// The same from the last time the sound was saved.
+    pub saved_loop: Option<Range<usize>>,
     pub selection: Range<usize>,
 }
 
 impl State {
+    /// A sound as it was opened.
+    pub fn new(channels: Arc<Vec<Vec<i16>>>, rate: u32, loop_range: Option<Range<usize>>) -> State {
+        State { channels, rate, opened_loop: loop_range.clone(), saved_loop: loop_range.clone(), loop_range, selection: 0..0 }
+    }
+
     /// Samples per channel.
     pub fn len(&self) -> usize {
         self.channels[0].len()
@@ -130,6 +140,15 @@ impl Editor {
         self.now.loop_range = range;
     }
 
+    /// The sound was saved with this loop.  What an older step was saved with is
+    /// no longer in the file.
+    pub fn mark_saved(&mut self, range: Option<Range<usize>>) {
+        for (_, state) in self.undo.iter_mut().chain(&mut self.redo) {
+            state.saved_loop = state.opened_loop.clone();
+        }
+        self.now.saved_loop = range;
+    }
+
     /// The step that [`Editor::undo`] takes back.
     pub fn undo_name(&self) -> Option<&'static str> {
         self.undo.last().map(|s| s.0)
@@ -212,20 +231,11 @@ impl Editor {
             return Ok(LoopChange::Kept);
         }
         let channels = self.now.channels.iter().map(|c| c[part.clone()].to_vec()).collect();
-        let (loop_range, change) = match &self.now.loop_range {
-            None => (None, LoopChange::Kept),
-            Some(old) => {
-                let (start, end) = (old.start.max(part.start), old.end.min(part.end));
-                if start >= end {
-                    (None, LoopChange::Removed)
-                } else {
-                    let change = if (start..end) == *old { LoopChange::Kept } else { LoopChange::Changed };
-                    (Some(start - part.start..end - part.start), change)
-                }
-            }
-        };
+        let (loop_range, change) = trimmed_loop(self.now.loop_range.as_ref(), &part);
+        let opened_loop = trimmed_loop(self.now.opened_loop.as_ref(), &part).0;
+        let saved_loop = trimmed_loop(self.now.saved_loop.as_ref(), &part).0;
         let selection = 0..part.len();
-        self.apply("Trim", State { channels: Arc::new(channels), rate: self.now.rate, loop_range, selection });
+        self.apply("Trim", State { channels: Arc::new(channels), rate: self.now.rate, loop_range, opened_loop, saved_loop, selection });
         Ok(change)
     }
 
@@ -254,8 +264,10 @@ impl Editor {
         self.check_len(part.len(), added)?;
         let channels = self.now.channels.iter().zip(&new).map(|(old, new)| [&old[..part.start], new, &old[part.end..]].concat()).collect();
         let (loop_range, change) = moved_loop(self.now.loop_range.as_ref(), &part, added);
+        let opened_loop = moved_loop(self.now.opened_loop.as_ref(), &part, added).0;
+        let saved_loop = moved_loop(self.now.saved_loop.as_ref(), &part, added).0;
         let selection = part.start..part.start + added;
-        self.apply(name, State { channels: Arc::new(channels), rate: self.now.rate, loop_range, selection });
+        self.apply(name, State { channels: Arc::new(channels), rate: self.now.rate, loop_range, opened_loop, saved_loop, selection });
         Ok(change)
     }
 }
@@ -263,6 +275,17 @@ impl Editor {
 fn middle(channels: &[Vec<i16>]) -> Vec<i16> {
     let count = channels.len() as i32;
     (0..channels[0].len()).map(|i| (channels.iter().map(|c| i32::from(c[i])).sum::<i32>() / count) as i16).collect()
+}
+
+/// Where a loop is when only `part` is kept.
+fn trimmed_loop(old: Option<&Range<usize>>, part: &Range<usize>) -> (Option<Range<usize>>, LoopChange) {
+    let Some(old) = old else { return (None, LoopChange::Kept) };
+    let (start, end) = (old.start.max(part.start), old.end.min(part.end));
+    if start >= end {
+        return (None, LoopChange::Removed);
+    }
+    let change = if (start..end) == *old { LoopChange::Kept } else { LoopChange::Changed };
+    (Some(start - part.start..end - part.start), change)
 }
 
 /// Where a loop is after `added` samples took the place of `part`.  What is put
