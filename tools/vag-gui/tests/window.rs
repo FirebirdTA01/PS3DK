@@ -1271,3 +1271,78 @@ fn a_mono_sound_has_no_button_for_mono() {
     let w = vag_window(dir.path());
     assert!(w.sees("Remove DC offset") && !w.sees("Stereo to mono") && !w.sees("Always the whole sound"));
 }
+
+#[test]
+fn the_sample_rate_has_its_own_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    let status = w.app.model.status.clone();
+    w.press("Change sample rate");
+    assert_eq!(w.app.model.status, status, "grey at the same rate");
+    w.app.model.new_rate = 11_025;
+    w.app.model.selection = 0..28;
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.sees("Tones above 5512 Hz get lost") && w.sees("The whole sound, whatever is selected"));
+    w.press("Change sample rate");
+    w.wait();
+    w.frame(vec![]);
+    let sound = w.app.model.sound.as_ref().unwrap();
+    assert_eq!((sound.rate, sound.len(), w.sees("get lost")), (11_025, 7000, false));
+}
+
+#[test]
+fn another_rate_warns_about_the_loop_before_the_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    let model = &mut w.app.model;
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "280".into(), "14000".into());
+    for (rate, text) in [(22_050, ""), (11_025, "The loop 280 to 14000 becomes 140 to 7000, exactly the same place"), (24_000, "The loop 280 to 14000 becomes 308 to 15232, the nearest blocks"), (1000, "The loop 280 to 14000 becomes 0 to 616")] {
+        w.app.model.new_rate = rate;
+        w.frame(vec![]);
+        w.frame(vec![]);
+        assert_eq!((w.sees("The loop 280"), w.sees(text)), (!text.is_empty(), true), "{rate}");
+        assert_eq!(w.sees("the join can click"), [24_000, 1000].contains(&rate), "{rate}");
+    }
+    (w.app.model.loop_start, w.app.model.loop_end) = ("280".into(), "308".into());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.sees("The loop 280 to 308 would be shorter than one block, so it goes off"));
+}
+
+#[test]
+fn closing_while_the_rate_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = stereo(dir.path());
+    let mut w = Window::open(&path);
+    let start = |w: &mut Window| {
+        // The model takes the result only in a frame, so it still runs after this.
+        w.app.model.new_rate = 11_025;
+        w.app.model.change_rate();
+        assert!(w.app.model.is_converting());
+    };
+    start(&mut w);
+    // A file that is dropped is not opened, and there is no question about it.
+    let opened = w.app.model.opened;
+    w.app.model.open(&path);
+    assert_eq!(w.app.model.opened, opened);
+    w.wait();
+    assert!(!w.close() && w.sees("Close the window?"), "the new sound is in no file");
+    w.app.model.undo();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    // Nothing is lost but the change that is not there yet.
+    let mut w = Window::open(&path);
+    start(&mut w);
+    assert!(w.app.model.unsaved().is_none());
+    w.wait();
+    // With an edit the question is there while it runs, and after it.
+    let mut w = Window::open(&path);
+    w.app.model.selection = 100..300;
+    w.key(Key::Delete, Modifiers::NONE);
+    start(&mut w);
+    assert_eq!(w.app.model.unsaved(), Some("the edits"));
+    assert!(!w.close() && w.sees("Close the window?"));
+    w.wait();
+    assert!(w.sees("Close the window?") && !w.commands.contains(&ViewportCommand::Close));
+}

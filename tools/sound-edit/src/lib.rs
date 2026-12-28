@@ -7,12 +7,14 @@
 //! All channels always have the same length, and a change is made to all of them.
 
 mod effects;
+mod rate;
 
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
 pub use effects::{clips, level, longest_crossfade, loudest_volume, Done, Effect, PEAK_DB, VOLUME_DB};
+pub use rate::{rated_loop, Rated, RatedLoop, Rating};
 
 /// Samples of the opened sound that are still there, one after the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

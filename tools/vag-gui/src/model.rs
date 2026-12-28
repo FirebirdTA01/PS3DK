@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ps3dk_ui::wave::{snap, LoopEdge, Play};
-use sound_edit::{Clip, EditError, Editor, Effect, LoopChange, Piece, State, MAX_LEN};
+use sound_edit::{Clip, EditError, Editor, Effect, LoopChange, Piece, Rated, State, MAX_LEN};
 
 use crate::audio::{Output, Playing, Source};
 use crate::export::{check_wav, existing, output_paths, write_files, Existing};
@@ -21,6 +21,10 @@ const PEAK: f64 = -1.0;
 const SIZE: usize = vagconv::VAG_SAMPLES_PER_BLOCK;
 /// The device still plays its last buffers when the source has ended.
 const TAIL: Duration = Duration::from_millis(400);
+
+fn ten_ms(rate: u32) -> usize {
+    (rate as usize / 100).max(1)
+}
 
 fn samples((start, end): (u64, u64)) -> Range<usize> {
     start as usize..end as usize
@@ -160,6 +164,8 @@ pub struct Model {
     pub allow_clipping: bool,
     /// The samples of a crossfade at the loop join.
     pub crossfade: usize,
+    /// The rate that a click on "Change sample rate" gives the sound.
+    pub new_rate: u32,
     /// How many files were opened.
     pub opened: u64,
     whole_blocks: bool,
@@ -178,6 +184,8 @@ pub struct Model {
     runs: u64,
     encoded: Option<(Key, Encoded)>,
     job: Option<Job>,
+    /// The change of the sample rate that runs, and whether it may clip.
+    rating: Option<(Receiver<Rated>, bool)>,
 }
 
 impl Model {
@@ -201,6 +209,7 @@ impl Model {
             peak: PEAK,
             allow_clipping: false,
             crossfade: 1,
+            new_rate: 1,
             opened: 0,
             whole_blocks: true,
             editor: None,
@@ -214,13 +223,14 @@ impl Model {
             runs: 0,
             encoded: None,
             job: None,
+            rating: None,
         }
     }
 
     /// Open a file.  When it cannot be read, the sound that is open stays.
     pub fn open(&mut self, path: &Path) {
-        if self.is_exporting() {
-            return self.fail("still exporting; open the file when that is done".into());
+        if let Some(what) = self.working() {
+            return self.fail(format!("still {what}; open the file when that is done"));
         }
         let sound = match Sound::open(path) {
             Ok(sound) => sound,
@@ -255,8 +265,7 @@ impl Model {
         self.compared = RefCell::new(None);
         self.whole_blocks = true;
         (self.volume, self.peak, self.allow_clipping) = (0.0, PEAK, false);
-        // 10 ms.
-        self.crossfade = (sound.rate as usize / 100).max(1);
+        (self.crossfade, self.new_rate) = (ten_ms(sound.rate), sound.rate);
         self.editor = Some(Editor::new(State::new(sound.channels.clone(), sound.rate, range.map(samples))));
         self.status = (Level::Good, format!("Opened {}", path.display()));
         self.sound = Some(sound);
@@ -361,8 +370,8 @@ impl Model {
 
     /// `None` means that the sound is as before, and there is no step to undo.
     fn edit_or_not(&mut self, act: impl FnOnce(&mut Editor) -> Result<Option<(String, LoopChange)>, EditError>) {
-        if self.is_exporting() {
-            return self.fail("still exporting; change the sound when that is done".into());
+        if let Some(what) = self.working() {
+            return self.fail(format!("still {what}; change the sound when that is done"));
         }
         let range = match self.typed_loop() {
             Ok(range) => range,
@@ -394,7 +403,14 @@ impl Model {
         // must be encoded.
         sound.vag = self.original.as_ref().filter(|(old, _)| Arc::ptr_eq(old, &state.channels)).and_then(|(_, vag)| vag.clone());
         sound.channels = state.channels;
-        sound.rate = state.rate;
+        let old = std::mem::replace(&mut sound.rate, state.rate);
+        if old != state.rate {
+            self.new_rate = state.rate;
+            // A number that the user has set stays.
+            if self.crossfade == ten_ms(old) {
+                self.crossfade = ten_ms(state.rate);
+            }
+        }
         self.selection = state.selection;
         self.loop_on = state.loop_range.is_some();
         let range = state.loop_range.unwrap_or(0..last_loop_end(sound.len()) as usize);
@@ -585,6 +601,52 @@ impl Model {
         self.edit_or_not(|editor| Ok(editor.to_mono().map(|change| ("Stereo to mono".into(), change))));
     }
 
+    /// Give the whole sound the rate `new_rate`.
+    pub fn change_rate(&mut self) {
+        if let Some(what) = self.working() {
+            return self.fail(format!("still {what}; change the sound when that is done"));
+        }
+        if let Err(e) = self.typed_loop() {
+            return self.fail(e);
+        }
+        let Some(editor) = &self.editor else { return };
+        match editor.start_rate(self.new_rate) {
+            Ok(None) => self.status = (Level::Info, "Nothing changed".into()),
+            Ok(Some(rating)) => {
+                let (send, result) = mpsc::channel();
+                std::thread::spawn(move || drop(send.send(rating.run())));
+                // Nothing can be stopped by hand until it is done.
+                self.preview = None;
+                self.job = None;
+                self.rating = Some((result, self.allow_clipping));
+                self.status = (Level::Info, format!("Changing the sample rate to {} Hz...", self.new_rate));
+            }
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    fn finish_rate(&mut self, rated: Rated, may_clip: bool) {
+        self.edit_or_not(|editor| {
+            let (old, old_len, old_rate) = (editor.state().loop_range.clone(), editor.state().len(), editor.state().rate);
+            let Some(done) = editor.put_rated(rated, SIZE, may_clip)? else { return Ok(None) };
+            let (rate, len) = (editor.state().rate, editor.state().len());
+            let moved = old.map_or(String::new(), |old| {
+                let new = sound_edit::rated_loop(&old, old_len, old_rate, rate, SIZE);
+                let click = if new.exact { "" } else { ", the nearest blocks, so its join can click" };
+                new.range.map_or(String::new(), |r| format!(". The loop {} to {} became {} to {}{click}", old.start, old.end, r.start, r.end))
+            });
+            let cut = if done.clipped > 0 { format!(". {} samples were too loud and are cut off", done.clipped) } else { String::new() };
+            Ok(Some((format!("Sample rate {rate} Hz, {len} samples{cut}{moved}"), done.change)))
+        });
+    }
+
+    /// The loop, and what `new_rate` would do to it.
+    pub fn rated_loop(&self) -> Option<(Range<usize>, sound_edit::RatedLoop)> {
+        let (sound, range) = (self.sound.as_ref()?, self.typed_loop().ok()??);
+        let new = sound_edit::rated_loop(&range, sound.len(), sound.rate, self.new_rate, SIZE);
+        Some((range, new))
+    }
+
     /// The most samples that a crossfade at the join can have.  `None` without a
     /// valid loop.
     pub fn longest_crossfade(&self) -> Option<usize> {
@@ -620,8 +682,8 @@ impl Model {
     }
 
     fn go(&mut self, what: &str, step: fn(&mut Editor) -> Option<&'static str>) {
-        if self.is_exporting() {
-            return self.fail("still exporting; change the sound when that is done".into());
+        if let Some(what) = self.working() {
+            return self.fail(format!("still {what}; change the sound when that is done"));
         }
         let range = self.typed_loop();
         let Some(editor) = &mut self.editor else { return };
@@ -642,7 +704,7 @@ impl Model {
 
     /// Start with the selection or at the cursor, or stop what plays.
     pub fn play_or_stop(&mut self) {
-        if self.is_exporting() {
+        if self.is_working() {
             return;
         }
         if self.preview.is_some() || self.is_busy() {
@@ -695,7 +757,7 @@ impl Model {
     }
 
     pub fn play(&mut self, mode: Mode) {
-        if self.is_exporting() {
+        if self.is_working() {
             return;
         }
         // A new request takes the place of one that still waits for the encoder.
@@ -778,7 +840,25 @@ impl Model {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.is_converting()
+    }
+
+    /// Whether another sample rate is being made.
+    pub fn is_converting(&self) -> bool {
+        self.rating.is_some()
+    }
+
+    /// What must end before the sound can change, be played or be written.
+    fn working(&self) -> Option<&'static str> {
+        match () {
+            _ if self.is_exporting() => Some("exporting"),
+            _ if self.is_converting() => Some("changing the sample rate"),
+            _ => None,
+        }
+    }
+
+    pub fn is_working(&self) -> bool {
+        self.working().is_some()
     }
 
     pub fn is_exporting(&self) -> bool {
@@ -789,6 +869,9 @@ impl Model {
     pub fn export_blocked(&self) -> Option<String> {
         if self.is_exporting() {
             return Some("an export is running".into());
+        }
+        if self.is_converting() {
+            return Some("the sample rate is being changed".into());
         }
         let settings = match (self.format(), &self.sound) {
             // Before its bytes are put together: they can need as much memory again.
@@ -921,6 +1004,16 @@ impl Model {
     /// Take what the encoder and the sound device have done.  Call it for every
     /// frame of the window.
     pub fn poll(&mut self) {
+        if let Some((result, may_clip)) = &self.rating {
+            let (result, may_clip) = (result.try_recv(), *may_clip);
+            if !matches!(result, Err(TryRecvError::Empty)) {
+                self.rating = None;
+                match result {
+                    Ok(rated) => self.finish_rate(rated, may_clip),
+                    Err(_) => self.fail("the change of the sample rate stopped".into()),
+                }
+            }
+        }
         if let Some(job) = &self.job {
             let result = match job.result.try_recv() {
                 Err(TryRecvError::Empty) => None,

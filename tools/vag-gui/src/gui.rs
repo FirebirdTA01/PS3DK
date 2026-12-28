@@ -248,7 +248,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let selected = !self.model.selection.is_empty();
         ui.horizontal_wrapped(|ui| {
-            ui.add_enabled_ui(!self.model.is_exporting(), |ui| {
+            ui.add_enabled_ui(!self.model.is_working(), |ui| {
                 let button = |ui: &mut egui::Ui, on: bool, label: &str, keys: &str| {
                     ui.add_enabled(on, egui::Button::new(label)).on_hover_text(keys).clicked()
                 };
@@ -304,8 +304,8 @@ impl App {
 
     /// Open a file, or ask first when changes would be lost.
     fn open(&mut self, path: PathBuf) {
-        // During an export the model refuses, so there is nothing to ask.
-        if self.model.unsaved().is_some() && !self.model.is_exporting() {
+        // While it works the model refuses, so there is nothing to ask.
+        if self.model.unsaved().is_some() && !self.model.is_working() {
             self.ask = Some(Ask::Open(path));
         } else {
             self.model.open(&path);
@@ -527,7 +527,7 @@ impl App {
 
     fn effects_card(&mut self, ui: &mut egui::Ui) {
         ui::card(ui, |ui| {
-            ui.add_enabled_ui(!self.model.is_exporting(), |ui| {
+            ui.add_enabled_ui(!self.model.is_working(), |ui| {
                 ui::section_label(ui, "Effects");
                 let selected = self.model.selection.len();
                 let on = if selected == 0 { "On the whole sound".to_owned() } else { format!("On {selected} selected samples") };
@@ -556,6 +556,28 @@ impl App {
                         }
                         ui.label("Always the whole sound");
                     });
+                }
+                let rate = self.model.sound.as_ref().map_or(0, |sound| sound.rate);
+                ui.horizontal_wrapped(|ui| {
+                    let button = ui.add_enabled(self.model.new_rate != rate, egui::Button::new("Change sample rate"));
+                    if button.on_hover_text("The same sound with more or fewer samples").clicked() {
+                        self.model.change_rate();
+                    }
+                    let field = egui::DragValue::new(&mut self.model.new_rate).range(1000..=192_000).speed(10.0).suffix(" Hz");
+                    ui.add(field.update_while_editing(false));
+                    ui.label("The whole sound, whatever is selected");
+                });
+                if let Some((old, moved)) = self.model.rated_loop().filter(|_| self.model.new_rate != rate) {
+                    let (tone, text) = match moved.range {
+                        None => (ui::Tone::Warning, format!("The loop {} to {} would be shorter than one block, so it goes off.", old.start, old.end)),
+                        Some(r) if moved.exact => (ui::Tone::Neutral, format!("The loop {} to {} becomes {} to {}, exactly the same place.", old.start, old.end, r.start, r.end)),
+                        Some(r) => (ui::Tone::Warning, format!("The loop {} to {} becomes {} to {}, the nearest blocks. It no longer fits its wave exactly, so the join can click.", old.start, old.end, r.start, r.end)),
+                    };
+                    ui::field_message(ui, tone, &text);
+                }
+                if self.model.new_rate < rate {
+                    let text = format!("Tones above {} Hz get lost.", self.model.new_rate / 2);
+                    ui::field_message(ui, ui::Tone::Neutral, &text);
                 }
                 let decibels = |ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>| {
                     let field = egui::DragValue::new(value).range(range).speed(0.1).fixed_decimals(1).suffix(" dB");
@@ -634,6 +656,10 @@ impl App {
         let len = self.model.sound.as_ref().map_or(0, |s| s.len());
         let wav = self.model.format() == Format::Wav;
         ui::card(ui, |ui| {
+            // A half typed loop would throw the new sound away.
+            if self.model.is_converting() {
+                ui.disable();
+            }
             ui::card_header(ui, "Loop", Some("In samples; both ends are multiples of 28, one block."), |_| {});
             ui.horizontal(|ui| {
                 ui::toggle(ui, &mut self.model.loop_on);
@@ -662,7 +688,7 @@ impl App {
             }
             let Some(most) = self.model.longest_crossfade() else { return };
             ui.horizontal_wrapped(|ui| {
-                let ready = !self.model.is_exporting() && self.model.crossfade <= most;
+                let ready = !self.model.is_working() && self.model.crossfade <= most;
                 let button = ui.add_enabled(ready, egui::Button::new("Crossfade the join"));
                 if button.on_hover_text("Mixes the last samples of the loop with as many before its start. The start and end numbers of the loop stay").clicked() {
                     self.model.crossfade_loop();
@@ -691,7 +717,7 @@ impl App {
             });
             ui::field_message(ui, ui::Tone::Neutral, subtitle);
             let loops = matches!(self.model.loop_range(), Ok(Some(_)));
-            ui.add_enabled_ui(!self.model.is_exporting(), |ui| {
+            ui.add_enabled_ui(!self.model.is_working(), |ui| {
                 ui.horizontal(|ui| {
                     let selection = if self.model.selection.is_empty() { "Play from cursor" } else { "Play selection" };
                     let modes = [

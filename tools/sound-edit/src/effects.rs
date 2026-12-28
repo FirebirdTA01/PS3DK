@@ -223,7 +223,7 @@ pub fn longest_crossfade(range: &Range<usize>) -> usize {
 }
 
 /// The places in `part` that hold samples of the opened sound, changed or not.
-fn opened(now: &State, part: &Range<usize>) -> Vec<Range<usize>> {
+pub(crate) fn opened(now: &State, part: &Range<usize>) -> Vec<Range<usize>> {
     let pieces = now.pieces.iter().filter_map(|p| p.within(part.clone())).map(|p| p.at..p.at + p.len);
     joined(pieces.chain(now.treated.iter().filter_map(|r| common(r, part))).collect())
 }
@@ -241,7 +241,7 @@ fn common(a: &Range<usize>, b: &Range<usize>) -> Option<Range<usize>> {
     (!both.is_empty()).then_some(both)
 }
 
-fn joined(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+pub(crate) fn joined(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     ranges.sort_by_key(|r| r.start);
     let mut new: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
     for range in ranges {
