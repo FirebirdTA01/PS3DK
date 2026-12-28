@@ -130,6 +130,12 @@ ACCEPTED = [
     ("vp", "struct S{float4 o:POSITION;float4 p:TEXCOORD0;float4 q:TEXCOORD1;};S main(float4 z:POSITION){S r;r.o=z;r.p=z;r.q=z+1;return r;}"),
     ("fp", "struct S{float4 p:COLOR0;float4 q:COLOR1;};S main(float4 z:TEXCOORD0){S r;r.p=z;r.q=z+1;return r;}"),
 ]
+NESTED = [
+    "struct I { float4 t; }; struct S { I n; }; "
+    "float4 main(float4 z : TEXCOORD0, out S a, out S b) : COLOR { a.n.t = z; b.n.t = z + 1; return z; }",
+    "struct I { float4 t; }; struct S { I n; }; "
+    "void main(float4 z : TEXCOORD0, out float4 c : COLOR, out S a, out S b) { b.n.t = z; a.n.t = z + 1; c = z; }",
+]
 TYPES = [("float4", 4), ("half4", 4), ("float3", 3), ("float2", 2)]
 
 
@@ -141,6 +147,16 @@ def records(blob):
         if blob[p[4]:blob.index(b"\0", p[4])] == b"a":
             return p[1], p[8], p[10]
     return None
+
+
+def slots(blob):
+    """(name, resource) of the members of a and b."""
+    count, start = struct.unpack_from(">2I", blob, 12)
+    for i in range(count):
+        p = struct.unpack_from(">12I", blob, start + 48 * i)
+        name = blob[p[4]:blob.index(b"\0", p[4])].decode()
+        if name[:2] in ("a.", "b."):
+            yield name, p[1]
 
 
 def main():
@@ -191,6 +207,18 @@ def main():
                         print(f"FAIL {stage} {semantic} {vtype} {name}: {problem}", file=sys.stderr)
                     else:
                         passed += 1
+        # Two parameters of one struct type, its inner struct without a semantic: two slots.
+        for source in NESTED:
+            cg.write_text(source + "\n", encoding="ascii")
+            out.unlink(missing_ok=True)
+            r = subprocess.run([sys.argv[1], "-p", "sce_fp_rsx", "--emit-container", str(out), str(cg)],
+                               capture_output=True, text=True, timeout=30)
+            got = sorted(slots(out.read_bytes())) if r.returncode == 0 and out.is_file() else r.stderr.strip()[:160]
+            if got == [("a.n.t", 0xac6), ("b.n.t", 0xac7)]:
+                passed += 1
+            else:
+                failed += 1
+                print(f"FAIL fp {source}: {got}")
         for stage, source, text in REFUSED + [(s, c, None) for s, c in ACCEPTED]:
             cg.write_text(source, encoding="ascii")
             out.unlink(missing_ok=True)

@@ -2031,7 +2031,14 @@ void IRBuilder::bindImplicitOutputs(FunctionDecl* decl)
                 {
                     const std::string path = prefix + field.name;
                     if (!field.semantic.isEmpty()) continue;
-                    if (const auto* inner = getStructFields(field.type.get())) members(*inner, path + ".");
+                    if (getStructFields(field.type.get()))
+                    {
+                        // The copy of the outer struct still shares its inner
+                        // types: `out S a, out S b` had one slot for a.n.t and b.n.t.
+                        auto own = std::make_shared<TypeNode>(*field.type);
+                        const_cast<StructField&>(field).type = own;
+                        members(*getStructFields(own.get()), path + ".");
+                    }
                     else if (isWritten(param.get(), path))
                     {
                         // Each declaration owns its copy of the struct's fields,
