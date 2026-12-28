@@ -28,7 +28,7 @@ TAIL = 'float4 r=float4(p,q,q,p)*a+b*p;r=r*b+a*q;return r;}'
 
 # name: (the two operations, do they join; None: they may)
 # A pair that needs two registers without a copy reads the input a and the
-# result c.
+# result c, or the two results u and v.
 CASES = {
     'product': ('float p=a.x*b.x;float q=a.y*b.y;', True),
     'product of one input': ('float p=a.x*a.z;float q=a.y*a.w;', True),
@@ -44,8 +44,8 @@ CASES = {
     'product and sum': ('float p=a.x*b.x+a.z;float q=a.y*b.y+a.w;', True),
     'largest': ('float p=max(a.x,b.x);float q=max(a.y,b.y);', True),
     'smallest': ('float p=min(a.x,b.x);float q=min(a.y,b.y);', True),
-    'largest of an input and a result': ('float4 c=a+a;float p=max(a.x,c.x);float q=max(a.y,c.y);', True),
-    'smallest of an input and a result': ('float4 c=a+a;float p=min(a.x,c.x);float q=min(a.y,c.y);', True),
+    'largest of two results': ('float2 u=a.xy*a.zw;float2 v=a.xy+a.zw;float p=max(u.x,v.x);float q=max(u.y,v.y);', True),
+    'smallest of two results': ('float2 u=a.xy*a.zw;float2 v=a.xy+a.zw;float p=min(u.x,v.x);float q=min(u.y,v.y);', True),
     'comparison': ('float p=(float)(a.x<b.x);float q=(float)(a.y<b.y);', True),
     'half': ('half p=(half)a.x*(half)b.x;half q=(half)a.y*(half)b.y;', True),
     # Copies: the same operation, MOV, on one lane each of one input.
@@ -55,8 +55,8 @@ CASES = {
     # With a NaN on one side the result of MAX and MIN can depend on the order.
     # (Two lanes of one input in both operands would be no such pair: there
     # each operand names the same register either way, and the pair joins.)
-    'largest, operands the other way round': ('float4 c=a+a;float p=max(a.x,c.x);float q=max(c.y,a.y);', False),
-    'smallest, operands the other way round': ('float4 c=a+a;float p=min(a.x,c.x);float q=min(c.y,a.y);', False),
+    'largest, operands the other way round': ('float2 u=a.xy*a.zw;float2 v=a.xy+a.zw;float p=max(u.x,v.x);float q=max(v.y,u.y);', False),
+    'smallest, operands the other way round': ('float2 u=a.xy*a.zw;float2 v=a.xy+a.zw;float p=min(u.x,v.x);float q=min(v.y,u.y);', False),
     # A sign belongs to the whole source, not to one lane of it.
     'one factor negated': ('float p=-a.x*a.z;float q=a.y*a.w;', False),
     'one factor as absolute value': ('float p=abs(a.x)*a.z;float q=a.y*a.w;', False),
