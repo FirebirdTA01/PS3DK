@@ -1,0 +1,196 @@
+// The join round of removeFragmentCopies on programs made by hand: a later
+// write to the lane of an earlier one takes a free lane of the same register
+// and joins it.  Which register and lane a value gets is the allocator's
+// choice, so no source program can ask for the cases below.
+//
+//     MOV R2.x, b.x;  MUL R2.y, a.x, R2.x;  MOV R2.x, b.y;  MUL R2.z, a.y, R2.x
+//
+// is the pair as the compiler writes it for a.x*b.x and a.y*b.y.
+#include "nv40_fp_reassign.h"
+#include "nvfx_shader.h"
+
+#include <array>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace nv40;
+using namespace nv40::detail;
+
+namespace
+{
+enum { MOV = 0x01, MUL = 0x02, ADD = 0x03 };
+const int X = 1, Y = 2, Z = 4, W = 8, A = 4, B = 5;   // lanes; the inputs a (TEX0) and b (TEX1)
+
+// "x" is xxxx, "xyzw" each lane, a shorter name repeats its last lane.
+uint32_t lanes(const std::string& s)
+{
+    uint32_t v = 0;
+    for (size_t l = 0; l < 4; ++l) {
+        const char c = l < s.size() ? s[l] : s.back();
+        v |= static_cast<uint32_t>(c == 'x' ? 0 : c == 'y' ? 1 : c == 'z' ? 2 : 3) << (2 * l);
+    }
+    return v << NVFX_FP_REG_SWZ_X_SHIFT;
+}
+uint32_t r(int reg, const char* s) { return NVFX_FP_REG_TYPE_TEMP | (static_cast<uint32_t>(reg) << NVFX_FP_REG_SRC_SHIFT) | lanes(s); }
+uint32_t h(int reg, const char* s) { return r(reg, s) | NVFX_FP_REG_SRC_HALF; }
+uint32_t in(const char* s) { return NVFX_FP_REG_TYPE_INPUT | lanes(s); }
+
+struct Program
+{
+    std::vector<uint32_t> words;     // as the hardware reads them
+    // One instruction; `input` is the input its sources of type input read.
+    void add(int op, bool half, int reg, int mask, int input, uint32_t s0, uint32_t s1 = r(0, "xyzw"))
+    {
+        words.push_back((static_cast<uint32_t>(op) << NVFX_FP_OP_OPCODE_SHIFT) | (static_cast<uint32_t>(reg) << NVFX_FP_OP_OUT_REG_SHIFT) |
+                        (half ? static_cast<uint32_t>(NVFX_FP_OP_OUT_REG_HALF) : 0u) |
+                        (static_cast<uint32_t>(mask) << NVFX_FP_OP_OUTMASK_SHIFT) |
+                        (static_cast<uint32_t>(input) << NVFX_FP_OP_INPUT_SRC_SHIFT));
+        words.push_back(s0 | (static_cast<uint32_t>(NVFX_FP_OP_COND_TR) << NVFX_FP_OP_COND_SHIFT) | (0xE4u << NVFX_FP_OP_COND_SWZ_X_SHIFT));
+        words.push_back(s1);
+        words.push_back(r(0, "xyzw"));
+    }
+    // LOOP over the instructions up to the one that will be number `end`.
+    void loop(int end)
+    {
+        words.push_back((0x03u << NVFX_FP_OP_OPCODE_SHIFT) | static_cast<uint32_t>(NV40_FP_OP_OUT_NONE));
+        words.push_back((static_cast<uint32_t>(NVFX_FP_OP_COND_TR) << NVFX_FP_OP_COND_SHIFT) | (0xE4u << NVFX_FP_OP_COND_SWZ_X_SHIFT));
+        words.push_back((1u << 31) | (2u << NV40_FP_OP_LOOP_COUNT_SHIFT));
+        words.push_back(static_cast<uint32_t>(end) * 4);
+    }
+    void leave()    // BRK
+    {
+        words.push_back(static_cast<uint32_t>(NV40_FP_OP_OUT_NONE));
+        words.push_back((static_cast<uint32_t>(NVFX_FP_OP_COND_TR) << NVFX_FP_OP_COND_SHIFT) | (0xE4u << NVFX_FP_OP_COND_SWZ_X_SHIFT));
+        words.push_back(1u << 31);
+        words.push_back(0);
+    }
+};
+uint32_t swapHalves(uint32_t w) { return (w >> 16) | (w << 16); }
+
+int failures = 0;
+struct Result { bool changed = false; int removed = 0; std::vector<uint32_t> words; };
+Result run(Program p, int move)
+{
+    p.words[p.words.size() - 4] |= NVFX_FP_OP_PROGRAM_END;
+    std::vector<uint32_t> disk;
+    for (uint32_t w : p.words) disk.push_back(swapHalves(w));
+    FpAttributes attrs;
+    attrs.registerCount = 4;
+    attrs.outputRegisters.push_back({0, false, 0xF});
+    setenv("RSX_FP_JOIN_MOVE", move ? "1" : "0", 1);
+    Result out;
+    if (const auto r = removeFragmentCopies(disk, attrs, false, 2)) {    // 2: the join round alone
+        out.changed = true;
+        out.removed = r->removed;
+        for (uint32_t w : r->words) out.words.push_back(swapHalves(w));
+    }
+    return out;
+}
+void stays(const char* name, const Program& p)
+{
+    const Result with = run(p, 1);
+    const bool ok = !with.changed;
+    std::cout << (ok ? "ok   " : "FAIL ") << name << ": stays" << (ok ? "" : " (it was changed)") << '\n';
+    failures += !ok;
+}
+int maskOf(uint32_t w) { return (w >> NVFX_FP_OP_OUTMASK_SHIFT) & 0xF; }
+int laneOf(uint32_t src, int l) { return (src >> (NVFX_FP_REG_SWZ_X_SHIFT + 2 * l)) & 3; }
+
+// The pair in register `reg`; the last instruction makes the colour of both results.
+Program pair(int reg)
+{
+    Program p;
+    p.add(MOV, false, reg, X, B, in("x"));
+    p.add(MUL, false, reg, Y, A, in("x"), r(reg, "x"));
+    p.add(MOV, false, reg, X, B, in("y"));
+    p.add(MUL, false, reg, Z, A, in("y"), r(reg, "x"));
+    p.add(MOV, false, 0, X | Y | Z | W, 0, r(reg, "yzzy"));
+    return p;
+}
+}  // namespace
+
+int main()
+{
+    // 1: lane z of R2 is free from the first copy to the reader of the second.
+    {
+        const Result off = run(pair(2), 0), on = run(pair(2), 1);
+        bool ok = !off.changed && on.changed && on.removed == 2 && on.words.size() == 12;
+        if (ok) {
+            const uint32_t* mov = &on.words[0];
+            const uint32_t* mul = &on.words[4];
+            const uint32_t* last = &on.words[8];
+            ok = maskOf(mov[0]) == (X | Z) && laneOf(mov[1], 0) == 0 && laneOf(mov[1], 2) == 1 &&      // MOV R2.xz, b.x?y?
+                 maskOf(mul[0]) == (Y | Z) && laneOf(mul[1], 1) == 0 && laneOf(mul[1], 2) == 1 &&      // MUL R2.yz, a.?xy?,
+                 laneOf(mul[2], 1) == 0 && laneOf(mul[2], 2) == 2 &&                                   //            R2.?xz?
+                 last[1] == pair(2).words[17];                                                         // the reader of both, unchanged
+        }
+        std::cout << (ok ? "ok   " : "FAIL ") << "1 a lane is free over the whole life of the second copy: joins, and not without the move\n";
+        failures += !ok;
+    }
+    // 2: lane w is written inside that life, y and z hold other values.
+    {
+        Program p;
+        p.add(ADD, false, 2, Z, A, in("z"), in("z"));
+        p.add(MOV, false, 2, X, B, in("x"));
+        p.add(MUL, false, 2, Y, A, in("x"), r(2, "x"));
+        p.add(MOV, false, 2, X, B, in("y"));
+        p.add(MUL, false, 2, W, A, in("w"), in("w"));
+        p.add(MUL, false, 3, X, A, in("y"), r(2, "x"));
+        p.add(ADD, false, 0, X | Y | Z | W, 0, r(2, "yzwy"), r(3, "x"));
+        stays("2 the only lane left is written inside that life", p);
+    }
+    // 2b: every other lane holds a value that is read later.
+    {
+        Program p;
+        p.add(MOV, false, 2, Z | W, A, in("xyzw"));
+        p.add(MOV, false, 2, X, B, in("x"));
+        p.add(MUL, false, 2, Y, A, in("x"), r(2, "x"));
+        p.add(MOV, false, 2, X, B, in("y"));
+        p.add(MUL, false, 3, X, A, in("y"), r(2, "x"));
+        p.add(ADD, false, 0, X | Y | Z | W, 0, r(2, "yzwy"), r(3, "x"));
+        stays("2b every other lane holds another value", p);
+    }
+    // 3: the second copy is read again at the top of the next pass of a loop.
+    {
+        Program p;
+        p.add(MOV, false, 2, X, B, in("z"));
+        p.loop(7);
+        p.add(ADD, false, 3, Y, A, in("z"), r(2, "x"));
+        p.add(MOV, false, 2, X, B, in("x"));
+        p.add(MUL, false, 2, Y, A, in("x"), r(2, "x"));
+        p.add(MOV, false, 2, X, B, in("y"));
+        p.add(MUL, false, 3, X, A, in("y"), r(2, "x"));
+        p.add(ADD, false, 0, X | Y | Z | W, 0, r(2, "y"), r(3, "xyxy"));
+        stays("3 the second copy is read again through a loop, beside another write", p);
+    }
+    // 3b: its reader stands behind a loop that a BRK can leave.
+    {
+        Program p;
+        p.loop(5);
+        p.add(MOV, false, 2, X, B, in("x"));
+        p.add(MUL, false, 2, Y, A, in("x"), r(2, "x"));
+        p.add(MOV, false, 2, X, B, in("y"));
+        p.leave();
+        p.add(MUL, false, 3, X, A, in("y"), r(2, "x"));
+        p.add(ADD, false, 0, X | Y | Z | W, 0, r(2, "y"), r(3, "x"));
+        stays("3b the reader stands behind the end of a loop with a BRK", p);
+    }
+    // 4: the free lanes z and w of R2 are the storage of H5, which holds a value.
+    {
+        Program p;
+        p.add(MOV, true, 5, X | Z, A, in("xyzw"));
+        p.add(MOV, false, 2, X, B, in("x"));
+        p.add(MUL, false, 2, Y, A, in("x"), r(2, "x"));
+        p.add(MOV, false, 2, X, B, in("y"));
+        p.add(MUL, false, 3, X, A, in("y"), r(2, "x"));
+        p.add(ADD, false, 3, Y, 0, r(2, "y"), h(5, "x"));
+        p.add(ADD, false, 0, X | Y | Z | W, 0, r(3, "xyxy"), h(5, "z"));
+        stays("4 the other lanes are the storage of a half register that holds a value", p);
+    }
+    // 5: the same pair in the register of the colour.
+    stays("5 the register holds an output", pair(0));
+    std::cout << "fp-join-move-unit: 7 programs, " << failures << " failures\n";
+    return failures ? 1 : 0;
+}

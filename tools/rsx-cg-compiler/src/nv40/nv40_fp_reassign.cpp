@@ -65,6 +65,7 @@
 #include "nvfx_shader.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -825,6 +826,9 @@ public:
             out.removed += removed;
             idle = 0;
         }
+        if (std::getenv("RSX_FP_JOIN_MOVE_REPORT") != nullptr && (lanesMoved_ || noFreeLane_))
+            std::fprintf(stderr, "join-move: first round %d moved to a free lane, %d found none; all rounds %d moved\n",
+                         lanesMovedFirst_, noFreeLane_, lanesMoved_);
         if (out.removed == 0 || !analyse()) return std::nullopt;
         int count = 2;
         for (const Instr& in : code_) {
@@ -1034,6 +1038,86 @@ private:
     // order of the operands is no part of any test below: they ask which
     // registers are read and written, not in which operand.
     // For the tests: RSX_FP_JOIN_SWAP=0 leaves the exchange out.
+    //
+    // `MOV R2.x, b.x; MUL R2.y, a.x, R2.x; MOV R2.x, b.y; MUL R2.z, a.y, R2.x`:
+    // the two copies write the SAME lane one after the other, because the lane
+    // was given back in between.  The later one then takes another lane of
+    // that register and joins the earlier one (`MOV R2.xw, b.xyyy`), and its
+    // readers read that lane; in a later round the two MULs are an ordinary
+    // pair.  The lane must be free from the earlier instruction to the last
+    // reader of the later one's value (laneFreeFor), and that value must be
+    // known to the end (valueLife): all its readers in the same straight piece,
+    // each seeing this write alone, and no output.  No register is added: the
+    // lane is one of a register the program has.  A register that holds an
+    // output is left alone.
+    // For the tests: RSX_FP_JOIN_MOVE=0 leaves this out;
+    // RSX_FP_JOIN_MOVE_REPORT prints how often it was done and how often no
+    // lane was free.
+    //
+    // The instructions that read what `b` wrote into cell `x`, and the last of
+    // them.  False when that value is an output, is needed outside the straight
+    // piece that begins at or before `a` (through a branch or a loop), is read
+    // together with another write, or has no reader.  A reader in front of `b`
+    // that a loop leads back to always has a second write, since its first
+    // pass does not come from `b`.
+    bool valueLife(int a, int b, int x, const std::vector<int>& from, int& last, std::vector<int>& readers) const
+    {
+        const int n = static_cast<int>(code_.size());
+        last = b;
+        for (int p = 0; p <= n; ++p) {
+            if (!live_[static_cast<size_t>(p)][static_cast<size_t>(x)]) continue;
+            const auto& w = writesAt(p, x);
+            if (!std::binary_search(w.begin(), w.end(), b)) continue;
+            if (p == n || from[static_cast<size_t>(p)] > a || w.size() != 1) return false;
+            last = std::max(last, p);
+        }
+        readers.clear();
+        // A reader behind another write to the cell reads that one.
+        for (int k = b + 1; k <= last; ++k) {
+            const auto& w = writesAt(k, x);
+            if (!std::binary_search(w.begin(), w.end(), b)) continue;
+            for (const auto& need : code_[static_cast<size_t>(k)].reads)
+                if (std::binary_search(need.begin(), need.end(), x)) { readers.push_back(k); break; }
+        }
+        return !readers.empty();
+    }
+    // The cell and the other view of the same bits: H2r and H2r+1 lie in Rr.
+    static std::vector<int> sameStorage(int c)
+    {
+        std::vector<int> r{c};
+        if (cellHalf(c)) r.push_back(cellAround(cellReg(c), c % 4));
+        else for (int inside : cellsInside(cellReg(c), c % 4))
+            if (inside >= 0) r.push_back(inside);
+        return r;
+    }
+    // Cell `y` and what shares its bits hold nothing that is needed after `a`,
+    // and nothing writes them from there to `last`.
+    bool laneFreeFor(int a, int last, int y) const
+    {
+        const std::vector<int> cells = sameStorage(y);
+        for (int c : cells)
+            for (int p = a + 1; p <= last; ++p)
+                if (live_[static_cast<size_t>(p)][static_cast<size_t>(c)]) return false;
+        for (int k = a + 1; k < last; ++k) {
+            const Instr& K = code_[static_cast<size_t>(k)];
+            if (!K.writes) continue;
+            for (int l = 0; l < 4; ++l)
+                if ((K.mask & (1 << l)) && std::find(cells.begin(), cells.end(), cellOf(K.half, K.reg, l)) != cells.end())
+                    return false;
+        }
+        return true;
+    }
+    bool holdsOutput(bool half, int reg) const
+    {
+        const int full = half ? reg / 2 : reg;
+        for (const FpOutputRegister& o : attrs_.outputRegisters)
+            if ((o.half ? o.reg / 2 : o.reg) == full) return true;
+        return false;
+    }
+    // For the report.  A write that finds no lane is met again in every round,
+    // so it is counted in the first one only, beside those moved in that round.
+    int lanesMoved_ = 0, lanesMovedFirst_ = 0, noFreeLane_ = 0;
+    bool firstJoinRound_ = true;
     static bool eitherWayRound(uint32_t op)
     {
         return op == 0x02 || op == 0x03 || op == 0x04 || op == 0x0E || op == 0x0F;   // MUL ADD MAD SNE SEQ
@@ -1069,6 +1153,8 @@ private:
         };
         const char* swapSetting = std::getenv("RSX_FP_JOIN_SWAP");
         const bool swap = !(swapSetting && swapSetting[0] == '0');
+        const char* moveSetting = std::getenv("RSX_FP_JOIN_MOVE");
+        const bool move = !(moveSetting && moveSetting[0] == '0');
         int removed = 0;
         for (int a = 0; a < n; ++a) {
             const Instr& A = code_[a];
@@ -1088,7 +1174,13 @@ private:
                 // Between the two no test changes.
                 if (A.conditional && (words_[code_[b - 1].word] & NVFX_FP_OP_COND_WRITE_ENABLE)) break;
                 if (B.op == 0x3D || B.op == 0x3E) break;
-                if (changed[b] || !B.writes || B.op != A.op || B.reg != A.reg || B.half != A.half || (B.mask & mask)) continue;
+                if (changed[b] || !B.writes || B.op != A.op || B.reg != A.reg || B.half != A.half) continue;
+                // A write to a lane that the earlier one writes: only one lane,
+                // which may move to a free one.
+                const bool sameLane = (B.mask & mask) != 0;
+                if (sameLane && (!move || (B.mask & (B.mask - 1)) || A.conditional || B.conditional ||
+                                 holdsOutput(B.half, B.reg)))
+                    continue;
                 const uint32_t* bw = &words_[B.word];
                 if ((aw[0] ^ bw[0]) & ~(maskBits | NVFX_FP_OP_PROGRAM_END)) continue;
                 // The sources of the later one, as they are or exchanged.
@@ -1108,7 +1200,26 @@ private:
                     for (int c : B.reads[s]) ok = ok && reach_[b][c] == reach_[a][c];
                 Bits between = none;
                 for (int p = a + 1; p <= b; ++p) setBit(between, p);
-                for (int l = 0; l < 4 && ok; ++l) {
+                // The lane the later one writes, and the lane it is to write.
+                int was = -1, to = -1, last = b;
+                std::vector<int> readers;
+                if (sameLane && ok) {
+                    while (!(B.mask & (1 << ++was))) {}
+                    ok = valueLife(a, b, cellOf(B.half, B.reg, was), from, last, readers);
+                    for (int k : readers) ok = ok && !changed[k];
+                    if (ok) {
+                        for (int p = b + 1; p <= last; ++p) setBit(between, p);
+                        for (int l = 0; l < 4 && to < 0; ++l) {
+                            if (mask & (1 << l)) continue;
+                            const int y = cellOf(B.half, B.reg, l);
+                            bool open = laneFreeFor(a, last, y);
+                            for (int c : sameStorage(y)) open = open && !meets(claimed[c], between);
+                            if (open) to = l;
+                        }
+                        if (to < 0) { noFreeLane_ += firstJoinRound_; ok = false; }
+                    }
+                }
+                for (int l = 0; l < 4 && ok && !sameLane; ++l) {
                     if (!(B.mask & (1 << l))) continue;
                     const int cell = cellOf(B.half, B.reg, l);
                     for (int c : shared(cell)) {
@@ -1124,13 +1235,15 @@ private:
                         }
                     }
                 }
-                for (int k = a + 1; k < b && ok; ++k) {
+                for (int k = a + 1; k < b && ok && !sameLane; ++k) {
                     const Instr& K = code_[k];
                     if (!K.writes) continue;
                     if (K.half == B.half) ok = K.reg != B.reg || !(K.mask & B.mask);
                     else ok = K.half ? K.reg / 2 != B.reg : B.reg / 2 != K.reg;
                 }
                 if (!ok) continue;
+                // The lanes the earlier one gets.
+                const int added = sameLane ? 1 << to : B.mask;
                 // The constants of both in one block.
                 std::array<uint32_t, 3> src{{aw[1], aw[2], aw[3]}};
                 Block both;
@@ -1139,10 +1252,10 @@ private:
                     const bool fixed = isConstant(bs[static_cast<size_t>(s)]) && uniform < 0;
                     int first = -1;
                     for (int l = 0; l < 4 && ok; ++l) {
-                        if (!((mask | B.mask) & (1 << l))) continue;
-                        const Instr& I = (B.mask & (1 << l)) ? B : A;
+                        if (!((mask | added) & (1 << l))) continue;
+                        const Instr& I = (added & (1 << l)) ? B : A;
                         const uint32_t from_ = &I == &B ? bs[static_cast<size_t>(s)] : words_[I.word + 1 + static_cast<size_t>(s)];
-                        int lane = swizzleOf(from_, l);
+                        int lane = swizzleOf(from_, &I == &B && sameLane ? was : l);
                         if (fixed) {
                             uint32_t v = words_[I.word + 4 + static_cast<size_t>(lane)];
                             if (from_ & kAbsBit[static_cast<size_t>(s)]) v &= 0x7FFFFFFFu;
@@ -1156,7 +1269,7 @@ private:
                     if (!fixed || !ok) continue;
                     src[static_cast<size_t>(s)] &= ~signs;
                     for (int l = 0; l < 4; ++l)
-                        if (!((mask | B.mask) & (1 << l))) setSwizzle(src[static_cast<size_t>(s)], l, first);
+                        if (!((mask | added) & (1 << l))) setSwizzle(src[static_cast<size_t>(s)], l, first);
                 }
                 if (!ok) continue;
                 for (int s = 0; s < 3; ++s) aw[s + 1] = src[static_cast<size_t>(s)];
@@ -1168,15 +1281,30 @@ private:
                         }
                 if (hasBlock(A) && uniform < 0)
                     for (int l = 0; l < 4; ++l) words_[A.word + 4 + static_cast<size_t>(l)] = both.value[static_cast<size_t>(l)];
-                mask |= B.mask;
+                mask |= added;
                 aw[0] = (aw[0] & ~maskBits) | (static_cast<uint32_t>(mask) << NVFX_FP_OP_OUTMASK_SHIFT);
                 for (int l = 0; l < 4; ++l)
-                    if (B.mask & (1 << l))
+                    if (added & (1 << l))
                         for (int c : shared(cellOf(B.half, B.reg, l))) merge(claimed[c], between);
+                // The readers of the moved value read its new lane.  Each of
+                // them sees this write alone in that lane (valueLife), so every
+                // lane `was` of the register in its sources is this value.
+                for (int k : readers) {
+                    for (int q = 0; q < 3; ++q) {
+                        const auto& need = code_[k].reads[static_cast<size_t>(q)];
+                        if (!std::binary_search(need.begin(), need.end(), cellOf(B.half, B.reg, was))) continue;
+                        uint32_t& word = words_[code_[k].word + 1 + static_cast<size_t>(q)];
+                        for (int l = 0; l < 4; ++l)
+                            if (swizzleOf(word, l) == was) setSwizzle(word, l, to);
+                    }
+                    changed[k] = 1;
+                }
+                if (sameLane) { ++lanesMoved_; lanesMovedFirst_ += firstJoinRound_; }
                 gone_[b] = changed[a] = changed[b] = 1;
                 ++removed;
             }
         }
+        firstJoinRound_ = false;
         return removed;
     }
     static constexpr int kJoinReach = 256;

@@ -255,6 +255,13 @@ add_executable(source-encoder-refusal-test EXCLUDE_FROM_ALL
 )
 target_include_directories(source-encoder-refusal-test PRIVATE ${SRC_DIR})
 
+# The join round of the fragment copy step on programs made by hand.
+add_executable(fp-join-move-unit-test EXCLUDE_FROM_ALL
+    tests/fp_join_move_unit_test.cpp
+    ${NV40_DIR}/nv40_fp_reassign.cpp
+)
+target_include_directories(fp-join-move-unit-test PRIVATE ${SRC_DIR} ${NV40_DIR} ${CG_FRONTEND_DIR}/ir)
+
 target_include_directories(rsxcg2elf PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}    # generated version.h
 )
