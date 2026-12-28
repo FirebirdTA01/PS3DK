@@ -692,8 +692,7 @@ ContainerResult emitFragmentContainerImpl(
         // semantic-string offset, matching the established compiler.
         d.semantic  = p.inferredSemantic
                         ? std::string{}
-                        : (!p.bracketText.empty() ? p.semanticName + "[" + std::to_string(std::stoi(p.bracketText, nullptr, 0)) + "]"
-                                                   : (p.rawSemanticName.empty() ? p.semanticName : p.rawSemanticName));
+                        : (p.rawSemanticName.empty() ? p.semanticName : p.rawSemanticName);
         d.type      = cgTypeForIRType(p.type);
         if (p.storage == StorageQualifier::Out &&
             isFpDepthOutput(toUpper(p.semanticName), p.semanticIndex))
@@ -710,8 +709,7 @@ ContainerResult emitFragmentContainerImpl(
         {
             const int unit = samplerLayout.unit(p.valueId);
             d.res = unit < 0 ? kCgUndefined : kCgTexUnit0 + unit;
-            if (p.explicitRegisterBank == 'S' || toUpper(p.semanticName) == "C" || p.explicitRegisterBank == 'C')
-                d.semantic = rsx_cg::samplerRecordSemantic(p);
+            if (!p.inferredSemantic) d.semantic = rsx_cg::samplerRecordSemantic(p);
             d.isShared  = rsx_cg::samplerRecordShared(p, samplerLayout.used.count(p.valueId) != 0);
             d.var       = kCgUniform;
             d.direction = kCgIn;

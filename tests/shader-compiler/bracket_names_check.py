@@ -52,7 +52,7 @@ def run(compiler, work, number, row):
 def main(compiler):
     lines = Path(__file__).with_name('bracket-names.txt').read_text().splitlines()
     rows = [tuple(f.strip() for f in line.split('|')) for line in lines if line and line[0] != '#']
-    if len(rows) < 540:
+    if len(rows) < 900:
         raise SystemExit(f'FAIL: only {len(rows)} rows in the table')
     with tempfile.TemporaryDirectory(prefix='ps3dk-bracket-names-') as temp, ThreadPoolExecutor(min(2, os.cpu_count() or 1)) as pool:
         results = list(pool.map(lambda job: run(compiler, Path(temp), *job), enumerate(rows)))

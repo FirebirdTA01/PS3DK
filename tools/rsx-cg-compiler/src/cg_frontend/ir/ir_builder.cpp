@@ -107,6 +107,7 @@ void carrySamplerFieldBinding(IRGlobal& member, const StructField& field)
     if (!field.type || !field.type->isSampler() || field.semantic.isEmpty()) return;
     member.semanticName = field.semantic.name;
     member.rawSemanticName = field.semantic.rawName;
+    member.bracketText = field.semantic.bracket;
     member.semanticIndex = field.semantic.index;
     if (field.semantic.hasExplicitRegister())
     {
@@ -2211,6 +2212,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 member.semanticIndex = param->semantic.index;
             }
             member.rawSemanticName = raw;
+            member.bracketText = param->semantic.bracket;
         };
         // A UNIFORM STRUCT ENTRY PARAMETER is a set of uniforms, one per
         // member, named `param.member` and sharing the parameter's paramno
@@ -2292,6 +2294,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                         {
                             member.semanticName = field.semantic.name;
                             member.rawSemanticName = field.semantic.rawName;
+                            member.bracketText = field.semantic.bracket;
                             member.semanticIndex = field.semantic.index;
                             if (field.semantic.hasExplicitRegister())
                             {
@@ -2358,6 +2361,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                     {
                         member.semanticName = field.semantic.name;
                         member.rawSemanticName = field.semantic.rawName;
+                        member.bracketText = field.semantic.bracket;
                         member.semanticIndex = field.semantic.index;
                         if (field.semantic.hasExplicitRegister())
                         {

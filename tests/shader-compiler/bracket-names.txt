@@ -1,6 +1,7 @@
 # Measured with the established compiler; bracket_names_check.py explains the fields.
 # The vertex unit has four texture units, so a sampler on C009 or C[010] that is
-# used in a vertex program is refused here on purpose.
+# used in a vertex program is refused here on purpose; the same for a C name
+# above unit 15 in a fragment program.
 # Arrays of matrices are refused in every fragment program so far, with any name.
 fp | sampler2D s:TEXUNIT2 | tex2D(s, z.xy) | s:802,ffffffff,TEXUNIT2,10
 fp | sampler2D s:TEXUNIT2 | 1 | s:802,ffffffff,TEXUNIT2,00
@@ -553,3 +554,369 @@ vp | float4 u:NORMAL | u | u:882,1d3,NORMAL,10
 vp | float4 u:NORMAL | 1 | u:cb8,ffffffff,NORMAL,00
 vp | float4x4 u:NORMAL | u[1] | u:882,100,NORMAL,10 u[0]:882,100,NORMAL,10 u[1]:882,101,NORMAL,10 u[2]:882,102,NORMAL,10 u[3]:882,103,NORMAL,10
 vp | float4 u[2]:NORMAL | u[1] | u[0]:cb8,ffffffff,NORMAL,00 u[1]:882,1d3,NORMAL,10
+# Parameters of main, small letters, unused samplers beside an array.
+fp | sampler2D s:foo1[010] | 1 | s:cb8,ffffffff,FOO1[8],00
+fp | in sampler2D s:foo1[010] | 1 | s:cb8,ffffffff,FOO1[8],00
+fp | in uniform sampler2D s:foo1[010] | 1 | s:cb8,ffffffff,FOO1[8],00
+fp | sampler2D s:foo1[010] | tex2D(s, z.xy) | s:800,ffffffff,FOO1[8],10
+fp | in sampler2D s:foo1[010] | tex2D(s, z.xy) | s:800,ffffffff,FOO1[8],10
+fp | sampler2D s:foo1[010]; uniform sampler2D spare[2] | 1 | s:cb8,ffffffff,FOO1[8],00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:foo1[010]; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:cb8,ffffffff,FOO1[8],00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:foo1[010]; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:cb8,ffffffff,FOO1[8],00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | sampler2D s:texunit01 | 1 | s:801,ffffffff,TEXUNIT01,00
+fp | in sampler2D s:texunit01 | 1 | s:801,ffffffff,TEXUNIT01,00
+fp | in uniform sampler2D s:texunit01 | 1 | s:801,ffffffff,TEXUNIT01,00
+fp | sampler2D s:texunit01 | tex2D(s, z.xy) | s:801,ffffffff,TEXUNIT01,10
+fp | in sampler2D s:texunit01 | tex2D(s, z.xy) | s:801,ffffffff,TEXUNIT01,10
+fp | sampler2D s:texunit01; uniform sampler2D spare[2] | 1 | s:801,ffffffff,TEXUNIT01,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:texunit01; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:801,ffffffff,TEXUNIT01,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:texunit01; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:801,ffffffff,TEXUNIT01,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | sampler2D s:c1[2] | 1 | s:cb8,ffffffff,C1[2],00
+fp | in sampler2D s:c1[2] | 1 | s:cb8,ffffffff,C1[2],00
+fp | in uniform sampler2D s:c1[2] | 1 | s:cb8,ffffffff,C1[2],00
+fp | sampler2D s:c1[2] | tex2D(s, z.xy) | s:800,ffffffff,C1[2],11
+fp | in sampler2D s:c1[2] | tex2D(s, z.xy) | s:800,ffffffff,C1[2],11
+fp | sampler2D s:c1[2]; uniform sampler2D spare[2] | 1 | s:cb8,ffffffff,C1[2],00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:c1[2]; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:cb8,ffffffff,C1[2],00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:c1[2]; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:cb8,ffffffff,C1[2],00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | sampler2D s:texcoord1 | 1 | s:cb8,ffffffff,TEXCOORD1,00
+fp | in sampler2D s:texcoord1 | 1 | s:cb8,ffffffff,TEXCOORD1,00
+fp | in uniform sampler2D s:texcoord1 | 1 | s:cb8,ffffffff,TEXCOORD1,00
+fp | sampler2D s:texcoord1 | tex2D(s, z.xy) | s:800,ffffffff,TEXCOORD1,10
+fp | in sampler2D s:texcoord1 | tex2D(s, z.xy) | s:800,ffffffff,TEXCOORD1,10
+fp | sampler2D s:texcoord1; uniform sampler2D spare[2] | 1 | s:cb8,ffffffff,TEXCOORD1,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:texcoord1; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:cb8,ffffffff,TEXCOORD1,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:texcoord1; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:cb8,ffffffff,TEXCOORD1,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | sampler2D s:TexUnit2 | 1 | s:802,ffffffff,TEXUNIT2,00
+fp | in sampler2D s:TexUnit2 | 1 | s:802,ffffffff,TEXUNIT2,00
+fp | in uniform sampler2D s:TexUnit2 | 1 | s:802,ffffffff,TEXUNIT2,00
+fp | sampler2D s:TexUnit2 | tex2D(s, z.xy) | s:802,ffffffff,TEXUNIT2,10
+fp | in sampler2D s:TexUnit2 | tex2D(s, z.xy) | s:802,ffffffff,TEXUNIT2,10
+fp | sampler2D s:TexUnit2; uniform sampler2D spare[2] | 1 | s:802,ffffffff,TEXUNIT2,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:TexUnit2; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:802,ffffffff,TEXUNIT2,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:TexUnit2; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:802,ffffffff,TEXUNIT2,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | sampler2D s:foo | 1 | s:cb8,ffffffff,FOO,00
+fp | in sampler2D s:foo | 1 | s:cb8,ffffffff,FOO,00
+fp | in uniform sampler2D s:foo | 1 | s:cb8,ffffffff,FOO,00
+fp | sampler2D s:foo | tex2D(s, z.xy) | s:800,ffffffff,FOO,10
+fp | in sampler2D s:foo | tex2D(s, z.xy) | s:800,ffffffff,FOO,10
+fp | sampler2D s:foo; uniform sampler2D spare[2] | 1 | s:cb8,ffffffff,FOO,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:foo; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:cb8,ffffffff,FOO,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:foo; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:cb8,ffffffff,FOO,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | sampler2D s:c009 | 1 | s:809,ffffffff,C009,00
+fp | in sampler2D s:c009 | 1 | s:809,ffffffff,C009,00
+fp | in uniform sampler2D s:c009 | 1 | s:809,ffffffff,C009,00
+fp | sampler2D s:c009 | tex2D(s, z.xy) | s:809,ffffffff,C009,11
+fp | in sampler2D s:c009 | tex2D(s, z.xy) | s:809,ffffffff,C009,11
+fp | sampler2D s:c009; uniform sampler2D spare[2] | 1 | s:809,ffffffff,C009,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:c009; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:809,ffffffff,C009,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:c009; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:809,ffffffff,C009,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | sampler2D s:c[010] | 1 | s:808,ffffffff,C[8],00
+fp | in sampler2D s:c[010] | 1 | s:808,ffffffff,C[8],00
+fp | in uniform sampler2D s:c[010] | 1 | s:808,ffffffff,C[8],00
+fp | sampler2D s:c[010] | tex2D(s, z.xy) | s:808,ffffffff,C[8],10
+fp | in sampler2D s:c[010] | tex2D(s, z.xy) | s:808,ffffffff,C[8],10
+fp | sampler2D s:c[010]; uniform sampler2D spare[2] | 1 | s:808,ffffffff,C[8],00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:c[010]; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:808,ffffffff,C[8],00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:c[010]; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:808,ffffffff,C[8],00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | sampler2D s:C17 | 1 | s:811,ffffffff,C17,00
+fp | in sampler2D s:C17 | 1 | s:811,ffffffff,C17,00
+fp | in uniform sampler2D s:C17 | 1 | s:811,ffffffff,C17,00
+fp | sampler2D s:C17 | tex2D(s, z.xy) | refused
+fp | in sampler2D s:C17 | tex2D(s, z.xy) | refused
+fp | sampler2D s:C17; uniform sampler2D spare[2] | 1 | s:811,ffffffff,C17,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:C17; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:811,ffffffff,C17,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:C17; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:811,ffffffff,C17,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | sampler2D s:C300 | 1 | s:92c,ffffffff,C300,00
+fp | in sampler2D s:C300 | 1 | s:92c,ffffffff,C300,00
+fp | in uniform sampler2D s:C300 | 1 | s:92c,ffffffff,C300,00
+fp | sampler2D s:C300 | tex2D(s, z.xy) | refused
+fp | in sampler2D s:C300 | tex2D(s, z.xy) | refused
+fp | sampler2D s:C300; uniform sampler2D spare[2] | 1 | s:92c,ffffffff,C300,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:C300; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:92c,ffffffff,C300,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:C300; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:92c,ffffffff,C300,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | sampler2D s:C1000 | 1 | s:be8,ffffffff,C1000,00
+fp | in sampler2D s:C1000 | 1 | s:be8,ffffffff,C1000,00
+fp | in uniform sampler2D s:C1000 | 1 | s:be8,ffffffff,C1000,00
+fp | sampler2D s:C1000 | tex2D(s, z.xy) | refused
+fp | in sampler2D s:C1000 | tex2D(s, z.xy) | refused
+fp | sampler2D s:C1000; uniform sampler2D spare[2] | 1 | s:be8,ffffffff,C1000,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:C1000; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:be8,ffffffff,C1000,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:C1000; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:be8,ffffffff,C1000,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | sampler2D s:TEXUNIT15 | 1 | s:80f,ffffffff,TEXUNIT15,00
+fp | in sampler2D s:TEXUNIT15 | 1 | s:80f,ffffffff,TEXUNIT15,00
+fp | in uniform sampler2D s:TEXUNIT15 | 1 | s:80f,ffffffff,TEXUNIT15,00
+fp | sampler2D s:TEXUNIT15; uniform sampler2D spare[2] | 1 | s:80f,ffffffff,TEXUNIT15,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+fp | sampler2D s:TEXUNIT15; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:80f,ffffffff,TEXUNIT15,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+fp | sampler2D s:TEXUNIT15; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:80f,ffffffff,TEXUNIT15,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+fp | in uniform float4 u:foo1[010] | u | u:cb8,ffffffff,FOO1[8],10
+fp | in uniform float4 u:foo1[010] | 1 | u:cb8,ffffffff,FOO1[8],00
+fp | float4 u:foo1[010] | u | u:cb8,ffffffff,FOO1[8],10
+fp | in uniform float4x4 u:foo1[010] | u[1] | u:cb8,ffffffff,FOO1[8],10 u[0]:cb8,ffffffff,FOO1[8],10 u[1]:cb8,ffffffff,FOO1[8],10 u[2]:cb8,ffffffff,FOO1[8],10 u[3]:cb8,ffffffff,FOO1[8],10
+fp | in uniform float4x4 u:foo1[010] | 1 | u:cb8,ffffffff,FOO1[8],00 u[0]:cb8,ffffffff,FOO1[8],00 u[1]:cb8,ffffffff,FOO1[8],00 u[2]:cb8,ffffffff,FOO1[8],00 u[3]:cb8,ffffffff,FOO1[8],00
+fp | float4x4 u:foo1[010] | u[1] | u:cb8,ffffffff,FOO1[8],10 u[0]:cb8,ffffffff,FOO1[8],10 u[1]:cb8,ffffffff,FOO1[8],10 u[2]:cb8,ffffffff,FOO1[8],10 u[3]:cb8,ffffffff,FOO1[8],10
+fp | in uniform float4 u[2]:foo1[010] | u[1] | u[0]:cb8,ffffffff,FOO1[8],00 u[1]:cb8,ffffffff,FOO1[8],10
+fp | in uniform float4 u[2]:foo1[010] | 1 | u[0]:cb8,ffffffff,FOO1[8],00 u[1]:cb8,ffffffff,FOO1[8],00
+fp | float4 u[2]:foo1[010] | u[1] | u[0]:cb8,ffffffff,FOO1[8],00 u[1]:cb8,ffffffff,FOO1[8],10
+fp | in uniform float4 u:foo | u | u:cb8,ffffffff,FOO,10
+fp | in uniform float4 u:foo | 1 | u:cb8,ffffffff,FOO,00
+fp | float4 u:foo | u | u:cb8,ffffffff,FOO,10
+fp | in uniform float4x4 u:foo | u[1] | u:cb8,ffffffff,FOO,10 u[0]:cb8,ffffffff,FOO,10 u[1]:cb8,ffffffff,FOO,10 u[2]:cb8,ffffffff,FOO,10 u[3]:cb8,ffffffff,FOO,10
+fp | in uniform float4x4 u:foo | 1 | u:cb8,ffffffff,FOO,00 u[0]:cb8,ffffffff,FOO,00 u[1]:cb8,ffffffff,FOO,00 u[2]:cb8,ffffffff,FOO,00 u[3]:cb8,ffffffff,FOO,00
+fp | float4x4 u:foo | u[1] | u:cb8,ffffffff,FOO,10 u[0]:cb8,ffffffff,FOO,10 u[1]:cb8,ffffffff,FOO,10 u[2]:cb8,ffffffff,FOO,10 u[3]:cb8,ffffffff,FOO,10
+fp | in uniform float4 u[2]:foo | u[1] | u[0]:cb8,ffffffff,FOO,00 u[1]:cb8,ffffffff,FOO,10
+fp | in uniform float4 u[2]:foo | 1 | u[0]:cb8,ffffffff,FOO,00 u[1]:cb8,ffffffff,FOO,00
+fp | float4 u[2]:foo | u[1] | u[0]:cb8,ffffffff,FOO,00 u[1]:cb8,ffffffff,FOO,10
+fp | in uniform float4 u:c1[2] | u | u:882,ffffffff,C1[2],11
+fp | in uniform float4 u:c1[2] | 1 | u:cb8,ffffffff,C1[2],00
+fp | float4 u:c1[2] | u | u:882,ffffffff,C1[2],11
+fp | in uniform float4x4 u:c1[2] | u[1] | u:cb8,ffffffff,C1[2],11 u[0]:882,0,C1[2],11 u[1]:882,1,C1[2],11 u[2]:882,2,C1[2],11 u[3]:882,3,C1[2],11
+fp | in uniform float4x4 u:c1[2] | 1 | u:cb8,ffffffff,C1[2],00 u[0]:cb8,ffffffff,C1[2],00 u[1]:cb8,ffffffff,C1[2],00 u[2]:cb8,ffffffff,C1[2],00 u[3]:cb8,ffffffff,C1[2],00
+fp | float4x4 u:c1[2] | u[1] | u:cb8,ffffffff,C1[2],11 u[0]:882,0,C1[2],11 u[1]:882,1,C1[2],11 u[2]:882,2,C1[2],11 u[3]:882,3,C1[2],11
+fp | in uniform float4 u[2]:c1[2] | u[1] | u[0]:cb8,ffffffff,C1[2],00 u[1]:882,ffffffff,C1[2],11
+fp | in uniform float4 u[2]:c1[2] | 1 | u[0]:cb8,ffffffff,C1[2],00 u[1]:cb8,ffffffff,C1[2],00
+fp | float4 u[2]:c1[2] | u[1] | u[0]:cb8,ffffffff,C1[2],00 u[1]:882,ffffffff,C1[2],11
+fp | in uniform float4 u:c5 | u | u:882,5,C5,11
+fp | in uniform float4 u:c5 | 1 | u:cb8,ffffffff,C5,00
+fp | float4 u:c5 | u | u:882,5,C5,11
+fp | in uniform float4x4 u:c5 | u[1] | u:cb8,ffffffff,C5,11 u[0]:882,5,C5,11 u[1]:882,6,C5,11 u[2]:882,7,C5,11 u[3]:882,8,C5,11
+fp | in uniform float4x4 u:c5 | 1 | u:cb8,ffffffff,C5,00 u[0]:cb8,ffffffff,C5,00 u[1]:cb8,ffffffff,C5,00 u[2]:cb8,ffffffff,C5,00 u[3]:cb8,ffffffff,C5,00
+fp | float4x4 u:c5 | u[1] | u:cb8,ffffffff,C5,11 u[0]:882,5,C5,11 u[1]:882,6,C5,11 u[2]:882,7,C5,11 u[3]:882,8,C5,11
+fp | in uniform float4 u[2]:c5 | u[1] | u[0]:cb8,ffffffff,C5,00 u[1]:882,6,C5,11
+fp | in uniform float4 u[2]:c5 | 1 | u[0]:cb8,ffffffff,C5,00 u[1]:cb8,ffffffff,C5,00
+fp | float4 u[2]:c5 | u[1] | u[0]:cb8,ffffffff,C5,00 u[1]:882,6,C5,11
+fp | in uniform float4 u:c[5] | u | u:cb8,ffffffff,C[5],10
+fp | in uniform float4 u:c[5] | 1 | u:cb8,ffffffff,C[5],00
+fp | in uniform float4x4 u:c[5] | u[1] | u:cb8,ffffffff,C[5],10 u[0]:cb8,ffffffff,C[5],10 u[1]:cb8,ffffffff,C[5],10 u[2]:cb8,ffffffff,C[5],10 u[3]:cb8,ffffffff,C[5],10
+fp | in uniform float4x4 u:c[5] | 1 | u:cb8,ffffffff,C[5],00 u[0]:cb8,ffffffff,C[5],00 u[1]:cb8,ffffffff,C[5],00 u[2]:cb8,ffffffff,C[5],00 u[3]:cb8,ffffffff,C[5],00
+fp | in uniform float4 u[2]:c[5] | u[1] | u[0]:cb8,ffffffff,C[5],00 u[1]:cb8,ffffffff,C[5],10
+fp | in uniform float4 u[2]:c[5] | 1 | u[0]:cb8,ffffffff,C[5],00 u[1]:cb8,ffffffff,C[5],00
+fp | in uniform float4 u:c | u | u:cb8,ffffffff,C,10
+fp | in uniform float4 u:c | 1 | u:cb8,ffffffff,C,00
+fp | float4 u:c | u | u:cb8,ffffffff,C,10
+fp | in uniform float4x4 u:c | u[1] | u:cb8,ffffffff,C,10 u[0]:cb8,ffffffff,C,10 u[1]:cb8,ffffffff,C,10 u[2]:cb8,ffffffff,C,10 u[3]:cb8,ffffffff,C,10
+fp | in uniform float4x4 u:c | 1 | u:cb8,ffffffff,C,00 u[0]:cb8,ffffffff,C,00 u[1]:cb8,ffffffff,C,00 u[2]:cb8,ffffffff,C,00 u[3]:cb8,ffffffff,C,00
+fp | float4x4 u:c | u[1] | u:cb8,ffffffff,C,10 u[0]:cb8,ffffffff,C,10 u[1]:cb8,ffffffff,C,10 u[2]:cb8,ffffffff,C,10 u[3]:cb8,ffffffff,C,10
+fp | in uniform float4 u[2]:c | u[1] | u[0]:cb8,ffffffff,C,00 u[1]:cb8,ffffffff,C,10
+fp | in uniform float4 u[2]:c | 1 | u[0]:cb8,ffffffff,C,00 u[1]:cb8,ffffffff,C,00
+fp | float4 u[2]:c | u[1] | u[0]:cb8,ffffffff,C,00 u[1]:cb8,ffffffff,C,10
+fp | in uniform float4 u:c009 | u | u:882,9,C009,11
+fp | in uniform float4 u:c009 | 1 | u:cb8,ffffffff,C009,00
+fp | float4 u:c009 | u | u:882,9,C009,11
+fp | in uniform float4x4 u:c009 | u[1] | u:cb8,ffffffff,C009,11 u[0]:882,9,C009,11 u[1]:882,a,C009,11 u[2]:882,b,C009,11 u[3]:882,c,C009,11
+fp | in uniform float4x4 u:c009 | 1 | u:cb8,ffffffff,C009,00 u[0]:cb8,ffffffff,C009,00 u[1]:cb8,ffffffff,C009,00 u[2]:cb8,ffffffff,C009,00 u[3]:cb8,ffffffff,C009,00
+fp | float4x4 u:c009 | u[1] | u:cb8,ffffffff,C009,11 u[0]:882,9,C009,11 u[1]:882,a,C009,11 u[2]:882,b,C009,11 u[3]:882,c,C009,11
+fp | in uniform float4 u[2]:c009 | u[1] | u[0]:cb8,ffffffff,C009,00 u[1]:882,a,C009,11
+fp | in uniform float4 u[2]:c009 | 1 | u[0]:cb8,ffffffff,C009,00 u[1]:cb8,ffffffff,C009,00
+fp | float4 u[2]:c009 | u[1] | u[0]:cb8,ffffffff,C009,00 u[1]:882,a,C009,11
+fp | in uniform float4 u:WorldViewProjection | u | u:cb8,ffffffff,WORLDVIEWPROJECTION,10
+fp | in uniform float4 u:WorldViewProjection | 1 | u:cb8,ffffffff,WORLDVIEWPROJECTION,00
+fp | in uniform float4x4 u:WorldViewProjection | u[1] | u:cb8,ffffffff,WORLDVIEWPROJECTION,10 u[0]:cb8,ffffffff,WORLDVIEWPROJECTION,10 u[1]:cb8,ffffffff,WORLDVIEWPROJECTION,10 u[2]:cb8,ffffffff,WORLDVIEWPROJECTION,10 u[3]:cb8,ffffffff,WORLDVIEWPROJECTION,10
+fp | in uniform float4x4 u:WorldViewProjection | 1 | u:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[0]:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[1]:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[2]:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[3]:cb8,ffffffff,WORLDVIEWPROJECTION,00
+fp | in uniform float4 u[2]:WorldViewProjection | u[1] | u[0]:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[1]:cb8,ffffffff,WORLDVIEWPROJECTION,10
+fp | in uniform float4 u[2]:WorldViewProjection | 1 | u[0]:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[1]:cb8,ffffffff,WORLDVIEWPROJECTION,00
+fp | in uniform float4 u:texcoord1 | u | u:cb8,ffffffff,TEXCOORD1,10
+fp | in uniform float4 u:texcoord1 | 1 | u:cb8,ffffffff,TEXCOORD1,00
+fp | float4 u:texcoord1 | u | u:cb8,ffffffff,TEXCOORD1,10
+fp | in uniform float4x4 u:texcoord1 | u[1] | u:cb8,ffffffff,TEXCOORD1,10 u[0]:cb8,ffffffff,TEXCOORD1,10 u[1]:cb8,ffffffff,TEXCOORD1,10 u[2]:cb8,ffffffff,TEXCOORD1,10 u[3]:cb8,ffffffff,TEXCOORD1,10
+fp | in uniform float4x4 u:texcoord1 | 1 | u:cb8,ffffffff,TEXCOORD1,00 u[0]:cb8,ffffffff,TEXCOORD1,00 u[1]:cb8,ffffffff,TEXCOORD1,00 u[2]:cb8,ffffffff,TEXCOORD1,00 u[3]:cb8,ffffffff,TEXCOORD1,00
+fp | float4x4 u:texcoord1 | u[1] | u:cb8,ffffffff,TEXCOORD1,10 u[0]:cb8,ffffffff,TEXCOORD1,10 u[1]:cb8,ffffffff,TEXCOORD1,10 u[2]:cb8,ffffffff,TEXCOORD1,10 u[3]:cb8,ffffffff,TEXCOORD1,10
+fp | in uniform float4 u[2]:texcoord1 | u[1] | u[0]:cb8,ffffffff,TEXCOORD1,00 u[1]:cb8,ffffffff,TEXCOORD1,10
+fp | in uniform float4 u[2]:texcoord1 | 1 | u[0]:cb8,ffffffff,TEXCOORD1,00 u[1]:cb8,ffffffff,TEXCOORD1,00
+fp | float4 u[2]:texcoord1 | u[1] | u[0]:cb8,ffffffff,TEXCOORD1,00 u[1]:cb8,ffffffff,TEXCOORD1,10
+fp | in uniform float4 u:TEXCOORD[01] | u | u:cb8,ffffffff,TEXCOORD[1],10
+fp | in uniform float4 u:TEXCOORD[01] | 1 | u:cb8,ffffffff,TEXCOORD[1],00
+fp | float4 u:TEXCOORD[01] | u | u:cb8,ffffffff,TEXCOORD[1],10
+fp | in uniform float4x4 u:TEXCOORD[01] | u[1] | u:cb8,ffffffff,TEXCOORD[1],10 u[0]:cb8,ffffffff,TEXCOORD[1],10 u[1]:cb8,ffffffff,TEXCOORD[1],10 u[2]:cb8,ffffffff,TEXCOORD[1],10 u[3]:cb8,ffffffff,TEXCOORD[1],10
+fp | in uniform float4x4 u:TEXCOORD[01] | 1 | u:cb8,ffffffff,TEXCOORD[1],00 u[0]:cb8,ffffffff,TEXCOORD[1],00 u[1]:cb8,ffffffff,TEXCOORD[1],00 u[2]:cb8,ffffffff,TEXCOORD[1],00 u[3]:cb8,ffffffff,TEXCOORD[1],00
+fp | float4x4 u:TEXCOORD[01] | u[1] | u:cb8,ffffffff,TEXCOORD[1],10 u[0]:cb8,ffffffff,TEXCOORD[1],10 u[1]:cb8,ffffffff,TEXCOORD[1],10 u[2]:cb8,ffffffff,TEXCOORD[1],10 u[3]:cb8,ffffffff,TEXCOORD[1],10
+fp | in uniform float4 u[2]:TEXCOORD[01] | u[1] | u[0]:cb8,ffffffff,TEXCOORD[1],00 u[1]:cb8,ffffffff,TEXCOORD[1],10
+fp | in uniform float4 u[2]:TEXCOORD[01] | 1 | u[0]:cb8,ffffffff,TEXCOORD[1],00 u[1]:cb8,ffffffff,TEXCOORD[1],00
+fp | float4 u[2]:TEXCOORD[01] | u[1] | u[0]:cb8,ffffffff,TEXCOORD[1],00 u[1]:cb8,ffffffff,TEXCOORD[1],10
+fp | in uniform float4 u:register(c5) | u | u:882,5,C5,11
+fp | in uniform float4 u:register(c5) | 1 | u:cb8,ffffffff,C5,00
+fp | float4 u:register(c5) | u | u:882,5,C5,11
+fp | in uniform float4x4 u:register(c5) | u[1] | u:cb8,ffffffff,C5,11 u[0]:882,5,C5,11 u[1]:882,6,C5,11 u[2]:882,7,C5,11 u[3]:882,8,C5,11
+fp | in uniform float4x4 u:register(c5) | 1 | u:cb8,ffffffff,C5,00 u[0]:cb8,ffffffff,C5,00 u[1]:cb8,ffffffff,C5,00 u[2]:cb8,ffffffff,C5,00 u[3]:cb8,ffffffff,C5,00
+fp | float4x4 u:register(c5) | u[1] | u:cb8,ffffffff,C5,11 u[0]:882,5,C5,11 u[1]:882,6,C5,11 u[2]:882,7,C5,11 u[3]:882,8,C5,11
+fp | in uniform float4 u[2]:register(c5) | u[1] | u[0]:cb8,ffffffff,C5,00 u[1]:882,6,C5,11
+fp | in uniform float4 u[2]:register(c5) | 1 | u[0]:cb8,ffffffff,C5,00 u[1]:cb8,ffffffff,C5,00
+fp | float4 u[2]:register(c5) | u[1] | u[0]:cb8,ffffffff,C5,00 u[1]:882,6,C5,11
+vp | sampler2D s:foo1[010] | 1 | s:cb8,ffffffff,FOO1[8],00
+vp | in sampler2D s:foo1[010] | 1 | s:cb8,ffffffff,FOO1[8],00
+vp | in uniform sampler2D s:foo1[010] | 1 | s:cb8,ffffffff,FOO1[8],00
+vp | sampler2D s:foo1[010] | tex2D(s, z.xy) | s:800,ffffffff,FOO1[8],10
+vp | in sampler2D s:foo1[010] | tex2D(s, z.xy) | s:800,ffffffff,FOO1[8],10
+vp | sampler2D s:foo1[010]; uniform sampler2D spare[2] | 1 | s:cb8,ffffffff,FOO1[8],00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:foo1[010]; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:cb8,ffffffff,FOO1[8],00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:foo1[010]; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:cb8,ffffffff,FOO1[8],00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | sampler2D s:texunit01 | 1 | s:801,ffffffff,TEXUNIT01,00
+vp | in sampler2D s:texunit01 | 1 | s:801,ffffffff,TEXUNIT01,00
+vp | in uniform sampler2D s:texunit01 | 1 | s:801,ffffffff,TEXUNIT01,00
+vp | sampler2D s:texunit01 | tex2D(s, z.xy) | s:801,ffffffff,TEXUNIT01,10
+vp | in sampler2D s:texunit01 | tex2D(s, z.xy) | s:801,ffffffff,TEXUNIT01,10
+vp | sampler2D s:texunit01; uniform sampler2D spare[2] | 1 | s:801,ffffffff,TEXUNIT01,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:texunit01; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:801,ffffffff,TEXUNIT01,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:texunit01; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:801,ffffffff,TEXUNIT01,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | sampler2D s:c1[2] | 1 | s:cb8,ffffffff,C1[2],00
+vp | in sampler2D s:c1[2] | 1 | s:cb8,ffffffff,C1[2],00
+vp | in uniform sampler2D s:c1[2] | 1 | s:cb8,ffffffff,C1[2],00
+vp | sampler2D s:c1[2] | tex2D(s, z.xy) | s:800,ffffffff,C1[2],11
+vp | in sampler2D s:c1[2] | tex2D(s, z.xy) | s:800,ffffffff,C1[2],11
+vp | sampler2D s:c1[2]; uniform sampler2D spare[2] | 1 | s:cb8,ffffffff,C1[2],00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:c1[2]; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:cb8,ffffffff,C1[2],00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:c1[2]; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:cb8,ffffffff,C1[2],00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | sampler2D s:texcoord1 | 1 | s:cb8,ffffffff,TEXCOORD1,00
+vp | in sampler2D s:texcoord1 | 1 | s:cb8,ffffffff,TEXCOORD1,00
+vp | in uniform sampler2D s:texcoord1 | 1 | s:cb8,ffffffff,TEXCOORD1,00
+vp | sampler2D s:texcoord1 | tex2D(s, z.xy) | s:800,ffffffff,TEXCOORD1,10
+vp | in sampler2D s:texcoord1 | tex2D(s, z.xy) | s:800,ffffffff,TEXCOORD1,10
+vp | sampler2D s:texcoord1; uniform sampler2D spare[2] | 1 | s:cb8,ffffffff,TEXCOORD1,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:texcoord1; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:cb8,ffffffff,TEXCOORD1,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:texcoord1; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:cb8,ffffffff,TEXCOORD1,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | sampler2D s:TexUnit2 | 1 | s:802,ffffffff,TEXUNIT2,00
+vp | in sampler2D s:TexUnit2 | 1 | s:802,ffffffff,TEXUNIT2,00
+vp | in uniform sampler2D s:TexUnit2 | 1 | s:802,ffffffff,TEXUNIT2,00
+vp | sampler2D s:TexUnit2 | tex2D(s, z.xy) | s:802,ffffffff,TEXUNIT2,10
+vp | in sampler2D s:TexUnit2 | tex2D(s, z.xy) | s:802,ffffffff,TEXUNIT2,10
+vp | sampler2D s:TexUnit2; uniform sampler2D spare[2] | 1 | s:802,ffffffff,TEXUNIT2,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:TexUnit2; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:802,ffffffff,TEXUNIT2,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:TexUnit2; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:802,ffffffff,TEXUNIT2,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | sampler2D s:foo | 1 | s:cb8,ffffffff,FOO,00
+vp | in sampler2D s:foo | 1 | s:cb8,ffffffff,FOO,00
+vp | in uniform sampler2D s:foo | 1 | s:cb8,ffffffff,FOO,00
+vp | sampler2D s:foo | tex2D(s, z.xy) | s:800,ffffffff,FOO,10
+vp | in sampler2D s:foo | tex2D(s, z.xy) | s:800,ffffffff,FOO,10
+vp | sampler2D s:foo; uniform sampler2D spare[2] | 1 | s:cb8,ffffffff,FOO,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:foo; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:cb8,ffffffff,FOO,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:foo; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:cb8,ffffffff,FOO,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | sampler2D s:c009 | 1 | s:809,ffffffff,C009,00
+vp | in sampler2D s:c009 | 1 | s:809,ffffffff,C009,00
+vp | in uniform sampler2D s:c009 | 1 | s:809,ffffffff,C009,00
+vp | sampler2D s:c009 | tex2D(s, z.xy) | refused
+vp | in sampler2D s:c009 | tex2D(s, z.xy) | refused
+vp | sampler2D s:c009; uniform sampler2D spare[2] | 1 | s:809,ffffffff,C009,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:c009; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:809,ffffffff,C009,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:c009; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:809,ffffffff,C009,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | sampler2D s:c[010] | 1 | s:808,ffffffff,C[8],00
+vp | in sampler2D s:c[010] | 1 | s:808,ffffffff,C[8],00
+vp | in uniform sampler2D s:c[010] | 1 | s:808,ffffffff,C[8],00
+vp | sampler2D s:c[010] | tex2D(s, z.xy) | refused
+vp | in sampler2D s:c[010] | tex2D(s, z.xy) | refused
+vp | sampler2D s:c[010]; uniform sampler2D spare[2] | 1 | s:808,ffffffff,C[8],00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:c[010]; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:808,ffffffff,C[8],00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:c[010]; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:808,ffffffff,C[8],00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | sampler2D s:C17 | 1 | s:811,ffffffff,C17,00
+vp | in sampler2D s:C17 | 1 | s:811,ffffffff,C17,00
+vp | in uniform sampler2D s:C17 | 1 | s:811,ffffffff,C17,00
+vp | sampler2D s:C17 | tex2D(s, z.xy) | refused
+vp | in sampler2D s:C17 | tex2D(s, z.xy) | refused
+vp | sampler2D s:C17; uniform sampler2D spare[2] | 1 | s:811,ffffffff,C17,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:C17; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:811,ffffffff,C17,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:C17; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:811,ffffffff,C17,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | sampler2D s:C300 | 1 | s:cb8,ffffffff,C300,00
+vp | in sampler2D s:C300 | 1 | s:cb8,ffffffff,C300,00
+vp | in uniform sampler2D s:C300 | 1 | s:cb8,ffffffff,C300,00
+vp | sampler2D s:C300 | tex2D(s, z.xy) | refused
+vp | in sampler2D s:C300 | tex2D(s, z.xy) | refused
+vp | sampler2D s:C300; uniform sampler2D spare[2] | 1 | s:cb8,ffffffff,C300,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:C300; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:cb8,ffffffff,C300,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:C300; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:cb8,ffffffff,C300,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | sampler2D s:C1000 | 1 | s:cb8,ffffffff,C1000,00
+vp | in sampler2D s:C1000 | 1 | s:cb8,ffffffff,C1000,00
+vp | in uniform sampler2D s:C1000 | 1 | s:cb8,ffffffff,C1000,00
+vp | sampler2D s:C1000 | tex2D(s, z.xy) | refused
+vp | in sampler2D s:C1000 | tex2D(s, z.xy) | refused
+vp | sampler2D s:C1000; uniform sampler2D spare[2] | 1 | s:cb8,ffffffff,C1000,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:C1000; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:cb8,ffffffff,C1000,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:C1000; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:cb8,ffffffff,C1000,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | sampler2D s:TEXUNIT15 | 1 | s:cb8,ffffffff,TEXUNIT15,00
+vp | in sampler2D s:TEXUNIT15 | 1 | s:cb8,ffffffff,TEXUNIT15,00
+vp | in uniform sampler2D s:TEXUNIT15 | 1 | s:cb8,ffffffff,TEXUNIT15,00
+vp | sampler2D s:TEXUNIT15; uniform sampler2D spare[2] | 1 | s:cb8,ffffffff,TEXUNIT15,00 spare[0]:cb8,ffffffff,,00 spare[1]:cb8,ffffffff,,00
+vp | sampler2D s:TEXUNIT15; uniform sampler2D spare[2]:TEXUNIT1 | 1 | s:cb8,ffffffff,TEXUNIT15,00 spare[0]:801,ffffffff,TEXUNIT1,00 spare[1]:801,ffffffff,TEXUNIT1,00
+vp | sampler2D s:TEXUNIT15; uniform sampler2D spare[2] | tex2D(spare[1], z.xy) | s:cb8,ffffffff,TEXUNIT15,00 spare[0]:cb8,ffffffff,,00 spare[1]:800,ffffffff,,10
+vp | in uniform float4 u:foo1[010] | u | u:882,1d3,FOO1[8],10
+vp | in uniform float4 u:foo1[010] | 1 | u:cb8,ffffffff,FOO1[8],00
+vp | float4 u:foo1[010] | u | u:882,1d3,FOO1[8],10
+vp | in uniform float4x4 u:foo1[010] | u[1] | u:882,100,FOO1[8],10 u[0]:882,100,FOO1[8],10 u[1]:882,101,FOO1[8],10 u[2]:882,102,FOO1[8],10 u[3]:882,103,FOO1[8],10
+vp | in uniform float4x4 u:foo1[010] | 1 | u:cb8,ffffffff,FOO1[8],00 u[0]:cb8,ffffffff,FOO1[8],00 u[1]:cb8,ffffffff,FOO1[8],00 u[2]:cb8,ffffffff,FOO1[8],00 u[3]:cb8,ffffffff,FOO1[8],00
+vp | float4x4 u:foo1[010] | u[1] | u:882,100,FOO1[8],10 u[0]:882,100,FOO1[8],10 u[1]:882,101,FOO1[8],10 u[2]:882,102,FOO1[8],10 u[3]:882,103,FOO1[8],10
+vp | in uniform float4 u[2]:foo1[010] | u[1] | u[0]:cb8,ffffffff,FOO1[8],00 u[1]:882,1d3,FOO1[8],10
+vp | in uniform float4 u[2]:foo1[010] | 1 | u[0]:cb8,ffffffff,FOO1[8],00 u[1]:cb8,ffffffff,FOO1[8],00
+vp | float4 u[2]:foo1[010] | u[1] | u[0]:cb8,ffffffff,FOO1[8],00 u[1]:882,1d3,FOO1[8],10
+vp | in uniform float4 u:foo | u | u:882,1d3,FOO,10
+vp | in uniform float4 u:foo | 1 | u:cb8,ffffffff,FOO,00
+vp | float4 u:foo | u | u:882,1d3,FOO,10
+vp | in uniform float4x4 u:foo | u[1] | u:882,100,FOO,10 u[0]:882,100,FOO,10 u[1]:882,101,FOO,10 u[2]:882,102,FOO,10 u[3]:882,103,FOO,10
+vp | in uniform float4x4 u:foo | 1 | u:cb8,ffffffff,FOO,00 u[0]:cb8,ffffffff,FOO,00 u[1]:cb8,ffffffff,FOO,00 u[2]:cb8,ffffffff,FOO,00 u[3]:cb8,ffffffff,FOO,00
+vp | float4x4 u:foo | u[1] | u:882,100,FOO,10 u[0]:882,100,FOO,10 u[1]:882,101,FOO,10 u[2]:882,102,FOO,10 u[3]:882,103,FOO,10
+vp | in uniform float4 u[2]:foo | u[1] | u[0]:cb8,ffffffff,FOO,00 u[1]:882,1d3,FOO,10
+vp | in uniform float4 u[2]:foo | 1 | u[0]:cb8,ffffffff,FOO,00 u[1]:cb8,ffffffff,FOO,00
+vp | float4 u[2]:foo | u[1] | u[0]:cb8,ffffffff,FOO,00 u[1]:882,1d3,FOO,10
+vp | in uniform float4 u:c1[2] | u | u:882,1d3,C1[2],11
+vp | in uniform float4 u:c1[2] | 1 | u:cb8,ffffffff,C1[2],00
+vp | float4 u:c1[2] | u | u:882,1d3,C1[2],11
+vp | in uniform float4x4 u:c1[2] | u[1] | u:882,100,C1[2],11 u[0]:882,100,C1[2],11 u[1]:882,101,C1[2],11 u[2]:882,102,C1[2],11 u[3]:882,103,C1[2],11
+vp | in uniform float4x4 u:c1[2] | 1 | u:cb8,ffffffff,C1[2],00 u[0]:cb8,ffffffff,C1[2],00 u[1]:cb8,ffffffff,C1[2],00 u[2]:cb8,ffffffff,C1[2],00 u[3]:cb8,ffffffff,C1[2],00
+vp | float4x4 u:c1[2] | u[1] | u:882,100,C1[2],11 u[0]:882,100,C1[2],11 u[1]:882,101,C1[2],11 u[2]:882,102,C1[2],11 u[3]:882,103,C1[2],11
+vp | in uniform float4 u[2]:c1[2] | u[1] | u[0]:cb8,ffffffff,C1[2],00 u[1]:882,1d3,C1[2],11
+vp | in uniform float4 u[2]:c1[2] | 1 | u[0]:cb8,ffffffff,C1[2],00 u[1]:cb8,ffffffff,C1[2],00
+vp | float4 u[2]:c1[2] | u[1] | u[0]:cb8,ffffffff,C1[2],00 u[1]:882,1d3,C1[2],11
+vp | in uniform float4 u:c5 | u | u:882,5,C5,11
+vp | in uniform float4 u:c5 | 1 | u:cb8,ffffffff,C5,00
+vp | float4 u:c5 | u | u:882,5,C5,11
+vp | in uniform float4x4 u:c5 | u[1] | u:882,5,C5,11 u[0]:882,5,C5,11 u[1]:882,6,C5,11 u[2]:882,7,C5,11 u[3]:882,8,C5,11
+vp | in uniform float4x4 u:c5 | 1 | u:cb8,ffffffff,C5,00 u[0]:cb8,ffffffff,C5,00 u[1]:cb8,ffffffff,C5,00 u[2]:cb8,ffffffff,C5,00 u[3]:cb8,ffffffff,C5,00
+vp | float4x4 u:c5 | u[1] | u:882,5,C5,11 u[0]:882,5,C5,11 u[1]:882,6,C5,11 u[2]:882,7,C5,11 u[3]:882,8,C5,11
+vp | in uniform float4 u[2]:c5 | u[1] | u[0]:cb8,ffffffff,C5,00 u[1]:882,6,C5,11
+vp | in uniform float4 u[2]:c5 | 1 | u[0]:cb8,ffffffff,C5,00 u[1]:cb8,ffffffff,C5,00
+vp | float4 u[2]:c5 | u[1] | u[0]:cb8,ffffffff,C5,00 u[1]:882,6,C5,11
+vp | in uniform float4 u:c[5] | u | u:882,5,C[5],10
+vp | in uniform float4 u:c[5] | 1 | u:cb8,ffffffff,C[5],00
+vp | in uniform float4x4 u:c[5] | u[1] | u:882,5,C[5],10 u[0]:882,5,C[5],10 u[1]:882,6,C[5],10 u[2]:882,7,C[5],10 u[3]:882,8,C[5],10
+vp | in uniform float4x4 u:c[5] | 1 | u:cb8,ffffffff,C[5],00 u[0]:cb8,ffffffff,C[5],00 u[1]:cb8,ffffffff,C[5],00 u[2]:cb8,ffffffff,C[5],00 u[3]:cb8,ffffffff,C[5],00
+vp | in uniform float4 u[2]:c[5] | u[1] | u[0]:cb8,ffffffff,C[5],00 u[1]:882,6,C[5],10
+vp | in uniform float4 u[2]:c[5] | 1 | u[0]:cb8,ffffffff,C[5],00 u[1]:cb8,ffffffff,C[5],00
+vp | in uniform float4 u:c009 | u | u:882,9,C009,11
+vp | in uniform float4 u:c009 | 1 | u:cb8,ffffffff,C009,00
+vp | float4 u:c009 | u | u:882,9,C009,11
+vp | in uniform float4x4 u:c009 | u[1] | u:882,9,C009,11 u[0]:882,9,C009,11 u[1]:882,a,C009,11 u[2]:882,b,C009,11 u[3]:882,c,C009,11
+vp | in uniform float4x4 u:c009 | 1 | u:cb8,ffffffff,C009,00 u[0]:cb8,ffffffff,C009,00 u[1]:cb8,ffffffff,C009,00 u[2]:cb8,ffffffff,C009,00 u[3]:cb8,ffffffff,C009,00
+vp | float4x4 u:c009 | u[1] | u:882,9,C009,11 u[0]:882,9,C009,11 u[1]:882,a,C009,11 u[2]:882,b,C009,11 u[3]:882,c,C009,11
+vp | in uniform float4 u[2]:c009 | u[1] | u[0]:cb8,ffffffff,C009,00 u[1]:882,a,C009,11
+vp | in uniform float4 u[2]:c009 | 1 | u[0]:cb8,ffffffff,C009,00 u[1]:cb8,ffffffff,C009,00
+vp | float4 u[2]:c009 | u[1] | u[0]:cb8,ffffffff,C009,00 u[1]:882,a,C009,11
+vp | in uniform float4 u:WorldViewProjection | u | u:882,1d3,WORLDVIEWPROJECTION,10
+vp | in uniform float4 u:WorldViewProjection | 1 | u:cb8,ffffffff,WORLDVIEWPROJECTION,00
+vp | in uniform float4x4 u:WorldViewProjection | u[1] | u:882,100,WORLDVIEWPROJECTION,10 u[0]:882,100,WORLDVIEWPROJECTION,10 u[1]:882,101,WORLDVIEWPROJECTION,10 u[2]:882,102,WORLDVIEWPROJECTION,10 u[3]:882,103,WORLDVIEWPROJECTION,10
+vp | in uniform float4x4 u:WorldViewProjection | 1 | u:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[0]:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[1]:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[2]:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[3]:cb8,ffffffff,WORLDVIEWPROJECTION,00
+vp | in uniform float4 u[2]:WorldViewProjection | u[1] | u[0]:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[1]:882,1d3,WORLDVIEWPROJECTION,10
+vp | in uniform float4 u[2]:WorldViewProjection | 1 | u[0]:cb8,ffffffff,WORLDVIEWPROJECTION,00 u[1]:cb8,ffffffff,WORLDVIEWPROJECTION,00
+vp | in uniform float4 u:texcoord1 | u | u:882,1d3,TEXCOORD1,10
+vp | in uniform float4 u:texcoord1 | 1 | u:cb8,ffffffff,TEXCOORD1,00
+vp | float4 u:texcoord1 | u | u:882,1d3,TEXCOORD1,10
+vp | in uniform float4x4 u:texcoord1 | u[1] | u:882,100,TEXCOORD1,10 u[0]:882,100,TEXCOORD1,10 u[1]:882,101,TEXCOORD1,10 u[2]:882,102,TEXCOORD1,10 u[3]:882,103,TEXCOORD1,10
+vp | in uniform float4x4 u:texcoord1 | 1 | u:cb8,ffffffff,TEXCOORD1,00 u[0]:cb8,ffffffff,TEXCOORD1,00 u[1]:cb8,ffffffff,TEXCOORD1,00 u[2]:cb8,ffffffff,TEXCOORD1,00 u[3]:cb8,ffffffff,TEXCOORD1,00
+vp | float4x4 u:texcoord1 | u[1] | u:882,100,TEXCOORD1,10 u[0]:882,100,TEXCOORD1,10 u[1]:882,101,TEXCOORD1,10 u[2]:882,102,TEXCOORD1,10 u[3]:882,103,TEXCOORD1,10
+vp | in uniform float4 u[2]:texcoord1 | u[1] | u[0]:cb8,ffffffff,TEXCOORD1,00 u[1]:882,1d3,TEXCOORD1,10
+vp | in uniform float4 u[2]:texcoord1 | 1 | u[0]:cb8,ffffffff,TEXCOORD1,00 u[1]:cb8,ffffffff,TEXCOORD1,00
+vp | float4 u[2]:texcoord1 | u[1] | u[0]:cb8,ffffffff,TEXCOORD1,00 u[1]:882,1d3,TEXCOORD1,10
+vp | in uniform float4 u:TEXCOORD[01] | u | u:882,1d3,TEXCOORD[1],10
+vp | in uniform float4 u:TEXCOORD[01] | 1 | u:cb8,ffffffff,TEXCOORD[1],00
+vp | float4 u:TEXCOORD[01] | u | u:882,1d3,TEXCOORD[1],10
+vp | in uniform float4x4 u:TEXCOORD[01] | u[1] | u:882,100,TEXCOORD[1],10 u[0]:882,100,TEXCOORD[1],10 u[1]:882,101,TEXCOORD[1],10 u[2]:882,102,TEXCOORD[1],10 u[3]:882,103,TEXCOORD[1],10
+vp | in uniform float4x4 u:TEXCOORD[01] | 1 | u:cb8,ffffffff,TEXCOORD[1],00 u[0]:cb8,ffffffff,TEXCOORD[1],00 u[1]:cb8,ffffffff,TEXCOORD[1],00 u[2]:cb8,ffffffff,TEXCOORD[1],00 u[3]:cb8,ffffffff,TEXCOORD[1],00
+vp | float4x4 u:TEXCOORD[01] | u[1] | u:882,100,TEXCOORD[1],10 u[0]:882,100,TEXCOORD[1],10 u[1]:882,101,TEXCOORD[1],10 u[2]:882,102,TEXCOORD[1],10 u[3]:882,103,TEXCOORD[1],10
+vp | in uniform float4 u[2]:TEXCOORD[01] | u[1] | u[0]:cb8,ffffffff,TEXCOORD[1],00 u[1]:882,1d3,TEXCOORD[1],10
+vp | in uniform float4 u[2]:TEXCOORD[01] | 1 | u[0]:cb8,ffffffff,TEXCOORD[1],00 u[1]:cb8,ffffffff,TEXCOORD[1],00
+vp | float4 u[2]:TEXCOORD[01] | u[1] | u[0]:cb8,ffffffff,TEXCOORD[1],00 u[1]:882,1d3,TEXCOORD[1],10
+vp | in uniform float4 u:register(c5) | u | u:882,5,C5,11
+vp | in uniform float4 u:register(c5) | 1 | u:cb8,ffffffff,C5,00
+vp | float4 u:register(c5) | u | u:882,5,C5,11
+vp | in uniform float4x4 u:register(c5) | u[1] | u:882,5,C5,11 u[0]:882,5,C5,11 u[1]:882,6,C5,11 u[2]:882,7,C5,11 u[3]:882,8,C5,11
+vp | in uniform float4x4 u:register(c5) | 1 | u:cb8,ffffffff,C5,00 u[0]:cb8,ffffffff,C5,00 u[1]:cb8,ffffffff,C5,00 u[2]:cb8,ffffffff,C5,00 u[3]:cb8,ffffffff,C5,00
+vp | float4x4 u:register(c5) | u[1] | u:882,5,C5,11 u[0]:882,5,C5,11 u[1]:882,6,C5,11 u[2]:882,7,C5,11 u[3]:882,8,C5,11
+vp | in uniform float4 u[2]:register(c5) | u[1] | u[0]:cb8,ffffffff,C5,00 u[1]:882,6,C5,11
+vp | in uniform float4 u[2]:register(c5) | 1 | u[0]:cb8,ffffffff,C5,00 u[1]:cb8,ffffffff,C5,00
+vp | float4 u[2]:register(c5) | u[1] | u[0]:cb8,ffffffff,C5,00 u[1]:882,6,C5,11
