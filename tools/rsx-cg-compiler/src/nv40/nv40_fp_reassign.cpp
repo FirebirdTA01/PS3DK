@@ -70,7 +70,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <ctime>
 #include <initializer_list>
 #include <map>
 #include <numeric>
@@ -1053,11 +1052,11 @@ private:
     // each seeing this write alone, and no output.  No register is added: the
     // lane is one of a register the program has.  A register that holds an
     // output is left alone.  The lane it takes is then missing for the joins of
-    // later rounds, so removeFragmentCopies builds the program with and
-    // without the moves and keeps them only when it ends shorter.
-    // For the tests: RSX_FP_JOIN_MOVE=0 leaves this out;
-    // RSX_FP_JOIN_MOVE_REPORT prints how often it was done and how often no
-    // lane was free.
+    // later rounds, and other counts can turn a choice between whole builds,
+    // so a program can end longer with the moves: the caller builds the
+    // finished program with and without them (lowerFragmentProgramGeneral).
+    // For the tests: RSX_FP_JOIN_MOVE_REPORT prints how often it was done and
+    // how often no lane was free.
     //
     // The instructions that read what `b` wrote into cell `x`, and the last of
     // them.  False when that value is an output, is needed outside the straight
@@ -2198,31 +2197,12 @@ std::optional<FpReassigned> reassignFragmentRegisters(const std::vector<uint32_t
 
 std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
                                                     const FpAttributes& attrs, bool keepUnreadFetches,
-                                                    int steps)
+                                                    int steps, bool move, bool* moveMade)
 {
-    const char* moveSetting = std::getenv("RSX_FP_JOIN_MOVE");
-    const bool move = !(moveSetting && moveSetting[0] == '0');
-    const bool report = std::getenv("RSX_FP_JOIN_MOVE_REPORT") != nullptr;
-    const std::clock_t start = std::clock();
-    const auto seconds = [&] { return static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC; };
-    Reassign withMove(diskWords, attrs);
-    auto moved = withMove.removeCopies(keepUnreadFetches, steps, move);
-    if (!move || withMove.lanesMoved() == 0) {
-        if (report) std::fprintf(stderr, "copy-step: %.4f s, once\n", seconds());
-        return moved;
-    }
-    // A write that moved to a free lane takes that lane from the joins of
-    // later rounds, so a program can end longer with the moves than without
-    // them.  The moves stay only when the finished program is shorter with
-    // them and needs no more registers; otherwise it is the program without.
-    auto plain = Reassign(diskWords, attrs).removeCopies(keepUnreadFetches, steps, false);
-    const bool keep = moved && (!plain || (moved->removed > plain->removed && moved->registerCount <= plain->registerCount));
-    if (report) {
-        std::fprintf(stderr, "join-move: %s: %d instructions out with the moves, %d without\n", keep ? "kept" : "dropped",
-                     moved ? moved->removed : 0, plain ? plain->removed : 0);
-        std::fprintf(stderr, "copy-step: %.4f s, twice\n", seconds());
-    }
-    return keep ? std::move(moved) : std::move(plain);
+    Reassign step(diskWords, attrs);
+    auto out = step.removeCopies(keepUnreadFetches, steps, move);
+    if (moveMade) *moveMade = step.lanesMoved() > 0;
+    return out;
 }
 
 std::optional<FpWithoutCopies> removeFragmentZeroLoads(const std::vector<uint32_t>& diskWords,

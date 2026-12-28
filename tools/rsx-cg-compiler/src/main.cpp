@@ -938,6 +938,16 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     plain.reset();
     }
 
+    // Writes moved to a free lane in the copy step: every choice above was
+    // made by the programs without the moves, as with the moves left out; the
+    // build that won is now taken in its moved form, which is shorter and
+    // needs no more registers.
+    if (const auto moved = ucode.moved)
+    {
+        fpAttrs = moved->attrs;
+        ucode   = moved->ucode;
+    }
+
     // Real IF blocks: once more for the program that won, since the choices
     // above compare lengths and a program with a block is longer.
     if (stage == ShaderStage::Fragment && ctx.compileOpts.ifBlocks != 0 && irModule && ucode.ok)

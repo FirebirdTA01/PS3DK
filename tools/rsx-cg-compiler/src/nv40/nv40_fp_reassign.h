@@ -45,9 +45,15 @@ constexpr int kFpPlainCopies = 1, kFpCopySteps = 7, kFpAllSteps = 63;
 // is none to take out, or when the program holds something this step does not
 // know.  It adds no instruction and needs no further register.  With
 // `keepUnreadFetches` a texture read stays although nothing reads its result.
+// With `move` a later write to the lane of an equal earlier one may take a
+// free lane and join it; `moveMade` then tells whether one did, also when the
+// result is empty.  A program can end longer with the moves than without
+// them, so the caller builds both and compares the finished programs
+// (lowerFragmentProgramGeneral).
 std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
                                                     const FpAttributes& attrs, bool keepUnreadFetches,
-                                                    int steps = kFpAllSteps);
+                                                    int steps = kFpAllSteps, bool move = false,
+                                                    bool* moveMade = nullptr);
 
 // Takes out the loads of 0 into register parts that nothing else in the
 // program writes: such a part reads as 0 on the hardware.  Only for programs

@@ -10,7 +10,6 @@
 #include "nvfx_shader.h"
 
 #include <array>
-#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -79,9 +78,8 @@ Result run(Program p, int move)
     FpAttributes attrs;
     attrs.registerCount = 4;
     attrs.outputRegisters.push_back({0, false, 0xF});
-    setenv("RSX_FP_JOIN_MOVE", move ? "1" : "0", 1);
     Result out;
-    if (const auto r = removeFragmentCopies(disk, attrs, false, 2)) {    // 2: the join round alone
+    if (const auto r = removeFragmentCopies(disk, attrs, false, 2, move != 0)) {    // 2: the join round alone
         out.changed = true;
         out.removed = r->removed;
         for (uint32_t w : r->words) out.words.push_back(swapHalves(w));
@@ -180,9 +178,8 @@ int main()
     }
     // 4: the free lanes z and w of R2 are the storage of H5, which holds a value.
     // A write there would spoil it; the analysis of the next round sees that
-    // and the step falls back to the program without any move.  So a second
-    // pair, in R1, shows which of the two happened: it joins, and the pair in
-    // R2 is as it was.
+    // and gives the program back unchanged.  So a second pair, in R1, shows
+    // which of the two happened: it joins, and the pair in R2 is as it was.
     {
         Program p;
         p.add(MOV, true, 5, X | Z, A, in("xyzw"));
