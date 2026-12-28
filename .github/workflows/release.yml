@@ -289,10 +289,11 @@ jobs:
                                    loaded by the user's GUI session (for
                                    example libX11/libxcb/libxkbcommon/
                                    libwayland-client/libGL or libEGL)
-            * xmb-media          - the same desktop libraries for its window,
-                                   and ALSA (libasound.so.2) for every use
+            * vag-gui, xmb-media - the same desktop libraries for the window,
+                                   and ALSA (libasound.so.2) for every use,
+                                   also without a sound device
             * the remaining Rust tools - glibc/libgcc_s:
-          $(./scripts/list-rust-bins.sh | grep -vxE 'sfo-gui|ps3dk-prof-viewer|xmb-media' | sed 's/^/      /')
+          $(./scripts/list-rust-bins.sh | grep -vxE 'sfo-gui|ps3dk-prof-viewer|vag-gui|xmb-media' | sed 's/^/      /')
 
           See CHANGELOG.md for what changed in this release.
           EOF

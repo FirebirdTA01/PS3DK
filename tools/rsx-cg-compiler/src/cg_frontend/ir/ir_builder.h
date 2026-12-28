@@ -471,6 +471,9 @@ private:
     IRValueID buildIndexExpr(IndexExpr* expr);
     IRValueID buildTernaryExpr(TernaryExpr* expr);
     IRValueID buildCastExpr(CastExpr* expr);
+    IRValueID wholeNumberInFloat(const IRTypeInfo& from, const IRTypeInfo& to, IRValueID value);
+    // Set for the cast to float inside a cast to a whole number only.
+    bool wholeThroughFloat_ = false;
     IRValueID buildConstructorExpr(ConstructorExpr* expr);
 
     // Assignment building (separate because it modifies lvalues)
@@ -520,6 +523,7 @@ private:
     bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open, bool signedZero) const;
     // A comparison of two integer constants, or nothing when it is left as it is.
     bool integerLanes(IRValueID id, std::vector<int64_t>& out) const;
+    bool knownIntegerLanes(IRValueID id, std::vector<int64_t>& out) const;
     // The vector that `v[1] = x` has just built for v: it has v's type and x is
     // converted, so storing it must not convert (and fold) it once more.
     IRValueID elementStore_ = InvalidIRValue;
@@ -532,6 +536,18 @@ private:
         // Whole numbers with all their digits (the lanes of an integer vector are
         // rounded floats, with the integers beside them), and + - * of them.
         bool exact = false;
+        // The search follows operands by recursion.  A number behind a longer
+        // chain than this counts as unknown.
+        size_t depth = 0;
+        struct Step
+        {
+            explicit Step(LaneSearch& s) : search(s) { ++search.depth; }
+            ~Step() { --search.depth; }
+            Step(const Step&) = delete;
+            Step& operator=(const Step&) = delete;
+            bool tooDeep() const { return search.depth > 1000; }
+            LaneSearch& search;
+        };
     };
     const IRInstruction* definitionOf(IRValueID id, LaneSearch& search) const;
     size_t laneCount(IRValueID id, LaneSearch& search) const;
@@ -543,7 +559,8 @@ private:
     IRValueID knownToNarrow(const ExprNode* expr, const ExprNode* other, IRValueID value);
     IRValueID foldNarrowArithmetic(IROp op, BaseType type, const IRTypeInfo& resultType, IRValueID left,
                                    IRValueID right, bool narrowOperands = true);
-    IRValueID foldUnsignedVectors(BinaryOp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right);
+    IRValueID foldIntegerNumbers(IROp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right,
+                                 bool unsignedOperand = false);
     IRValueID compareIntegerConstants(IROp op, const IRTypeInfo& resultType, IRType leftType, IRType rightType,
                                       IRValueID left, IRValueID right);
     // A negative constant int as the unsigned int it converts to.
@@ -553,7 +570,8 @@ private:
     IRValueID foldSmallIntegers(IROp op, const IRTypeInfo& type, IRValueID lhs, IRValueID rhs);
     IRValueID smallIntegerConstant(TypeNode* target, IRValueID value, bool fromFloat);
     IRValueID wholeConstantVector(IRType element, const IRTypeInfo& type, IRValueID value);
-    IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
+    IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc,
+                               bool fromFloat = false);
     IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);
     IRValueID foldNarrowConstantConversion(TypeNode* target, IRValueID value, const ExprNode* from = nullptr);
     const ExprNode* returnedBy(const CallExpr* call, const FunctionDecl*& function) const;

@@ -1,6 +1,7 @@
 # pamftool
 
-Inspect, extract and rebuild PAMF (PlayStation Advanced Media Format) files.
+Inspect, extract, create and rebuild PAMF (PlayStation Advanced Media Format)
+files.
 
 ## What PAMF is
 
@@ -14,6 +15,7 @@ console; `pamftool` reads it on the host.
 ```
 pamftool info IN.pam
 pamftool extract [--force] IN.pam OUTDIR
+pamftool create --video IN.h264 [--lpcm IN.pcm] [--fps RATE] [--mux-rate N] [--force] OUT.pam
 pamftool mux --like TEMPLATE.pam [--force] OUT.pam STREAM...
 pamftool --version
 ```
@@ -45,6 +47,77 @@ The LPCM stream is written raw as `stream-<index>.pcm`: it has no RIFF header,
 so it is not named `.wav`.  Its channels, rate and sample size are in the
 `info` output of the file it came from (`info` prints `channels=`,
 `rate-code=` and `sample-size-byte=` for an LPCM stream).
+
+### `pamftool create --video IN.h264 OUT.pam`
+
+Makes a new PAMF from separate streams, without a template.  The header, the
+times, the packs and the entry points are computed from the streams.  No stream
+byte is changed or added: `extract` gives the inputs back.
+
+**Not yet proven on the PS3.**  The files are checked with the tests, `info` and
+`extract`.  `cellPamfVerify` of the system library, run in an emulator, accepted
+five of them (four with sound, one without).  It checks the header and not the
+codec fields or the data.  Playback on a console and the system demultiplexer
+(`cellDmux`) have not been tried.
+
+| Option | Meaning |
+|---|---|
+| `--video IN.h264` | The video, needed. |
+| `--lpcm IN.pcm` | The sound, optional. |
+| `--fps RATE` | The frame rate: 23.976, 24, 25, 29.97, 30, 50 or 59.94, or the fraction (`30000/1001`).  Needed when the video states no fixed rate; when it states one, both must agree. |
+| `--mux-rate N` | The highest data rate, in units of 50 bytes per second, from 1 to 4194303.  The default is 120000: 6,000,000 bytes per second.  The measured files have 30000 or 120000. |
+| `--force` | Replaces an existing output file.  The new file is built and checked in memory first, so refused input leaves the old file alone. |
+
+**The video** is one H.264 byte stream (Annex B):
+
+- Main or High profile, 8 bit, 4:2:0, up to level 4.2, progressive, at most
+  255 x 255 macroblocks;
+- an access unit delimiter before every picture;
+- the first picture is an IDR picture with its SPS and PPS, and the SPS never
+  changes;
+- picture order count type 0 or 2, a constant frame rate, and no missing
+  picture;
+- at most 492 pictures from one entry point to the next.  An entry point is an
+  IDR picture that comes with the SPS, when every PPS used from there on is sent
+  there or later; other I pictures are none.  A longer distance is refused with
+  the count and the limit.  With `x264` set `--keyint` to 492 or less (`keyint=`
+  in the example) and use `--repeat-headers`.
+
+For example, with `ffmpeg` and `x264`:
+
+```
+ffmpeg -i in.mp4 -an -c:v libx264 -profile:v high -level 4.1 -pix_fmt yuv420p -r 30000/1001 \
+    -x264-params aud=1:keyint=30:scenecut=0:open-gop=0:repeat-headers=1 video.h264
+ffmpeg -i in.mp4 -vn -ar 48000 -ac 2 -f s16be sound.pcm
+pamftool create --video video.h264 --lpcm sound.pcm --fps 29.97 out.pam
+```
+
+**The sound** is raw LPCM as `extract` writes it: 48 kHz, 16 bit, stereo,
+big-endian, no header.  Its size must be a multiple of 960 bytes (5 ms).
+
+MPEG-2 video, AC-3, ATRAC3plus, user data and more than one video or sound stream
+are not supported yet.
+
+What is computed, and what is not known:
+
+- The first picture and the first sample are shown at 90000 (one second).  Every
+  time is computed from the start with whole numbers and rounded down to a tick
+  of the 90 kHz clock, as in the measured files, so long files do not drift.
+- The end time is the end of the video, or of the sound if that is 5 ms or more
+  longer.
+- The P-STD buffer of the video is the most that ever waits in it, at least 285
+  KiB.  The limit is 2360 KiB, the largest of the measured files.  Data waits at
+  most one second.  If a picture cannot arrive before its decoding time, the
+  command is refused and names the rate.
+- `deblockingFilterFlag`, `nfwIdc` and `maxMeanBitrate` are always 0.  Their
+  meaning is not established; the library did not check them in the tried
+  headers.
+- `minNumSlicePerPictureIdc` is the smallest number of slices of a picture minus
+  1, at most 3.  Measured are 0 for one slice and 3 for four; 2 and 3 slices are
+  an assumption.
+- The frame crop is copied from the SPS in its own units, pairs of pixels.  That
+  unit is an assumption: no measured file has a crop, and the library gives the
+  four values back unchanged.
 
 ### `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...`
 
@@ -88,7 +161,7 @@ the open ones are printed raw.
 | `0x54` | u16 | 0 |
 | `0x56` | u48 | sequence start time, 90 kHz clock (90000 in all measured files) |
 | `0x5C` | u48 | sequence end time |
-| `0x62` | u32 | mux rate bound (raw number) |
+| `0x62` | u32 | mux rate bound, in units of 50 bytes per second (the packs of the measured files come exactly that fast) |
 | `0x66` | u32 | STD delay bound, 90 kHz |
 | `0x6A` | u32 | number of streams |
 | `0x6E` | u8 | 0 |
@@ -127,6 +200,35 @@ pamf.h` numbers its streams 0..5).
 | `+2` | u48 | presentation time, 90 kHz clock |
 | `+8` | u32 | position in units of 2048 from the start of the data |
 
+### Packs
+
+Every pack has 2048 bytes and one PES packet with stream data.  A padding packet
+(BE), or up to seven stuffing bytes in the PES header, fill the rest.  The clock
+(SCR) of the first pack is 1/3 second plus the time of one pack.
+
+A pack at an entry point begins with a system header (BB) and a private stream 2
+packet (BF), then the video PES that starts with the entry picture.  That PES, and
+the next one of each sound stream, also name the P-STD buffer.  The payload of
+the BF packet:
+
+| Offset | Size | Field |
+|---|---|---|
+| `+0` | u8 | 1 |
+| `+1` | u8 | the video stream id |
+| `+2` | u16 x 4 | the packs from here to the end of the first, second, third and fourth reference picture; `0xFFFF` for none |
+| `+10` | u32 | 0 |
+| `+14` | u16 | size of the rest: 2 + 4 * pictures |
+| `+16` | u16 | number of pictures up to the next entry point |
+| `+18` | u32 each | per picture: its size in bytes; bit 23 is set for a reference picture (H.264) |
+
+The entry point record keeps the number of reference pictures found (`indexN`, 1
+to 4) and the offset of the last of them.
+
+An LPCM packet has four bytes before its data: the private id, `0x31` (stereo, 48
+kHz), and a u16 with `01` (16 bit) in the top two bits and the distance to the
+next 960-byte unit below, all ones if none starts in the packet.  Only one
+measured file has LPCM.
+
 ## Measured with the system library in an emulator, not on a console
 
 The following fields were measured by sweeping the system library `cellPamf`.
@@ -138,7 +240,7 @@ They are now printed with their names; the raw bytes are kept as well.
 |---|---|---|
 | `+18` | 7 | frameMbsOnlyFlag |
 | `+18` | 6 | videoSignalInfoFlag |
-| `+18` | 0-3 | frame rate code (the library reports frameRateInfo = code - 1; code 0 gives 0xFF; the meaning of the codes was not measured) |
+| `+18` | 0-3 | frame rate code (the library reports frameRateInfo = code - 1; code 0 gives 0xFF; see below) |
 | `+18` | 4-5 | no effect |
 | `+19` | 0-7 | aspect code |
 | `+20` | u16 | sarWidth (only with aspect code 255) |
@@ -177,6 +279,16 @@ They are now printed with their names; the raw bytes are kept as well.
 | `+38` | 0-7 | transferCharacteristics (only with videoSignalInfoFlag) |
 | `+39` | 0-7 | matrixCoefficients (only with videoSignalInfoFlag) |
 
+### Frame rate codes
+
+| Code | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|
+| Frames per second | 24000/1001 | 24 | 25 | 30000/1001 | 30 | 50 | 60000/1001 |
+
+These follow from the constants in `cell/codec/pamf.h` and the rows above.  Codes
+4 and 7 also agree with the frame rate that the H.264 streams of the measured
+files state; the other codes occur in none of them.
+
 ### Entry point `+0` u16
 
 | Bits | Field |
@@ -189,8 +301,8 @@ They are now printed with their names; the raw bytes are kept as well.
 
 Not guessed, printed raw:
 
-- the meaning of the frame rate codes;
-- the audio rate codes other than 1.
+- the audio rate codes other than 1;
+- the meaning of `deblockingFilterFlag`, `nfwIdc` and `maxMeanBitrate`.
 
 ## Refusals
 
@@ -217,7 +329,7 @@ the header is limited by the real file size; reading from a pipe waits until the
 pipe is closed.  The input must end (a pipe or device without an end never
 finishes) and must fit into memory.  No input panics or loops for ever.
 
-The commands (extract and mux, not the parser) additionally refuse:
+The commands (extract, create and mux, not the parser) additionally refuse:
 
 - a mistyped option (any argument starting with `-` that is not a known one),
 - `--like` with no value, with a value starting with `-`, or given twice (mux),
@@ -227,6 +339,8 @@ The commands (extract and mux, not the parser) additionally refuse:
 - an output path that exists and is not a regular file (directory, symlink,
   device), with or without `--force`; a dangling symlink is refused too, and
 - an existing output file without `--force`.
+
+`create` also refuses an output that is one of its inputs.
 
 With `--force` the old file is removed before the new one is written, so if the
 writing fails (disk full, no permission to create the file) the old output is

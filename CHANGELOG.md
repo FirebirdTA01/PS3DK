@@ -15,6 +15,23 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Sample `hello-ppu-xmb-icon`: an animated icon on the XMB.**  Its build makes an `ICON1.PAM`
+  with `pamftool create` and puts it into the package.  The video and the script that draws it are
+  included.  Playback on a console has not been tried yet.
+
+- **`vag-gui`: VAG sounds in a window.**  Opens a WAV or VAG file, shows its waveform and loop, and plays
+  the source, the encoded sound and the join of the loop.  A loop value that is not on a 28-sample block
+  is refused with the valid ones beside it.  Exports a mono file or a `_L` / `_R` pair, asks before it
+  replaces a file, and leaves both old files in place when one of a pair cannot be written.  The `vagconv`
+  library has two new parts for it: `vag_info`, and `VagPlayer`, which decodes on through a loop.
+  Guide: `docs/tools/vag-gui.md`.
+
+- **`pamftool create`: a new PAMF from separate streams.**  One progressive H.264 stream and, if
+  wanted, one LPCM stream (48 kHz, 16 bit, stereo) become a PAMF without a template: header, times,
+  packs and entry points are computed, and `extract` gives the streams back unchanged.  Everything
+  else is refused with a message.  Playback on a console has not been tried yet.
+  See `docs/tools/pamftool.md`.
+
 - **`libmstream`: a reverb.**  `cellMSFXReverb*` with the effect `reverb`: early reflections and a
   dense tail with settings for the room size, damping, diffusion, pre-delay and the balance of the
   two.  An own design; its loudness over time and its decay are fitted to measurements.
@@ -171,6 +188,17 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: struct definitions wherever a type can stand.**  `static struct V { .. } g;`,
   `struct { .. } g;`, a struct inside a function or inside another struct, and one for a parameter or a
   function result were refused.  A tag from a block or a struct is known only there.
+
+- **`rsx-cg-compiler`: a whole number in a `float` constant.**  `(int)(float)16777217` was 16777216, and
+  after `half f = 5u;` the value `-f` was infinity.  Such a number keeps its digits now when it becomes
+  an `int` again, `-f` is -5, and minus a `float` zero is -0.0, as on the established compiler.
+
+- **`rsx-cg-compiler`: whole numbers beyond 2^24.**  `int2(16777217, 3) * 3` lost its last digits, and
+  `v.x > 16777216` could be wrong for such a number when another component of `v` was written on its own.
+  Numbers that are known when the program is compiled keep all digits now; only the result is a float.
+
+- **`rsx-cg-compiler`: two members of one name in a struct are refused.**  `struct S { float4 p; float4 p; };`
+  was accepted.  It is an error now that names the member.
 
 - **`rsx-cg-compiler`: functions that return a struct.**  `S f(S s) { s.x += 1; return s; }` was refused,
   as were `return other(s);`, `return s.inner;`, a result passed on, `g(f(s))`, and `s = f(s);` for a

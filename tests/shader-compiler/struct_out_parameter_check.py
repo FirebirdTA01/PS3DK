@@ -5,6 +5,7 @@ the caller's variable when it ends, the arguments from left to right.  The
 random programs nest such functions and follow every member here; the values
 that a program computes are compared with the result.
 """
+import math
 import random
 import subprocess
 import sys
@@ -193,6 +194,13 @@ def compile_program(compiler, stage, text):
         return done.returncode, output.read_bytes() if output.exists() else None, done.stderr
 
 
+def same(got, want):
+    """A number within 1e-5.  The texts "-0" and "+0" want a zero of that sign."""
+    if isinstance(want, str):
+        return got == 0 and math.copysign(1, got) == float(want[0] + "1")
+    return abs(got - want) <= 1e-5
+
+
 def job(item):
     compiler, stage, text, want, *made = item
     status, blob, message = compile_program(compiler, stage, text)
@@ -215,7 +223,7 @@ def job(item):
             got = [list(outputs[k]) for k in range(len(want))]
     except Exception as problem:
         return "not evaluated: %r" % problem
-    right = all(len(g) == 4 and all(abs(x - y) <= 1e-5 for x, y in zip(g, w)) for g, w in zip(got, want))
+    right = all(len(g) == 4 and all(map(same, g, w)) for g, w in zip(got, want))
     return None if right else "%s, want %s" % (got, want)
 
 
