@@ -2322,6 +2322,7 @@ name = "pamf-gui"
 version = "0.0.0"
 dependencies = [
  "pamftool",
+ "tempfile",
 ]
 
 [[package]]
