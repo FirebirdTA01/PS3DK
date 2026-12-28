@@ -179,6 +179,10 @@ int main()
         stays("3b the reader stands behind the end of a loop with a BRK", p);
     }
     // 4: the free lanes z and w of R2 are the storage of H5, which holds a value.
+    // A write there would spoil it; the analysis of the next round sees that
+    // and gives the whole program back unchanged.  So a pair elsewhere (the
+    // two MINs) shows that the step went on: with the move the result is the
+    // one without it.
     {
         Program p;
         p.add(MOV, true, 5, X | Z, A, in("xyzw"));
@@ -187,8 +191,14 @@ int main()
         p.add(MOV, false, 2, X, B, in("y"));
         p.add(MUL, false, 3, X, A, in("y"), r(2, "x"));
         p.add(ADD, false, 3, Y, 0, r(2, "y"), h(5, "x"));
-        p.add(ADD, false, 0, X | Y | Z | W, 0, r(3, "xyxy"), h(5, "z"));
-        stays("4 the other lanes are the storage of a half register that holds a value", p);
+        p.add(MIN, false, 1, X, A, in("z"), in("z"));
+        p.add(MIN, false, 1, Y, A, in("w"), in("w"));
+        p.add(ADD, false, 3, Z, 0, r(1, "x"), r(1, "y"));
+        p.add(ADD, false, 0, X | Y | Z | W, 0, r(3, "xyzz"), h(5, "z"));
+        const Result off = run(p, 0), on = run(p, 1);
+        const bool ok = off.changed && off.removed == 1 && on.changed && on.words == off.words;
+        std::cout << (ok ? "ok   " : "FAIL ") << "4 the other lanes are the storage of a half register that holds a value: stays, the rest is done\n";
+        failures += !ok;
     }
     // 5: the same pair in the register of the colour.
     stays("5 the register holds an output", pair(0));
