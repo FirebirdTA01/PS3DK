@@ -1,10 +1,11 @@
 //! Put new streams into the packs of a PAMF that is there: the template.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use pamftool::{check_ep_tables, mux_pamf, parse_pamf};
+use pamftool::{begins_as_avc, check_ep_tables, mux_pamf, parse_pamf, StreamType};
 
-use crate::input::Input;
+use crate::input::{still, Input};
 use crate::inspect::{Pamf, StreamInfo};
 use crate::task::Task;
 
@@ -19,12 +20,42 @@ pub struct Problem {
     pub text: String,
 }
 
+/// A file for one of the streams.
+#[derive(Debug)]
+pub struct StreamFile {
+    pub data: Vec<u8>,
+    /// Found once, when the file is read.
+    kind: Option<&'static str>,
+}
+
+impl StreamFile {
+    pub fn read(data: Vec<u8>) -> StreamFile {
+        StreamFile { kind: kind_of(&data), data }
+    }
+}
+
+/// Make the new file, with the checks of `pamftool mux --like`, as long as it is
+/// `wanted`.
+pub fn rebuild(template: Arc<Pamf>, files: Vec<Arc<StreamFile>>, wanted: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
+    let made = {
+        let streams: Vec<&[u8]> = files.iter().map(|file| &file.data[..]).collect();
+        mux_pamf(&template.data, &streams).map_err(|e| e.to_string())?
+    };
+    // They can be large, and the checks do not need them.
+    drop((template, files));
+    still(wanted)?;
+    let file = parse_pamf(&made).map_err(|e| e.to_string())?;
+    still(wanted)?;
+    check_ep_tables(&file).map_err(|e| e.to_string())?;
+    Ok(made)
+}
+
 /// The template and one file for each of its streams.
 #[derive(Default)]
 pub struct Rebuild {
     template: Input<Pamf>,
     /// The streams of the template keep their places; only the files move.
-    files: Vec<Input<Vec<u8>>>,
+    files: Vec<Input<StreamFile>>,
     task: Task<Result<Vec<u8>, String>>,
     failed: Option<String>,
     made: Option<Vec<u8>>,
@@ -36,7 +67,7 @@ impl Rebuild {
     }
 
     /// The files, one for each stream of the template.
-    pub fn files(&self) -> &[Input<Vec<u8>>] {
+    pub fn files(&self) -> &[Input<StreamFile>] {
         &self.files
     }
 
@@ -56,7 +87,7 @@ impl Rebuild {
     pub fn choose(&mut self, stream: usize, path: PathBuf) {
         if stream < self.files.len() {
             self.changed();
-            self.files[stream].choose(path, |data, _| Ok(data));
+            self.files[stream].choose(path, |data, _| Ok(StreamFile::read(data)));
         }
     }
 
@@ -110,12 +141,7 @@ impl Rebuild {
         let Some(template) = self.template.ready().cloned().filter(|_| self.is_ready()) else { return };
         let files: Vec<_> = self.files.iter().filter_map(|file| file.ready().cloned()).collect();
         self.changed();
-        self.task.start(move |_| {
-            let files: Vec<&[u8]> = files.iter().map(|file| &file[..]).collect();
-            let made = mux_pamf(&template.data, &files).map_err(|e| e.to_string())?;
-            check_ep_tables(&parse_pamf(&made).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-            Ok(made)
-        });
+        self.task.start(move |wanted| rebuild(template, files, wanted));
     }
 
     pub fn is_making(&self) -> bool {
@@ -154,29 +180,71 @@ fn name(path: &Path) -> String {
 }
 
 /// Why the file cannot take the place of the stream.
-fn mismatch(stream: &StreamInfo, name: String, data: &[u8]) -> Option<String> {
+fn mismatch(stream: &StreamInfo, name: String, file: &StreamFile) -> Option<String> {
     let slot = format!("{} ({})", stream.file_name, stream.kind);
-    let found = kind_of(data);
-    if stream.is_video && found != Some(stream.kind) || found.is_some_and(|kind| kind != stream.kind) {
-        let found = found.map_or("does not begin like one".into(), |kind| format!("is {kind}"));
+    // Without a mark any bytes can be right, so only what is surely something else
+    // is refused.  What begins as the stream of the template is never refused.
+    let fits = file.kind == Some(stream.kind) || file.kind.is_none() && !stream.is_video;
+    if !fits && !file.data.starts_with(&stream.head) {
+        let found = file.kind.map_or("cannot be read as one".into(), |kind| format!("is {kind}"));
         return Some(format!("{slot} needs a stream of its kind, but {name} {found}."));
     }
-    let have = data.len() as u64;
+    let have = file.data.len() as u64;
     let (more, word) = if have > stream.size { (have - stream.size, "too many") } else { (stream.size - have, "missing") };
     (more > 0).then(|| format!("{slot} needs exactly {} bytes, but {name} has {have}: {more} {word}.", stream.size))
 }
 
-/// The kind of a file whose beginning cannot be mistaken.  Raw sound has no mark.
+/// The kind of a file, when it begins with a header that can be read.  Raw sound has
+/// none, and it can begin with any bytes, also with those that a header begins with.
 fn kind_of(data: &[u8]) -> Option<&'static str> {
-    if data.starts_with(b"RIFF") {
-        return Some("a WAV file");
+    if is_wav(data) {
+        Some("a WAV file")
+    } else if begins_as_avc(data) {
+        Some(StreamType::Avc.name())
+    } else if begins_as_mpeg2(data) {
+        Some(StreamType::M2v.name())
+    } else {
+        None
     }
-    // A start code may have one more zero in front.
-    let unit = data.strip_prefix(&[0]).filter(|rest| rest.starts_with(&[0, 0, 1])).unwrap_or(data);
-    match unit.strip_prefix(&[0, 0, 1])?.first()? {
-        0xB3 => Some(pamftool::StreamType::M2v.name()),
-        // An access unit delimiter or a sequence parameter set.
-        byte if byte & 0x80 == 0 && matches!(byte & 0x1F, 9 | 7) => Some(pamftool::StreamType::Avc.name()),
-        _ => None,
+}
+
+/// RIFF, WAVE and a whole format chunk among the first chunks.
+fn is_wav(data: &[u8]) -> bool {
+    if data.len() < 12 || data[..4] != *b"RIFF" || data[8..12] != *b"WAVE" {
+        return false;
     }
+    let mut rest = &data[12..];
+    for _ in 0..16 {
+        let Some((id, size)) = rest.get(..4).zip(rest.get(4..8)) else { return false };
+        let size = u32::from_le_bytes([size[0], size[1], size[2], size[3]]) as usize;
+        if id == b"fmt " {
+            return size >= 16 && rest.len() - 8 >= size;
+        }
+        // Chunks begin at even places.
+        let Some(next) = size.checked_add(8 + size % 2).and_then(|at| rest.get(at..)) else { return false };
+        rest = next;
+    }
+    false
+}
+
+/// A sequence header with possible values and the extension that MPEG-2 has behind it.
+fn begins_as_mpeg2(data: &[u8]) -> bool {
+    let zeros = data.iter().take_while(|&&b| b == 0).count();
+    let Some(header) = data[zeros..].strip_prefix(&[1, 0xB3]).filter(|h| zeros >= 2 && h.len() >= 8) else { return false };
+    let (width, height) = (u16::from(header[0]) << 4 | u16::from(header[1] >> 4), u16::from(header[1] & 15) << 8 | u16::from(header[2]));
+    let (aspect, rate, marker) = (header[3] >> 4, header[3] & 15, header[6] >> 5 & 1);
+    // Each of the two tables of 64 bytes is there when the bit before it is set.
+    let mut end = 8;
+    if header[7] >> 1 & 1 == 1 {
+        end += 64;
+    }
+    match header.get(end - 1) {
+        Some(last) if last & 1 == 1 => end += 64,
+        Some(_) => {}
+        None => return false,
+    }
+    let Some(behind) = header.get(end..) else { return false };
+    let zeros = behind.iter().take_while(|&&b| b == 0).count();
+    let extension = zeros >= 2 && behind[zeros..].starts_with(&[1, 0xB5]) && behind.get(zeros + 2).is_some_and(|b| b >> 4 == 1);
+    width > 0 && height > 0 && (1..=4).contains(&aspect) && (1..=8).contains(&rate) && marker == 1 && extension
 }

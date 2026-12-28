@@ -46,7 +46,7 @@ pub(crate) struct SignalType {
 
 /// The parts of a sequence parameter set that the slice headers or the PAMF
 /// header need.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Sps {
     id: u32,
     pub profile: u8,
@@ -452,6 +452,113 @@ fn nal_units(data: &[u8]) -> Vec<(usize, &[u8])> {
         out.push((start, unit));
     }
     out
+}
+
+/// Read an SPS of any profile through to its end, which `parse_sps` does not do.
+/// `None` means that this is none: the stop bit has to be where the last field ends,
+/// and other bytes that begin like an SPS do not have it there.
+fn read_whole_sps(nal: &[u8]) -> Option<()> {
+    let mut b = Bits::new(nal, HEADER_LIMIT);
+    let profile = b.u(8)?;
+    b.u(16)?; // constraint flags and level
+    b.ue()?;
+    match profile {
+        66 | 77 | 88 => {}
+        44 | 100 | 110 | 122 | 244 => {
+            let chroma = b.ue().filter(|&c| c <= 3)?;
+            if chroma == 3 {
+                b.bit()?; // separate_colour_plane_flag
+            }
+            b.ue()?;
+            b.ue()?;
+            b.bit()?; // qpprime_y_zero_transform_bypass_flag
+            if b.bit()? {
+                for i in 0..if chroma == 3 { 12 } else { 8 } {
+                    if b.bit()? {
+                        skip_scaling_list(&mut b, if i < 6 { 16 } else { 64 })?;
+                    }
+                }
+            }
+        }
+        _ => return None,
+    }
+    b.ue()?; // log2_max_frame_num_minus4
+    match b.ue()? {
+        0 => {
+            b.ue()?;
+        }
+        1 => {
+            b.bit()?; // delta_pic_order_always_zero_flag
+            b.se()?;
+            b.se()?;
+            for _ in 0..b.ue().filter(|&n| n <= 255)? {
+                b.se()?;
+            }
+        }
+        2 => {}
+        _ => return None,
+    }
+    b.ue()?; // max_num_ref_frames
+    b.bit()?;
+    b.ue()?; // the size
+    b.ue()?;
+    if !b.bit()? {
+        b.bit()?; // mb_adaptive_frame_field_flag
+    }
+    b.bit()?;
+    if b.bit()? {
+        for _ in 0..4 {
+            b.ue()?;
+        }
+    }
+    if b.bit()? {
+        parse_vui(&mut b, &mut Sps::default())?;
+        let hrd = [read_hrd(&mut b)?, read_hrd(&mut b)?];
+        if hrd != [false; 2] {
+            b.bit()?; // low_delay_hrd_flag
+        }
+        b.bit()?; // pic_struct_present_flag
+        if b.bit()? {
+            b.bit()?; // motion_vectors_over_pic_boundaries_flag
+            for _ in 0..6 {
+                b.ue()?;
+            }
+        }
+    }
+    let mut end = b.bit()?;
+    while let Some(bit) = b.bit() {
+        end &= !bit;
+    }
+    end.then_some(())
+}
+
+/// Read the flag of an HRD block and the block; returns the flag.
+fn read_hrd(b: &mut Bits) -> Option<bool> {
+    let present = b.bit()?;
+    if present {
+        let count = b.ue().filter(|&n| n <= 31)? + 1;
+        b.u(8)?; // bit_rate_scale, cpb_size_scale
+        for _ in 0..count {
+            b.ue()?;
+            b.ue()?;
+            b.bit()?;
+        }
+        b.u(20)?; // four lengths
+    }
+    Some(present)
+}
+
+/// Whether the data begins as H.264, also of a kind that `create` refuses: with a
+/// whole sequence parameter set, alone or behind an access unit delimiter.
+pub fn begins_as_avc(data: &[u8]) -> bool {
+    let units = nal_units(&data[..data.len().min(2 * HEADER_LIMIT)]);
+    let kind = |i: usize| units.get(i).and_then(|(_, unit)| unit.first()).map(|header| header & 0x9F);
+    let sps = match (kind(0), kind(1)) {
+        (Some(7), _) => 0,
+        (Some(9), Some(7)) => 1,
+        _ => return false,
+    };
+    data[..units[0].0].iter().all(|&b| b == 0) && read_whole_sps(units[sps].1).is_some()
 }
 
 /// Parse a whole H.264 byte stream.

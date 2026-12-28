@@ -34,6 +34,8 @@ pub struct StreamInfo {
     pub file_name: String,
     /// The bytes of the stream itself.
     pub size: u64,
+    /// How the stream begins, to know files of its kind.
+    pub head: Vec<u8>,
     pub facts: Vec<Fact>,
     pub entries: Vec<Entry>,
 }
@@ -111,6 +113,7 @@ fn stream_info(file: &PamfFile, index: usize, data: &[u8]) -> StreamInfo {
         is_video: stream.stream_type.is_video(),
         file_name: stream.file_name(index),
         size: data.len() as u64,
+        head: data[..data.len().min(64)].to_vec(),
         facts: stream_facts(stream, data),
         entries: file.entry_points[index].iter().map(entry).collect(),
     }

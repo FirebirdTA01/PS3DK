@@ -61,7 +61,7 @@
 mod avc;
 mod create;
 
-pub use avc::AvcError;
+pub use avc::{begins_as_avc, AvcError};
 pub use create::{
     check_lpcm, create_pamf, video_facts, CreateError, CreateOptions, FrameRate, VideoFacts, DEFAULT_MUX_RATE, FRAME_RATES, LPCM_UNIT, MAX_ENTRY_PICTURES,
     MAX_MUX_RATE,

@@ -3,12 +3,15 @@
 #[path = "../../pamftool/tests/h264/mod.rs"]
 mod h264;
 
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use h264::*;
-use pamf_gui::rebuild::Rebuild;
+use pamf_gui::inspect::Pamf;
+use pamf_gui::rebuild::{rebuild, Rebuild, StreamFile};
 use pamftool::{create_pamf, extract_streams, parse_pamf, CreateOptions};
 
 fn wait(r: &mut Rebuild) {
@@ -32,6 +35,30 @@ fn video(filler: usize) -> Vec<u8> {
 
 fn pcm(units: usize, step: usize) -> Vec<u8> {
     (0..units * 960).map(|i| (i * step + i / 960) as u8).collect()
+}
+
+/// `data` with another beginning, and as long as before.
+fn with_start(start: &[u8], data: &[u8]) -> Vec<u8> {
+    [start, &data[start.len()..]].concat()
+}
+
+/// The header of a WAV file with an unknown chunk before the format.
+fn wav_start(len: usize) -> Vec<u8> {
+    let mut out = b"RIFF".to_vec();
+    out.extend((len as u32 - 8).to_le_bytes());
+    out.extend(b"WAVEJUNK\x03\0\0\0abc\0fmt \x10\0\0\0\x01\0\x02\0");
+    out.extend(48_000_u32.to_le_bytes());
+    out.extend(192_000_u32.to_le_bytes());
+    out.extend([4, 0, 16, 0]);
+    out.extend(b"data");
+    out.extend((len as u32 - 56).to_le_bytes());
+    out
+}
+
+/// The sequence header and extension of a 640 x 480 MPEG-2 video, without tables.
+fn mpeg_start() -> Vec<u8> {
+    let header = 640_u64 << 52 | 480 << 40 | 2 << 36 | 4 << 32 | 10_000 << 14 | 1 << 13 | 112 << 3;
+    [&[0, 0, 1, 0xB3][..], &header.to_be_bytes(), &[0, 0, 1, 0xB5, 0x14, 0x8A, 0, 1, 0, 0]].concat()
 }
 
 fn template() -> Vec<u8> {
@@ -127,16 +154,17 @@ fn only_the_files_move() {
 fn a_file_that_does_not_fit_is_refused_with_both_names() {
     let dir = tempfile::tempdir().unwrap();
     let (old, v, a) = (template(), video(3000), pcm(200, 7));
-    let mpeg = [&[0, 0, 1, 0xB3][..], &v[4..]].concat();
-    let wav = [b"RIFF", &a[4..]].concat();
+    let mpeg = with_start(&mpeg_start(), &v);
+    let wav = with_start(&wav_start(a.len()), &a);
     let shorter = v.len() - 1;
-    let cases: [(usize, &str, &[u8], String); 8] = [
+    let cases: [(usize, &str, &[u8], String); 9] = [
         (0, "x.h264", &v[..shorter], format!("needs exactly {} bytes, but x.h264 has {shorter}: 1 missing.", v.len())),
         (0, "y.h264", &[&v[..], &[0; 5]].concat(), "5 too many.".into()),
         (0, "x.m2v", &mpeg, "but x.m2v is MPEG-2 video.".into()),
-        (0, "x.pcm", &a, "but x.pcm does not begin like one.".into()),
+        (0, "x.pcm", &a, "but x.pcm cannot be read as one.".into()),
         (0, "x.wav", &wav, "but x.wav is a WAV file.".into()),
         (1, "x.wav", &wav, "but x.wav is a WAV file.".into()),
+        (1, "x.m2v", &mpeg, "but x.m2v is MPEG-2 video.".into()),
         (1, "x.h264", &v, "but x.h264 is AVC (H.264).".into()),
         (1, "empty.pcm", &[], format!("{} missing.", a.len())),
     ];
@@ -225,6 +253,89 @@ fn nothing_old_comes_back_after_a_change() {
             assert!(!r.is_making(), "{name}");
             wait(&mut r);
             assert!(r.take_made().is_none(), "{name}, finished: {finished}");
+        }
+    }
+}
+
+/// Take the streams out of a template and put them back.
+fn round_trip(template: &[u8]) {
+    let dir = tempfile::tempdir().unwrap();
+    let streams = extract_streams(&parse_pamf(template).unwrap()).unwrap();
+    let mut r = opened(dir.path(), template, &[("0.bin", &streams[0]), ("1.bin", &streams[1])]);
+    assert!(made(&mut r) == template);
+}
+
+/// Raw sound can begin with any bytes.
+#[test]
+fn raw_sound_that_begins_like_something_else_is_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let (v, a, old) = (video(3000), pcm(200, 7), template());
+    let starts: [&[u8]; 8] = [&[0, 0, 1, 9], b"RIFF", b"RIFF\0\0\0\0WAVE", b"RIFF\0\0\0\0WAVELIST\x20\0\0\0", &[0, 0, 0, 1, 0x67, 77], &[0, 0, 1, 9, 0x10, 0, 0, 1, 0x67, 200, 0, 30], &[0, 0, 1, 0xB3], &mpeg_start()[..12]];
+    for start in starts {
+        let sound = with_start(start, &a);
+        // Unchanged, and as a new sound for another template.
+        round_trip(&create_pamf(&v, Some(&sound), &CreateOptions::default()).unwrap());
+        let mut r = opened(dir.path(), &old, &[("v.h264", &v), ("new.pcm", &sound)]);
+        assert!(extract_streams(&parse_pamf(&made(&mut r)).unwrap()).unwrap()[1] == sound, "{start:x?}");
+    }
+}
+
+/// What the template holds is right for it, whatever its table says.
+#[test]
+fn what_begins_as_in_the_template_is_taken() {
+    let mut unknown = template();
+    unknown[0x88] = 0xFE;
+    round_trip(&unknown);
+    // A sound whose bytes are a whole WAV header, and one in a row for video.
+    let sound = with_start(&wav_start(200 * 960), &pcm(200, 7));
+    let mut odd = create_pamf(&video(3000), Some(&sound), &CreateOptions::default()).unwrap();
+    round_trip(&odd);
+    odd[0x88] = 0x02;
+    round_trip(&odd);
+    // The size counts all the same.
+    let dir = tempfile::tempdir().unwrap();
+    let r = opened(dir.path(), &unknown, &[("0.bin", &video(3000)[1..]), ("1.bin", &pcm(200, 7))]);
+    assert!(problem(&r).1.contains("is AVC"), "another beginning");
+    let long = [video(3000), vec![0]].concat();
+    let r = opened(dir.path(), &unknown, &[("0.bin", &long), ("1.bin", &pcm(200, 7))]);
+    assert!(problem(&r).1.ends_with("1 too many."));
+}
+
+/// `create` refuses these, but they are H.264.
+#[test]
+fn other_h264_fits_a_row_for_h264_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (v, a, old) = (video(3000), pcm(200, 7), template());
+    for other in [Video { profile: 66, ..Video::default() }, Video { progressive: false, ..Video::default() }] {
+        let mut other = other.stream(&pictures(2, 15, false, |_| 3100));
+        assert!(pamftool::video_facts(&other).is_err());
+        other.truncate(v.len());
+        let mut r = opened(dir.path(), &old, &[("x.h264", &other), ("a.pcm", &a)]);
+        assert!(r.is_ready(), "{:?}", r.problems());
+        r.choose(1, dir.path().join("x.h264"));
+        wait(&mut r);
+        assert!(problem(&r).1.ends_with("but x.h264 is AVC (H.264)."));
+    }
+}
+
+/// The template's entry points are already checked by the library, so no file fails
+/// only in the checks behind it.  The answers are counted instead.
+#[test]
+fn a_rebuild_that_is_not_wanted_lets_go_and_stops() {
+    let old = template();
+    for answers in 0..3 {
+        let template = Arc::new(Pamf::read(old.clone(), &|| true).unwrap());
+        let files = [video(3000), pcm(200, 7)].map(|data| Arc::new(StreamFile::read(data)));
+        let asked = Cell::new(0);
+        let wanted = || {
+            assert!(Arc::strong_count(&template) == 1 && files.iter().all(|f| Arc::strong_count(f) == 1), "the inputs are still held");
+            asked.set(asked.get() + 1);
+            asked.get() <= answers
+        };
+        let result = rebuild(template.clone(), files.to_vec(), &wanted);
+        match answers {
+            2 => assert!(result.unwrap() == old),
+            _ => assert_eq!(result.unwrap_err(), "no longer wanted"),
         }
     }
 }
