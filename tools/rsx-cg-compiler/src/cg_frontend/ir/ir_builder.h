@@ -471,6 +471,9 @@ private:
     IRValueID buildIndexExpr(IndexExpr* expr);
     IRValueID buildTernaryExpr(TernaryExpr* expr);
     IRValueID buildCastExpr(CastExpr* expr);
+    IRValueID wholeNumberInFloat(const IRTypeInfo& from, const IRTypeInfo& to, IRValueID value);
+    // Set for the cast to float inside a cast to a whole number only.
+    bool wholeThroughFloat_ = false;
     IRValueID buildConstructorExpr(ConstructorExpr* expr);
 
     // Assignment building (separate because it modifies lvalues)
@@ -558,6 +561,7 @@ private:
                                    IRValueID right, bool narrowOperands = true);
     IRValueID foldIntegerNumbers(IROp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right,
                                  bool unsignedOperand = false);
+    IRValueID foldBitOperation(IROp op, TypeNode* result, BinaryExpr* expr, IRValueID left, IRValueID right);
     IRValueID compareIntegerConstants(IROp op, const IRTypeInfo& resultType, IRType leftType, IRType rightType,
                                       IRValueID left, IRValueID right);
     // A negative constant int as the unsigned int it converts to.
@@ -566,8 +570,10 @@ private:
     bool exactLanes(IRValueID id, std::vector<double>& out) const;
     IRValueID foldSmallIntegers(IROp op, const IRTypeInfo& type, IRValueID lhs, IRValueID rhs);
     IRValueID smallIntegerConstant(TypeNode* target, IRValueID value, bool fromFloat);
+    IRValueID constantAsSmall(const ExprNode* side, BaseType common, IRValueID value);
     IRValueID wholeConstantVector(IRType element, const IRTypeInfo& type, IRValueID value);
-    IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
+    IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc,
+                               bool fromFloat = false);
     IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);
     IRValueID foldNarrowConstantConversion(TypeNode* target, IRValueID value, const ExprNode* from = nullptr);
     const ExprNode* returnedBy(const CallExpr* call, const FunctionDecl*& function) const;

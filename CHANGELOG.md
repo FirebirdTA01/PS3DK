@@ -15,6 +15,23 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Sample `hello-ppu-xmb-icon`: an animated icon on the XMB.**  Its build makes an `ICON1.PAM`
+  with `pamftool create` and puts it into the package.  The video and the script that draws it are
+  included.  Playback on a console has not been tried yet.
+
+- **`vag-gui`: VAG sounds in a window.**  Opens a WAV or VAG file, shows its waveform and loop, and plays
+  the source, the encoded sound and the join of the loop.  A loop value that is not on a 28-sample block
+  is refused with the valid ones beside it.  Exports a mono file or a `_L` / `_R` pair, asks before it
+  replaces a file, and leaves both old files in place when one of a pair cannot be written.  The `vagconv`
+  library has two new parts for it: `vag_info`, and `VagPlayer`, which decodes on through a loop.
+  The waveform zooms down to single samples and scrolls; samples are selected with the mouse, keys or
+  numbers and played alone, and the loop ends can be dragged.
+  Samples can be cut, copied, pasted, deleted, trimmed and replaced by silence, with undo and redo.  The
+  loop moves with its samples, and the opened file is never changed.  The window asks before edits or a
+  loop that were not exported are lost.  With an opened VAG, edits keep to its 28-sample blocks, so that
+  encoding it again loses almost no quality; the window warns when an edit has moved the sound off them.
+  Guide: `docs/tools/vag-gui.md`.
+
 - **`pamftool create`: a new PAMF from separate streams.**  One progressive H.264 stream and, if
   wanted, one LPCM stream (48 kHz, 16 bit, stereo) become a PAMF without a template: header, times,
   packs and entry points are computed, and `extract` gives the streams back unchanged.  Everything
@@ -148,6 +165,10 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Desktop tools: a click no longer scrolls the page.**  In `sfo-gui`, `vag-gui` and the others that
+  use the shared page, a click with a moving pointer could throw the page away from under it.  Pages
+  scroll with the wheel and the scroll bar.
+
 - **`rsx-cg-compiler`: structs with a value at file scope.**  `static const S g = {3, {1, 2, 3, 4}};`
   was refused.  A static struct starts with its value, also when it is a call or another struct, and a
   static struct may contain an array.  One that is not static is a uniform: `S g = {..};` gives each
@@ -173,14 +194,30 @@ The version stamped into builds is generated from the most recent
   `unsigned int` gives the same number.
 - **`rsx-cg-compiler`: constants of the `short` and `char` types are cut to 16 and 8 bits.**
   `short k = 70000;` is 4464 and `(unsigned char)300` is 44, as on the established compiler; both kept
-  the whole number.  Struct initializers accept members of these types.
+  the whole number.  `+ - * / %`, minus and `~` keep the type: `(unsigned char)200 + (unsigned char)100`
+  is 44, and `-(unsigned short)5` is 65531.  Two of these types meet in the wider one, or in the unsigned one
+  of the same width: `(short)-9 / (unsigned short)2` is 32763; next to an `int` each counts as an `int`,
+  also in loops and array indices.  Struct initializers accept members of these types.
 - **`rsx-cg-compiler`: struct definitions wherever a type can stand.**  `static struct V { .. } g;`,
   `struct { .. } g;`, a struct inside a function or inside another struct, and one for a parameter or a
   function result were refused.  A tag from a block or a struct is known only there.
 
+- **`rsx-cg-compiler`: `&=`, `|=`, `^=`, `<<=` and `>>=`.**  They were a syntax error.  They work on numbers
+  that are known when the program is compiled, like `&`, `|`, `^`, `<<` and `>>`; a number of the running
+  program is refused with C5508, as on the established compiler.  `&`, `|` and `^` take a `bool` now.
+  `-8 >> 1u` gave 2147483648; a shift has the type of its left side, so it is -4.  A count with a
+  fraction is cut: `3 << 1.9` is 6.
+
+- **`rsx-cg-compiler`: a whole number in a `float` constant.**  `(int)(float)16777217` was 16777216, and
+  after `half f = 5u;` the value `-f` was infinity.  Such a number keeps its digits now when it becomes
+  an `int` again, `-f` is -5, and minus a `float` zero is -0.0, as on the established compiler.
+
 - **`rsx-cg-compiler`: whole numbers beyond 2^24.**  `int2(16777217, 3) * 3` lost its last digits, and
   `v.x > 16777216` could be wrong for such a number when another component of `v` was written on its own.
   Numbers that are known when the program is compiled keep all digits now; only the result is a float.
+
+- **`rsx-cg-compiler`: two members of one name in a struct are refused.**  `struct S { float4 p; float4 p; };`
+  was accepted.  It is an error now that names the member.
 
 - **`rsx-cg-compiler`: functions that return a struct.**  `S f(S s) { s.x += 1; return s; }` was refused,
   as were `return other(s);`, `return s.inner;`, a result passed on, `g(f(s))`, and `s = f(s);` for a

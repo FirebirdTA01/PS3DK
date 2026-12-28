@@ -217,6 +217,8 @@ pub fn page(ctx: &Context, contents: impl FnOnce(&mut Ui)) {
         .show(ctx, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
+                // Else a click with a moving pointer drags the page and throws it.
+                .drag_to_scroll(false)
                 .show(ui, |ui| {
                     Frame::none()
                         .inner_margin(Margin::symmetric(SPACE_XL + 4.0, SPACE_XL))

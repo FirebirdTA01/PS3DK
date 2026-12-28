@@ -503,6 +503,11 @@ bool TypeOperations::isAssignmentOp(BinaryOp op)
     case BinaryOp::MulAssign:
     case BinaryOp::DivAssign:
     case BinaryOp::ModAssign:
+    case BinaryOp::AndAssign:
+    case BinaryOp::OrAssign:
+    case BinaryOp::XorAssign:
+    case BinaryOp::ShiftLeftAssign:
+    case BinaryOp::ShiftRightAssign:
         return true;
     default:
         return false;
@@ -632,6 +637,12 @@ CgType TypeOperations::binaryOpResultType(BinaryOp op, const CgType& left, const
         return right;
     }
 
+    // A shift has the type of its left side: -8 >> 1u is -4, and a short stays
+    // a short, so 65535 << 16 of an unsigned short is 0 (measured).
+    if (op == BinaryOp::ShiftLeft || op == BinaryOp::ShiftRight)
+        return right.isVector() && right.vectorSize() > left.vectorSize()
+            ? CgType::Vec(left.scalarKind(), right.vectorSize()) : left;
+
     // Arithmetic and bitwise operators: promote types
     return promoteTypes(left, right);
 }
@@ -734,7 +745,11 @@ bool TypeOperations::isBinaryOpValid(BinaryOp op, const CgType& left, const CgTy
     // Bitwise operations require integral types
     if (isBitwiseOp(op))
     {
-        return left.isIntegral() && right.isIntegral() &&
+        // A bool is 0 or 1 here, but nothing shifts a bool.  1.9 as the count
+        // of a shift is 1 (measured).
+        const auto whole = [](const CgType& type) { return type.isIntegral() || type.scalarKind() == ScalarKind::Bool; };
+        const bool shift = op == BinaryOp::ShiftLeft || op == BinaryOp::ShiftRight;
+        return (shift ? left.isIntegral() : whole(left)) && (whole(right) || (shift && right.isNumeric())) &&
                areComponentWiseCompatible(left, right);
     }
 

@@ -1330,21 +1330,9 @@ static std::optional<LiteralNumber> literalNumber(const ExprNode* expr)
         {
             const bool isShift = binary->op == BinaryOp::ShiftLeft || binary->op == BinaryOp::ShiftRight;
             const bool isUnsigned = a->isUnsigned || (b->isUnsigned && !isShift);
-            std::optional<int64_t> value;
-            switch (binary->op)
-            {
-            case BinaryOp::BitwiseAnd: value = wrapInteger(a->integer & b->integer, isUnsigned); break;
-            case BinaryOp::BitwiseOr: value = wrapInteger(a->integer | b->integer, isUnsigned); break;
-            case BinaryOp::BitwiseXor: value = wrapInteger(a->integer ^ b->integer, isUnsigned); break;
-            case BinaryOp::ShiftLeft:
-            case BinaryOp::ShiftRight:
-                if (b->integer < 0 || b->integer > 31) return std::nullopt;
-                value = binary->op == BinaryOp::ShiftLeft
-                    ? wrapInteger(static_cast<int64_t>(static_cast<uint64_t>(a->integer) << b->integer), isUnsigned)
-                    : a->integer >> b->integer;
-                break;
-            default: value = foldIntegers(binary->op, a->integer, b->integer, isUnsigned); break;
-            }
+            const auto value = TypeOperations::isBitwiseOp(binary->op)
+                ? foldBits(binary->op, a->integer, b->integer, isUnsigned)
+                : foldIntegers(binary->op, a->integer, b->integer, isUnsigned);
             return value ? std::optional<LiteralNumber>(LiteralNumber::Whole(*value, isUnsigned)) : std::nullopt;
         }
         const float left = a->value(), right = b->value();
@@ -1415,7 +1403,9 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
     if (expr->op == BinaryOp::Comma)
         return rightType;
 
-    if (expr->op != BinaryOp::Assign && !TypeOperations::isLogicalOp(expr->op))
+    // The count of a shift does not change the left side: 2049 << 1h is 4098.
+    if (expr->op != BinaryOp::Assign && !TypeOperations::isLogicalOp(expr->op) &&
+        !TypeOperations::isBitwiseOp(expr->op))
     {
         const bool divides = expr->op == BinaryOp::Div || expr->op == BinaryOp::DivAssign;
         takeTypeOf(leftType, expr->right, rightType, divides);
@@ -1437,6 +1427,22 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
         {
             error(expr->loc, "C1021: operands to \"mod\" must be integral");
             return CgType::Error();
+        }
+        // k &= 2.0 is refused, k <<= 2.0 shifts by 2, and nothing shifts a bool (measured).
+        const bool shifts = expr->op == BinaryOp::ShiftLeftAssign || expr->op == BinaryOp::ShiftRightAssign;
+        if (shifts || expr->op == BinaryOp::AndAssign || expr->op == BinaryOp::OrAssign || expr->op == BinaryOp::XorAssign)
+        {
+            const auto isFloat = [](const CgType& type) {
+                return type.scalarKind() == ScalarKind::Float || type.scalarKind() == ScalarKind::Half ||
+                       type.scalarKind() == ScalarKind::Fixed;
+            };
+            if (isFloat(leftType) || (!shifts && isFloat(rightType)) ||
+                (shifts && leftType.scalarKind() == ScalarKind::Bool))
+            {
+                error(expr->loc, "invalid operands to '" + binaryOpToString(expr->op) +
+                      "' (have '" + leftType.toString() + "' and '" + rightType.toString() + "')");
+                return CgType::Error();
+            }
         }
         const bool narrowing = allowsScalarNarrowing(leftType, rightType);
         bool broadcast = false;

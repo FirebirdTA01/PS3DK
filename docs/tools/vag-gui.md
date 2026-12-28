@@ -1,0 +1,183 @@
+# vag-gui
+
+`vag-gui` makes VAG sounds in a window: open a WAV file, cut it to size, set a
+loop, hear the encoded result, and export it.  It uses the encoder and decoder of
+[`vagconv`](vagconv.md), so both write the same files.  The format, the loop
+rules and the quality are described there.
+
+Source: `tools/vag-gui` (Rust workspace).
+
+## Install and start
+
+The Windows SDK zip ships `%PS3DK%\bin\vag-gui.exe`.  On Linux
+`scripts/build-sdk.sh` installs it as `$PS3DEV/bin/vag-gui` and
+`$PS3DK/bin/vag-gui`.  Building it on Linux needs the ALSA headers
+(`libasound2-dev`); running it needs a desktop with OpenGL and `libasound.so.2`.
+
+```
+vag-gui [FILE]
+vag-gui --version
+```
+
+`--version` (or `-v`) opens no window and no sound device.  The exit status is 2
+for a wrong argument or when no window can be opened.
+
+## Open a sound
+
+Use **Open...**, Ctrl+O, or drop a file on the window.  The content decides what
+it is, not the name:
+
+- **WAV**: PCM 16-bit, one or two channels.  It is encoded to VAG.
+- **VAG**: played, and exported as a WAV file.  It is not encoded again, so its
+  loop and name can be read but not changed, until you [edit](#edit) its samples.
+
+The first card shows the channels, the sample rate, the length and the waveform
+of each channel.  When a file cannot be opened, the message
+is in the status bar and the open sound stays.
+
+Before another file is opened or the window closes, `vag-gui` asks when changes would
+be lost, and names them: the edits, the loop, or both.  It asks when the samples or a
+loop that you have set are neither in the opened file nor in the last export.  A
+VAG with a loop ends at the loop end: new sound behind it is not in the export, and
+the question says so.  It does not ask for a changed name, or for a loop that has
+only moved with an edit.
+
+## Look at the waveform and select
+
+| To | Do |
+|---|---|
+| Zoom in and out | **In**, **Out**, Ctrl+1, Ctrl+3, or Ctrl with the wheel at the pointer |
+| Zoom to the selection, show everything | **Selection** or Ctrl+E, **Whole sound** or Ctrl+F |
+| Scroll | The bar below the waveform, or Shift with the wheel |
+| Draw a quiet sound taller | **Taller**, **Flatter**, or Alt with the wheel |
+| Set the cursor | Click; Home and End go to the start and the end |
+| Select | Drag; Shift with a click moves the nearer end; Ctrl+A selects everything |
+| Select by numbers | Type into **From** and **to**; both are counted in samples |
+
+Close up, every sample is a dot; 16 samples are the closest view.  The ruler shows
+seconds, and close up the numbers of the samples.  A selection from 100 to 200
+holds samples 100 to 199.  The line below the waveform names the sample under the
+pointer and its value.  Taller and flatter change only the picture.
+
+## Edit
+
+| To | Do |
+|---|---|
+| Cut, copy | **Cut** or Ctrl+X, **Copy** or Ctrl+C |
+| Paste | **Paste** or Ctrl+V: in the place of the selection, or at the cursor |
+| Delete the selection | **Delete**, Del or Backspace |
+| Keep only the selection | **Trim** or Ctrl+T |
+| Put in silence | **Insert silence**, with the number of samples beside it: in the place of the selection, or at the cursor |
+| Undo, redo | **Undo** or Ctrl+Z, **Redo** or Ctrl+Y or Ctrl+Shift+Z |
+
+An edit changes all channels.  What was put in is selected afterwards.  At least
+one sample must stay.  While a text or number field has the focus, the keys work
+in that field and not on the sound.
+
+The opened file is never changed; **(edited)** behind its name says that the sound
+differs from it.  **Export** writes the edited sound.
+
+Copied samples stay when another file is opened, so they can be pasted there.  The
+sample rates must be the same, because the samples would play at another pitch;
+nothing is converted.  Mono samples go to both sides of a stereo sound, and stereo
+samples become the middle of both sides in a mono sound.  Other programs get only a
+short text from the clipboard, not the sound, and sound from them cannot be pasted.
+
+Undo also brings back the loop and the selection from before the step.  Setting a
+loop or a selection is no step of its own.  Up to 512 MB of old samples are kept;
+then the oldest steps are forgotten, but the last one can always be undone.
+
+The loop moves with its samples.  What is pasted exactly at one of its ends is
+outside of it.  The status bar says when samples inside the loop have changed, or
+when nothing of it is left and it was switched off.  After an edit the ends are often
+no multiples of 28 any more.  They are not rounded: the fields show the valid values
+as below, and until you choose one the waveform shows no loop and the export is
+off.  Further edits are possible meanwhile.  Only a loop that makes no sense, such as
+an end before the start, must be corrected or switched off before the next edit.
+
+An edited VAG is encoded again from its decoded samples.  How much quality that
+costs depends on the [blocks](#whole-blocks-of-a-vag); the window says which it is.
+Its loop and name can then be changed, and the export writes a VAG.  The file name must
+be another one, because the opened file is never written.  Undo back to the
+opened samples gives the file as it was.
+
+### Whole blocks of a VAG
+
+A VAG file holds blocks of 28 samples.  As long as the sound stays on them, encoding
+it again loses almost nothing: what is before an edit stays the same, and what is
+after it can change very slightly, mostly right behind the edit.  An edit that
+moves the sound off its blocks compresses everything after it a second time.
+
+So with an opened VAG the switch **Whole blocks** is on.  The selection and the
+cursor go to multiples of 28 samples, with the mouse and with numbers, and so does
+the length of **Insert silence**, which is then at least 28.  The end of the sound
+can always be selected.  Leave it on unless you need an exact place, and switch it off
+for that.  It is on again for the next VAG.  A WAV has no such switch, because its
+samples are encoded for the first time.  The loop ends keep their own rule.
+
+What you paste is never made longer or shorter.  When it moves the sound off its
+blocks, the status bar says so, and the window warns until the blocks are right
+again: after undo, or after another edit that puts the sound back on them.  Samples
+that were copied from a VAG with the switch off are compressed a second time
+themselves, and the window does not notice that.
+
+## Set a loop
+
+Switch on **The sound repeats** and type the start and the end in samples.  Both
+must be multiples of 28, one block, as for `vagconv encode --loop`.  A wrong value
+is never rounded: the field turns red, and the valid values beside it are offered
+as buttons.  Sound behind the loop end is not written, and the window says how
+many samples that is.
+
+The ends can also be dragged in the waveform.  They then go to the nearest block, and
+at least one block stays between them.
+
+## Listen
+
+| Button | Plays |
+|---|---|
+| Play selection | The selected samples as they are, once |
+| Play from cursor | The same from the cursor to the end, when nothing is selected |
+| Play source | The sound as it is, with your edits; not for an unedited VAG |
+| Play encoded | The encoded sound from its start, on through the loop until **Stop** |
+| Play loop join | The same, from one second before the loop end |
+
+The space bar starts the first of these and stops whatever plays.  While a sound
+plays, the waveform moves on with it, unless you have scrolled away.
+
+The preview decodes the encoded blocks and goes on through the loop with the two
+samples that the prediction needs, as `libsnd3` does.  The first samples after a
+jump can therefore differ from the first pass.  When a loop clicks at the join,
+move its ends to places where the wave has the same height and direction.  Sample
+rates above 384000 Hz are not played.
+
+This is a preview in software.  What the PS3's sound hardware does at the jump was
+not measured.  The sound is also converted to the rate of the PC's sound device.
+
+Without a sound device the buttons give a message; everything else works.  An edit
+of the samples stops the preview.  A new loop does not change a preview that is
+already playing; press the button again.
+
+## Export
+
+**Export** or Ctrl+S.  The last card lists the files before they are written:
+
+- a mono WAV gives `NAME.vag`;
+- a stereo WAV gives `NAME_L.vag` and `NAME_R.vag`, with the same loop and name;
+- a VAG gives `NAME.wav`, one pass of the sound; an edited one gives `NAME.vag`.
+
+**Name in the file** is the name in the VAG header, up to 16 bytes.  A longer one is
+refused, not cut.
+
+A file that exists is marked, and the window asks once, with the names, before it
+replaces anything.  Everything is encoded and on the disk under temporary names
+before the first old file is touched.  When a step fails, the old files are put
+back, both of them for a pair.  The opened file itself is never written.
+
+Only the file that you were asked about is replaced.  When another program has put
+a different file or a folder there since, the export stops and leaves it alone.
+Only a change in the very short time between the last check of a file and its
+replacement cannot be noticed.  If
+the old file then cannot go back to its place, the message names its copy, a file
+`.NAME.NUMBER.old` in the same folder.  The message of a failed export stays at the
+top of the window until you dismiss it.
