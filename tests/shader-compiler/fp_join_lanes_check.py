@@ -2,12 +2,14 @@
 
 Every pair is built with the step (the default) and without it
 (RSX_FP_JOIN_LANES=0).  A pair that may join gives a shorter program with the
-same values and no more registers.  A pair that must stay apart keeps both its
-operations: the program has the same instructions other than MOV both ways.  The
-two copies of an input that the pair reads may still join (MOV R0.x and MOV R1.x
-of b.x and b.y become one MOV R0.xy), which is why the bytes are not compared.
-Each of those pairs stands beside one that differs from it in one thing only and
-does join, so a pair that stays apart for another reason shows.
+same values and no more registers.  A pair that must stay apart gives the same
+bytes both ways; each of those stands beside a pair that differs from it in one
+thing only and does join, so a pair that stays apart for another reason shows.
+
+An instruction that reads two inputs reads the second through a copy of its own
+(MOV R0.x of b.x), and two such copies of one input are themselves a pair that
+joins.  So a pair that must stay apart reads one input only, or its row would be
+shorter by the copies.
 """
 import contextlib
 import io
@@ -27,6 +29,7 @@ TAIL = 'float4 r=float4(p,q,q,p)*a+b*p;r=r*b+a*q;return r;}'
 # name: (the two operations, do they join; None: they may)
 CASES = {
     'product': ('float p=a.x*b.x;float q=a.y*b.y;', True),
+    'product of one input': ('float p=a.x*a.z;float q=a.y*a.w;', True),
     # Does not join so far, and loses nothing by it: each product keeps its
     # first input and reads the other through a copy (legalizeInputOperands), so
     # one reads a and a copy of b, the other b and a copy of a, and no operand
@@ -38,6 +41,10 @@ CASES = {
     'smallest': ('float p=min(a.x,b.x);float q=min(a.y,b.y);', True),
     'comparison': ('float p=(float)(a.x<b.x);float q=(float)(a.y<b.y);', True),
     'half': ('half p=(half)a.x*(half)b.x;half q=(half)a.y*(half)b.y;', True),
+    # Copies: the same operation, MOV, on one lane each of one input.
+    'two inputs saturated': ('float p=saturate(a.x);float q=saturate(a.y);', True),
+    # A sign belongs to the whole source, so these two copies stay apart.
+    'two inputs saturated, one negated': ('float p=saturate(a.x);float q=saturate(-a.y);', False),
     # With a NaN on one side the result of MAX and MIN can depend on the order.
     'largest, operands the other way round': ('float p=max(a.x,b.x);float q=max(b.y,a.y);', False),
     'smallest, operands the other way round': ('float p=min(a.x,b.x);float q=min(b.y,a.y);', False),
@@ -46,9 +53,9 @@ CASES = {
     'one factor as absolute value': ('float p=abs(a.x)*b.x;float q=a.y*b.y;', False),
     'the second reads the first': ('float p=a.x*b.x;float q=p*b.y;', False),
     'one result saturated': ('float p=saturate(a.x*b.x);float q=a.y*b.y;', False),
-    'one result in a half register': ('half p=(half)(a.x*b.x);float q=a.y*b.y;', False),
+    'one result in a half register': ('half p=(half)(a.x*a.z);float q=a.y*a.w;', False),
     'factors from other registers': ('float p=a.x*b.x;float q=a.y*a.z;', False),
-    'different operations': ('float p=a.x*b.x;float q=a.y+b.y;', False),
+    'different operations': ('float p=a.x*a.z;float q=a.y+a.w;', False),
 }
 
 VERTEX = ('void main(float4 p:POSITION,float4 c:TEXCOORD0,uniform float4x4 m,out float4 o:POSITION,'
@@ -111,11 +118,8 @@ def main():
         elif joins is None:
             if length(on) > length(off):
                 bad.append('%s: %d instructions, %d without the step' % (name, length(on), length(off)))
-        else:
-            if work(on) != work(off):
-                bad.append('%s: joined, other operations than without the step: %s, not %s' % (name, work(on), work(off)))
-            if length(on) > length(off):
-                bad.append('%s: %d instructions, %d without the step' % (name, length(on), length(off)))
+        elif on != off:
+            bad.append('%s: joined, %d instructions against %d' % (name, length(on), length(off)))
         if small.registers(on) > small.registers(off):
             bad.append('%s: %d registers, %d without the step' % (name, small.registers(on), small.registers(off)))
         print('%s: %d instructions in %d registers, without the step %d in %d'
