@@ -13906,6 +13906,15 @@ private:
         for (size_t i = 0; i < code.size(); ++i) {
             if (!candidate(code[i])) {
                 if (joinReasons_ && oneLane(code[i])) note(notCandidate(code[i]));
+                // Writes of one lane other than x are no candidates at all so
+                // far; the report counts them, or it would name a small part
+                // of what stays alone.
+                const int m = code[i].dst.writemask;
+                if (joinReasons_ && joinable(code[i].op) && tempDst(code[i].dst) && (m == 2 || m == 4 || m == 8)) {
+                    const auto it = info.find(code[i].dst.index);
+                    note(it != info.end() && it->second.writes == 1 ? "the only write of its register, to lane y, z or w"
+                                                                    : "lane y, z or w of a register filled lane by lane");
+                }
                 continue;
             }
             const char* refused = "no instruction of its kind within the distance";
