@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape};
+use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, ViewportCommand, ViewportEvent, ViewportId};
 use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
 use vag_gui::gui::App;
 use vag_gui::model::{Level, Model};
@@ -25,6 +25,10 @@ struct Window {
     texts: Vec<(String, Rect)>,
     /// What was put into the clipboard last.
     copied: String,
+    /// The system asks the window to close in the next frame.
+    closing: bool,
+    /// What the window has told the system since then.
+    commands: Vec<ViewportCommand>,
     /// The waveforms that are drawn.
     lanes: usize,
     /// The first of them.
@@ -58,7 +62,7 @@ impl Window {
         ps3dk_ui::install(&ctx);
         let mut model = Model::new(Box::new(output));
         model.open(path);
-        let mut window = Window { ctx, app: App::new(model), texts: vec![], copied: String::new(), lanes: 0, wave: Rect::NOTHING, height: 1200.0, modifiers: Modifiers::NONE, time: 0.0 };
+        let mut window = Window { ctx, app: App::new(model), texts: vec![], copied: String::new(), closing: false, commands: vec![], lanes: 0, wave: Rect::NOTHING, height: 1200.0, modifiers: Modifiers::NONE, time: 0.0 };
         window.frame(vec![]);
         window.frame(vec![]);
         window
@@ -76,8 +80,14 @@ impl Window {
     fn frame_with(&mut self, events: Vec<Event>, dropped_files: Vec<egui::DroppedFile>) {
         self.time += 0.1;
         let size = egui::vec2(960.0, self.height);
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(self.time), events, dropped_files, modifiers: self.modifiers, ..Default::default() };
+        let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(self.time), events, dropped_files, modifiers: self.modifiers, ..Default::default() };
+        if std::mem::take(&mut self.closing) {
+            input.viewports.entry(ViewportId::ROOT).or_default().events.push(ViewportEvent::Close);
+        }
         let out = self.ctx.run(input, |ctx| self.app.show(ctx));
+        if let Some(window) = out.viewport_output.get(&ViewportId::ROOT) {
+            self.commands.extend(window.commands.iter().cloned());
+        }
         if !out.platform_output.copied_text.is_empty() {
             self.copied = out.platform_output.copied_text.clone();
         }
@@ -98,6 +108,17 @@ impl Window {
     fn at(&self, text: &str) -> Pos2 {
         let found = self.texts.iter().find(|(t, _)| t == text);
         found.unwrap_or_else(|| panic!("no {text:?} in {:?}", self.texts.iter().map(|t| &t.0).collect::<Vec<_>>())).1.center()
+    }
+
+    /// The user closes the window.  Gives whether it closes: eframe does that
+    /// unless it is told not to in the same frame.
+    fn close(&mut self) -> bool {
+        self.closing = true;
+        self.commands.clear();
+        self.frame(vec![]);
+        let closes = !self.commands.contains(&ViewportCommand::CancelClose);
+        self.frame(vec![]);
+        closes
     }
 
     fn click(&mut self, pos: Pos2) {
@@ -609,4 +630,15 @@ fn an_edited_vag_warns_about_its_quality() {
     w.key(Key::Delete, Modifiers::NONE);
     assert!(w.app.model.is_edited());
     assert_eq!(seen(&w), (false, true, false));
+}
+
+#[test]
+fn closing_with_edits_asks_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    assert!(w.close(), "nothing was edited");
+    w.app.model.selection = 100..300;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(w.app.model.is_edited());
+    assert!(!w.close(), "the window closes and the edits are lost");
 }
