@@ -1254,9 +1254,14 @@ fn the_crossfade_says_why_it_is_off() {
     w.frame(vec![]);
     w.frame(vec![]);
     assert_eq!(w.lanes, 2);
+    w.app.model.selection = 0..28;
+    w.frame(vec![]);
+    assert!(w.sees("On 28 selected samples") && w.sees("Always the whole sound"));
     w.press("Stereo to mono");
     w.frame(vec![]);
     assert_eq!((w.lanes, w.app.model.undo_name(), w.sees("Stereo to mono (")), (1, Some("Stereo to mono"), false));
+    assert_eq!(w.app.model.sound.as_ref().unwrap().channels.iter().map(Vec::len).collect::<Vec<_>>(), [2810]);
+    assert!(!w.sees("Always the whole sound"));
     assert!(!w.texts.iter().any(|(text, rect)| text == "Stereo to mono" && rect.top() < w.height - 60.0), "only in the status");
 }
 
@@ -1264,5 +1269,5 @@ fn the_crossfade_says_why_it_is_off() {
 fn a_mono_sound_has_no_button_for_mono() {
     let dir = tempfile::tempdir().unwrap();
     let w = vag_window(dir.path());
-    assert!(w.sees("Remove DC offset") && !w.sees("Stereo to mono"));
+    assert!(w.sees("Remove DC offset") && !w.sees("Stereo to mono") && !w.sees("Always the whole sound"));
 }

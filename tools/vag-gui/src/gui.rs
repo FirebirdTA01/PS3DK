@@ -548,9 +548,14 @@ impl App {
                     }
                 });
                 let stereo = self.model.sound.as_ref().is_some_and(|sound| sound.channels.len() > 1);
-                let hint = "Both channels become their middle, always in the whole sound. The export is then one VAG";
-                if stereo && ui.button("Stereo to mono").on_hover_text(hint).clicked() {
-                    self.model.to_mono();
+                if stereo {
+                    ui.horizontal_wrapped(|ui| {
+                        let hint = "Both channels become their middle. A VAG export is then one file instead of two";
+                        if ui.button("Stereo to mono").on_hover_text(hint).clicked() {
+                            self.model.to_mono();
+                        }
+                        ui.label("Always the whole sound");
+                    });
                 }
                 let decibels = |ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>| {
                     let field = egui::DragValue::new(value).range(range).speed(0.1).fixed_decimals(1).suffix(" dB");
@@ -659,7 +664,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 let ready = !self.model.is_exporting() && self.model.crossfade <= most;
                 let button = ui.add_enabled(ready, egui::Button::new("Crossfade the join"));
-                if button.on_hover_text("The last samples of the loop go over into those before its start. This changes the end of the loop, not its start").clicked() {
+                if button.on_hover_text("Mixes the last samples of the loop with as many before its start. The start and end numbers of the loop stay").clicked() {
                     self.model.crossfade_loop();
                 }
                 let field = egui::DragValue::new(&mut self.model.crossfade).range(1..=sound_edit::MAX_LEN).suffix(" samples");

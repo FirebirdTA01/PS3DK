@@ -179,10 +179,12 @@ impl Editor {
         let new: Vec<Vec<i16>> = now.channels.iter().map(|c| c[part.clone()].iter().zip(&c[before.clone()]).enumerate().map(|(i, (&a, &b))| mix(a, b, i)).collect()).collect();
         let parts: Vec<&[i16]> = now.channels.iter().map(|c| &c[part.clone()]).collect();
         let Some(changed) = changed(&parts, &new).map(|r| part.start + r.start..part.start + r.end) else { return Ok(None) };
-        // Every new sample is made of two old ones.
+        // Every new sample is made of two old ones, only the last one is a copy of the
+        // one before the start.
         let by = range.end - range.start;
         let others = opened(now, &(changed.start - by..changed.end - by)).into_iter().map(|r| r.start + by..r.end + by);
-        let made_of = opened(now, &changed).into_iter().chain(others).collect();
+        let old = changed.start..changed.end.min(range.end - 1);
+        let made_of = opened(now, &old).into_iter().chain(others).collect();
         Ok(Some(self.put("Crossfade", &part, &new, &changed, &changed, made_of)))
     }
 

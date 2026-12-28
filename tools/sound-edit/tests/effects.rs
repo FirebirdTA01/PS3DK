@@ -445,7 +445,7 @@ fn a_crossfade_knows_both_places_it_is_made_of() {
     };
     assert_eq!(marks(0..10), [1900..2000]);
     assert_eq!(marks(1900..2000), [1900..2000], "the sound before the start");
-    assert_eq!(marks(900..1000), [1900..2000], "the sound at the end");
+    assert_eq!(marks(900..1000), [1900..1999], "the sound at the end, which the last sample does not have");
 }
 
 #[test]
@@ -505,4 +505,35 @@ fn opposite_sides_are_silent_in_mono() {
     let mut e = editor(vec![left, right], None);
     e.to_mono();
     assert_eq!(*e.state().channels, [vec![0; 500]]);
+}
+
+#[test]
+fn a_crossfade_of_one_sample_is_a_copy() {
+    for (mute, treated) in [(0..28, vec![]), (28..56, vec![55..56])] {
+        let mut e = editor(vec![vec![1000; 56]], Some(28..56));
+        e.select(mute);
+        e.apply_effect(Effect::Mute, false).unwrap();
+        let before = e.state().channels[0][27];
+        assert_eq!(e.crossfade_loop(1), Ok(Some(LoopChange::Changed)));
+        assert_eq!((e.state().channels[0][55], &e.state().treated), (before, &treated));
+        assert!(e.state().pieces.iter().all(|p| p.at + p.len <= 55), "it is not the opened sample");
+    }
+    // The last sample is right already; the one before it is still mixed.
+    let mut e = editor(vec![vec![1000; 56]], Some(28..56));
+    for mute in [0..28, 55..56] {
+        e.select(mute);
+        e.apply_effect(Effect::Mute, false).unwrap();
+    }
+    e.crossfade_loop(2).unwrap();
+    assert_eq!((&e.state().channels[0][53..], &e.state().treated), (&[1000, 500, 0][..], &vec![54..55]));
+}
+
+#[test]
+fn a_crossfade_can_be_as_long_as_the_loop() {
+    // Silence before a steady loop: every sample changes, the markers stay.
+    let mut e = editor(vec![[vec![0; 100], vec![1000; 100]].concat()], Some(100..200));
+    e.crossfade_loop(100).unwrap();
+    let new = &e.state().channels[0][100..];
+    assert_eq!((new[0], new[49], new[99]), (990, 500, 0));
+    assert_eq!(e.state().loop_range, Some(100..200));
 }
