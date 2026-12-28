@@ -9,13 +9,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ps3dk_ui::wave::{snap, LoopEdge, Play};
-use sound_edit::{Clip, EditError, Editor, LoopChange, Piece, State, MAX_LEN};
+use sound_edit::{Clip, EditError, Editor, Effect, LoopChange, Piece, State, MAX_LEN};
 
 use crate::audio::{Output, Playing, Source};
 use crate::export::{check_wav, existing, output_paths, write_files, Existing};
 use crate::sound::{check_loop, check_name, encode, last_loop_end, LoopError, Sound, Vag};
 
 const BLOCK: u64 = SIZE as u64;
+/// Below the loudest value, because an encoded sound can go a little above its source.
+const PEAK: f64 = -1.0;
 const SIZE: usize = vagconv::VAG_SAMPLES_PER_BLOCK;
 /// The device still plays its last buffers when the source has ended.
 const TAIL: Duration = Duration::from_millis(400);
@@ -151,6 +153,11 @@ pub struct Model {
     pub export_errors: Vec<String>,
     /// The samples that a click on "Insert silence" puts in.
     pub silence: usize,
+    /// The values in the card of the effects, in dB.
+    pub volume: f64,
+    pub peak: f64,
+    /// An effect may cut off what gets too loud.
+    pub allow_clipping: bool,
     /// How many files were opened.
     pub opened: u64,
     whole_blocks: bool,
@@ -188,6 +195,9 @@ impl Model {
             confirm: None,
             export_errors: Vec::new(),
             silence: 1000,
+            volume: 0.0,
+            peak: PEAK,
+            allow_clipping: false,
             opened: 0,
             whole_blocks: true,
             editor: None,
@@ -241,6 +251,7 @@ impl Model {
         self.wav = None;
         self.compared = RefCell::new(None);
         self.whole_blocks = true;
+        (self.volume, self.peak, self.allow_clipping) = (0.0, PEAK, false);
         self.editor = Some(Editor::new(State::new(sound.channels.clone(), sound.rate, range.map(samples))));
         self.status = (Level::Good, format!("Opened {}", path.display()));
         self.sound = Some(sound);
@@ -340,6 +351,11 @@ impl Model {
 
     /// Make a change to the samples.  `act` gives what the status says.
     fn edit(&mut self, act: impl FnOnce(&mut Editor) -> Result<(String, LoopChange), EditError>) {
+        self.edit_or_not(|editor| act(editor).map(Some));
+    }
+
+    /// `None` means that the sound is as before, and there is no step to undo.
+    fn edit_or_not(&mut self, act: impl FnOnce(&mut Editor) -> Result<Option<(String, LoopChange)>, EditError>) {
         if self.is_exporting() {
             return self.fail("still exporting; change the sound when that is done".into());
         }
@@ -351,7 +367,8 @@ impl Model {
         editor.select(self.selection.clone());
         editor.set_loop(range);
         match act(editor) {
-            Ok((done, change)) => {
+            Ok(None) => self.status = (Level::Info, "Nothing changed".into()),
+            Ok(Some((done, change))) => {
                 self.take_state();
                 let end = match change {
                     LoopChange::Kept => "",
@@ -401,6 +418,11 @@ impl Model {
     /// they are compressed a second time.
     pub fn is_shifted(&self) -> bool {
         self.from_vag() && self.editor.as_ref().is_some_and(|editor| editor.state().shifted(SIZE))
+    }
+
+    /// Whether an effect has changed samples of an opened VAG.
+    pub fn is_treated(&self) -> bool {
+        self.from_vag() && self.editor.as_ref().is_some_and(|editor| !editor.state().treated.is_empty())
     }
 
     /// The switch for an opened VAG.
@@ -536,6 +558,27 @@ impl Model {
     pub fn insert_silence(&mut self) {
         let count = self.silence_len();
         self.edit(|editor| Ok((format!("Inserted {count} samples of silence"), editor.insert_silence(count)?)));
+    }
+
+    /// Change the selected samples, or all when nothing is selected.
+    pub fn apply_effect(&mut self, effect: Effect) {
+        let (count, may_clip) = (self.effect_range().len(), self.allow_clipping);
+        self.edit_or_not(|editor| {
+            let Some(done) = editor.apply_effect(effect, may_clip)? else { return Ok(None) };
+            let value = match effect {
+                Effect::Volume(db) => format!(" {db:+.1} dB"),
+                Effect::Normalize(db) => format!(" to {db:.1} dB"),
+                _ => String::new(),
+            };
+            let cut = if done.clipped > 0 { format!(". {} were too loud and are cut off", done.clipped) } else { String::new() };
+            Ok(Some((format!("{effect}{value} on {count} samples{cut}"), done.change)))
+        });
+    }
+
+    /// The samples that an effect changes.
+    pub fn effect_range(&self) -> Range<usize> {
+        let len = self.sound.as_ref().map_or(0, Sound::len);
+        if self.selection.is_empty() { 0..len } else { self.selection.start.min(len)..self.selection.end.min(len) }
     }
 
     /// The step that [`Model::undo`] takes back.

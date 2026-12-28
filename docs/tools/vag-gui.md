@@ -122,6 +122,31 @@ with the switch off are compressed a second time themselves, and the window does
 notice that.  With **WAV** chosen for the export there is no warning, because nothing
 is encoded.
 
+## Effects
+
+The card **Effects** changes the selected samples, or the whole sound when nothing is
+selected; the card says which.  Every effect works on all channels, keeps the length
+and the place of the loop, and is one step to undo.
+
+| Effect | What it does |
+|---|---|
+| Fade in, Fade out | from silence to the full sound, and back |
+| Reverse | plays it backwards |
+| Mute | silence in the same place |
+| Invert | turns the waveform upside down |
+| Remove DC offset | moves each channel so that its mean is 0 |
+| Change volume | -60 to +24 dB |
+| Normalize | the loudest sample gets the level beside the button; the balance of the channels stays |
+
+The card shows how loud the sound is now and with the chosen volume; 0 dB is the
+loudest that 16 bits can hold.  What would be too loud is refused, until you take a
+lower value, press **Loudest without clipping**, which puts in the highest value that
+fits, or switch on **Allow clipping**.
+
+An effect on an opened VAG compresses the changed samples a second time, and they lose
+some quality; the window says so.  Use the source WAV for it if you have one.  The
+window does not notice changed samples that are copied to another place.
+
 ## Set a loop
 
 Switch on **The sound repeats** and type the start and the end in samples.  Both

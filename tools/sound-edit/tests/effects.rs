@@ -1,0 +1,251 @@
+//! Every effect against known values and a plain second version.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use sound_edit::{clips, level, loudest_volume, Done, EditError, Editor, Effect, LoopChange, State};
+
+const ALL: [Effect; 8] = [Effect::Volume(-7.3), Effect::Normalize(-1.0), Effect::FadeIn, Effect::FadeOut, Effect::Reverse, Effect::Mute, Effect::RemoveOffset, Effect::Invert];
+
+fn editor(channels: Vec<Vec<i16>>, loop_range: Option<Range<usize>>) -> Editor {
+    Editor::new(State::new(Arc::new(channels), 44_100, loop_range))
+}
+
+/// Two sides that differ, with an offset, and no value above 12000.
+fn sound(len: usize) -> Vec<Vec<i16>> {
+    let side = |a: usize, b: i32| (0..len).map(|i| ((i * a % 20_011) as i32 - 9000 + b) as i16).collect();
+    vec![side(7919, 700), side(5003, -500)]
+}
+
+/// The effect alone on one mono sound.
+fn on(samples: &[i16], effect: Effect) -> Vec<i16> {
+    let mut e = editor(vec![samples.to_vec()], None);
+    e.apply_effect(effect, true).unwrap();
+    e.state().channels[0].clone()
+}
+
+/// The same without a function of the library, for one side.
+fn plain(effect: Effect, part: &[i16], loudest: i32) -> Vec<i16> {
+    let n = part.len();
+    let near = |v: f64| (v.abs() + 0.5).floor().copysign(v).clamp(-32768.0, 32767.0) as i16;
+    let mut new = Vec::new();
+    for (i, &s) in part.iter().enumerate() {
+        let s = f64::from(s);
+        new.push(match effect {
+            Effect::Volume(db) => near(s * (db / 20.0 * std::f64::consts::LN_10).exp()),
+            Effect::Normalize(_) => near(s * 29_204.0 / f64::from(loudest)),
+            Effect::FadeIn => near(s * i as f64 / n as f64),
+            Effect::FadeOut => near(s * (n - 1 - i) as f64 / n as f64),
+            Effect::Reverse => part[n - 1 - i],
+            Effect::Mute => 0,
+            Effect::RemoveOffset => {
+                let mut sum = 0.0;
+                part.iter().for_each(|&s| sum += f64::from(s));
+                (s - f64::from(near(sum / n as f64))) as i16
+            }
+            Effect::Invert => near(-s),
+        });
+    }
+    new
+}
+
+#[test]
+fn every_effect_changes_the_selection_only_and_undo_is_exact() {
+    let old = sound(3001);
+    for effect in ALL {
+        // Nothing selected means everything.
+        for (selected, part) in [(500..1501, 500..1501), (700..700, 0..3001)] {
+            let mut e = editor(old.clone(), None);
+            e.select(selected.clone());
+            let done = e.apply_effect(effect, false).unwrap().unwrap();
+            assert_eq!(done, Done { change: LoopChange::Kept, clipped: 0 }, "{effect}");
+            let loudest = old.iter().flat_map(|c| &c[part.clone()]).map(|&s| i32::from(s).abs()).max().unwrap();
+            for (old, new) in old.iter().zip(e.state().channels.iter()) {
+                assert_eq!(new[part.clone()], plain(effect, &old[part.clone()], loudest), "{effect}");
+                assert_eq!((&new[..part.start], &new[part.end..]), (&old[..part.start], &old[part.end..]), "{effect}");
+            }
+            let new = e.state().clone();
+            assert_eq!(new.selection, selected);
+            assert_eq!(e.undo(), Some(effect.name()));
+            assert_eq!(*e.state().channels, old, "{effect}");
+            e.redo();
+            assert_eq!(*e.state(), new, "{effect}");
+        }
+    }
+}
+
+#[test]
+fn volume_rounds_to_the_nearest_and_limits() {
+    // The second of two samples gets exactly one half.
+    for (old, new) in [(3, 2), (-3, -2), (5, 3), (-5, -3), (1, 1), (4, 2)] {
+        assert_eq!(on(&[9, old], Effect::FadeIn), [0, new], "halves away from zero");
+    }
+    assert_eq!(on(&[1000, -1000, 7, 0], Effect::Volume(-3.0)), [708, -708, 5, 0]);
+    let double = 20.0 * 2f64.log10();
+    assert_eq!(on(&[100, -100, 16_383, 16_384, -16_384, -16_385], Effect::Volume(double)), [200, -200, 32_766, 32_767, -32_768, -32_768]);
+}
+
+#[test]
+fn too_loud_is_refused_until_it_is_allowed() {
+    let mut e = editor(vec![vec![16_384, -16_384, -16_385, 5]], None);
+    let double = Effect::Volume(20.0 * 2f64.log10());
+    let old = e.state().clone();
+    assert_eq!(e.apply_effect(double, false), Err(EditError::TooLoud(2)));
+    assert_eq!((e.state(), e.undo_name()), (&old, None));
+    assert_eq!(e.apply_effect(double, true), Ok(Some(Done { change: LoopChange::Kept, clipped: 2 })));
+    // An offset can push the other side over the edge.
+    let mut e = editor(vec![vec![32_767, -30_000, -30_000]], None);
+    assert_eq!(e.apply_effect(Effect::RemoveOffset, false), Err(EditError::TooLoud(1)));
+    // Not a cut: it is the only value without an opposite.
+    let mut e = editor(vec![vec![i16::MIN, i16::MAX]], None);
+    assert_eq!(e.apply_effect(Effect::Invert, false).unwrap().unwrap().clipped, 0);
+    assert_eq!(e.state().channels[0], [i16::MAX, -i16::MAX]);
+}
+
+#[test]
+fn the_volume_that_just_fits() {
+    assert_eq!((level(0, 0), loudest_volume(0, 0)), (None, None), "silence");
+    assert_eq!(level(i16::MIN, 5), Some(0.0));
+    assert!((level(-100, 16_384).unwrap() + 6.0206).abs() < 0.001);
+    for (low, high) in [(-1, 0), (0, 1), (-3000, 200), (-200, 3000), (-16_384, 16_384), (-32_768, 0), (0, 32_767), (5, 9000), (-9000, -5)] {
+        let db = loudest_volume(low, high).unwrap();
+        assert!(!clips(low, high, db), "{low} {high} {db}");
+        assert!(db == 24.0 || clips(low, high, db + 0.11), "{low} {high} {db}");
+        let mut e = editor(vec![vec![low, high]], None);
+        assert!(e.apply_effect(Effect::Volume(db), false).is_ok(), "{low} {high} {db}");
+    }
+}
+
+#[test]
+fn normalizing_keeps_the_balance() {
+    let mut e = editor(vec![vec![1000, -500], vec![100, -2000]], None);
+    e.apply_effect(Effect::Normalize(0.0), false).unwrap();
+    assert_eq!(*e.state().channels, [vec![16_384, -8192], vec![1638, -32_767]]);
+    let mut e = editor(sound(3000), None);
+    e.apply_effect(Effect::Normalize(-1.0), false).unwrap();
+    let loudest = e.state().channels.iter().flatten().map(|s| s.unsigned_abs()).max();
+    assert_eq!(loudest, Some(29_204), "-1 dB of 32767");
+    assert_eq!(e.apply_effect(Effect::Normalize(-1.0), false), Ok(None), "it is there already");
+}
+
+#[test]
+fn fades_meet_the_sound_without_a_jump() {
+    let faded = on(&[10_000; 100], Effect::FadeIn);
+    assert_eq!((faded[0], faded[1], faded[99]), (0, 100, 9900), "the next sample has the full 10000");
+    let old = &sound(501)[0];
+    let mut mirror: Vec<i16> = old.iter().rev().copied().collect();
+    mirror = on(&mirror, Effect::FadeIn);
+    mirror.reverse();
+    assert_eq!(on(old, Effect::FadeOut), mirror);
+}
+
+#[test]
+fn some_effects_twice_give_the_sound_back() {
+    for len in [2, 3, 500, 501] {
+        let old = sound(len).remove(0);
+        for effect in [Effect::Reverse, Effect::Invert] {
+            let once = on(&old, effect);
+            assert!(once != old && on(&once, effect) == old, "{effect} {len}");
+        }
+    }
+}
+
+#[test]
+fn an_offset_goes_and_the_shape_stays() {
+    let old = sound(3001);
+    let mut e = editor(old.clone(), None);
+    e.apply_effect(Effect::RemoveOffset, false).unwrap();
+    for (old, new) in old.iter().zip(e.state().channels.iter()) {
+        let by = old[0] - new[0];
+        assert!(by != 0 && old.iter().zip(new).all(|(a, b)| a - b == by));
+        let mean = new.iter().map(|&s| f64::from(s)).sum::<f64>() / new.len() as f64;
+        assert!(mean.abs() <= 0.5, "{mean}");
+    }
+}
+
+#[test]
+fn an_effect_that_changes_nothing_is_no_step() {
+    let nothing: [(&[i16], Effect); 8] = [
+        (&[5, -7, 9], Effect::Volume(0.0)),
+        (&[0, 0, 0], Effect::Volume(20.0)),
+        (&[0, 0, 0], Effect::Normalize(-1.0)),
+        (&[5], Effect::Reverse),
+        (&[4, 5, 4], Effect::Reverse),
+        (&[0, 0], Effect::Mute),
+        (&[-5, 5], Effect::RemoveOffset),
+        (&[0], Effect::Invert),
+    ];
+    for (samples, effect) in nothing {
+        let mut e = editor(vec![samples.to_vec()], None);
+        let old = e.state().clone();
+        assert_eq!(e.apply_effect(effect, false), Ok(None), "{effect}");
+        assert!(Arc::ptr_eq(&old.channels, &e.state().channels) && e.undo_name().is_none(), "{effect}");
+    }
+}
+
+#[test]
+fn the_loop_stays_in_its_place() {
+    let mut e = editor(sound(3000), Some(1000..2000));
+    for (part, change) in [(0..1000, LoopChange::Kept), (2000..3000, LoopChange::Kept), (1999..2500, LoopChange::Changed), (0..0, LoopChange::Changed)] {
+        e.select(part);
+        assert_eq!(e.apply_effect(Effect::Invert, false).unwrap().unwrap().change, change);
+        let s = e.state();
+        assert_eq!([&s.loop_range, &s.opened_loop, &s.saved_loop], [&Some(1000..2000); 3]);
+    }
+}
+
+#[test]
+fn changed_samples_of_the_opened_sound_are_known() {
+    let mut e = editor(vec![vec![1000; 2800]], None);
+    let mut act = |part: Range<usize>, act: &dyn Fn(&mut Editor)| {
+        e.select(part);
+        act(&mut e);
+        let s = e.state();
+        (s.treated.clone(), s.pieces.iter().map(|p| p.at..p.at + p.len).collect::<Vec<_>>(), s.shifted(28))
+    };
+    let invert = |e: &mut Editor| assert!(e.apply_effect(Effect::Invert, false).unwrap().is_some());
+    let mute = |e: &mut Editor| assert!(e.apply_effect(Effect::Mute, false).unwrap().is_some());
+    let undo = |e: &mut Editor| assert!(e.undo().is_some());
+    let delete = |e: &mut Editor| assert!(e.delete().is_ok());
+    assert_eq!(act(280..560, &invert), (vec![280..560], vec![0..280, 560..2800], false));
+    assert_eq!(act(560..840, &invert), (vec![280..840], vec![0..280, 840..2800], false));
+    // Silence is not compressed twice.
+    assert_eq!(act(420..448, &mute), (vec![280..420, 448..840], vec![0..280, 840..2800], false));
+    // The places move with other edits, and go with their samples.
+    assert_eq!(act(0..28, &delete), (vec![252..392, 420..812], vec![0..252, 812..2772], false));
+    assert_eq!(act(0..0, &undo).0, [280..420, 448..840]);
+    assert_eq!(act(400..2800, &delete).0, vec![280..400]);
+    act(0..0, &undo);
+    assert_eq!(act(300..500, &|e| assert!(e.trim().is_ok())).0, [0..120, 148..200]);
+    act(0..0, &undo);
+    assert_eq!(act(200..900, &delete), (vec![], vec![0..200, 200..2100], false));
+    act(0..0, &undo);
+    // What was put in is not of the opened sound.
+    act(1400..1400, &|e| assert!(e.insert_silence(28).is_ok()));
+    assert_eq!(act(1386..1442, &invert).0, [280..420, 448..840, 1386..1400, 1428..1442]);
+}
+
+#[test]
+fn an_offset_that_clips_one_channel_changes_neither() {
+    // The left mean is negative, so its highest sample would go over the edge.
+    let old = vec![vec![32_767, -30_000, -30_000], vec![300, 100, 200]];
+    let mut e = editor(old.clone(), None);
+    assert_eq!(e.apply_effect(Effect::RemoveOffset, false), Err(EditError::TooLoud(1)));
+    assert_eq!((&*e.state().channels, e.undo_name()), (&old, None));
+    assert_eq!(e.apply_effect(Effect::RemoveOffset, true).unwrap().unwrap().clipped, 1);
+    assert_eq!(*e.state().channels, [vec![32_767, -20_922, -20_922], vec![100, -100, 0]]);
+}
+
+#[test]
+fn an_effect_after_an_undo_drops_the_redo_steps() {
+    let mut e = editor(sound(3000), None);
+    e.apply_effect(Effect::Invert, false).unwrap();
+    e.apply_effect(Effect::Reverse, false).unwrap();
+    e.undo();
+    e.undo();
+    // Without a change there is no step, and the old ones stay.
+    e.apply_effect(Effect::Volume(0.0), false).unwrap();
+    assert_eq!(e.redo_name(), Some("Invert"));
+    e.apply_effect(Effect::FadeIn, false).unwrap();
+    assert_eq!((e.undo_name(), e.redo_name()), (Some("Fade in"), None));
+}
