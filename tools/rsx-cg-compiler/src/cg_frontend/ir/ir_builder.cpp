@@ -1805,7 +1805,8 @@ bool IRBuilder::isDefaultedFragmentOutput(const ParamDecl* param) const
     return false;
 }
 
-// The semantics of the entry's plain outputs, as the established compiler
+// The semantics of the entry's plain outputs and of the members of its struct
+// outputs, as the established compiler
 // checks them, whether or not the program writes them (measured).  An `inout`
 // needs one that is an input and an output of the stage.
 void IRBuilder::checkEntryOutputSemantics(const FunctionDecl* decl)
@@ -1817,8 +1818,15 @@ void IRBuilder::checkEntryOutputSemantics(const FunctionDecl* decl)
         return s;
     };
     std::set<std::pair<std::string, int>> bound;
-    const auto occupy = [&](const Semantic& s, TypeNode* type, const SourceLocation& loc) {
-        if (s.isEmpty() || !type || getStructFields(type)) return;
+    std::function<void(const Semantic&, TypeNode*, const SourceLocation&)> occupy =
+        [&](const Semantic& s, TypeNode* type, const SourceLocation& loc) {
+        if (!type) return;
+        if (const auto* fields = getStructFields(type))
+        {
+            for (const auto& field : *fields) occupy(field.semantic, field.type.get(), loc);
+            return;
+        }
+        if (s.isEmpty()) return;
         const IRTypeInfo t = getIRType(type);
         if (t.isArray() || t.isMatrix()) return;
         std::string name = upper(s.name);

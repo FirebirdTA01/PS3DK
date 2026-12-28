@@ -80,6 +80,38 @@ REFUSED = [
     ("fp", "void main(inout float4 a) { a.x = 2; }", "implicit-output-binding"),
     ("fp", "void main(inout float4 a, inout float4 b) { a = 1; b = 2; }", "implicit-output-binding"),
     ("fp", "void main(inout float4 a, out float4 o : COLOR0) { o = 1; a = 2; }", "implicit-output-binding"),
+    # Every member of a struct the entry returns or has as an `out` parameter
+    # counts like a plain output, nested structs too, written or not; all share
+    # one set with the return value and the plain `out` parameters.
+    ("vp", "struct S{float4 p:POSITION;float4 q:POSITION;};S main(float4 z:POSITION){S r;r.p=z;r.q=z+1;return r;}", "C5121"),
+    ("vp", "struct S{float4 p:POSITION;float4 q:POSITION;};S main(float4 z:POSITION){S r;r.p=z;return r;}", "C5121"),
+    ("vp", "struct S{float4 p:POSITION;float4 q:TEXCOORD0;float4 t:TEXCOORD0;};S main(float4 z:POSITION){S r;r.p=z;r.q=z+1;r.t=z+2;return r;}", "C5121"),
+    ("vp", "struct S{float4 p:POSITION;float4 q:POSITION;};void main(float4 z:POSITION,out S r){r.p=z;r.q=z+1;}", "C5121"),
+    ("vp", "struct S{float4 p:POSITION;float4 q:POSITION;};void main(float4 z:POSITION,out S r){r.p=z;}", "C5121"),
+    ("vp", "struct S{float4 p:POSITION;};float4 main(float4 z:POSITION,out S r):POSITION{r.p=z;return z+1;}", "C5121"),
+    ("vp", "struct S{float4 p:POSITION;};S main(float4 z:POSITION,out float4 k:POSITION){S r;r.p=z;k=z+1;return r;}", "C5121"),
+    ("vp", "struct S{float4 p:POSITION;};struct T{float4 q:POSITION;};void main(float4 z:POSITION,out S r,out T t){r.p=z;t.q=z+1;}", "C5121"),
+    ("vp", "struct S{float4 p:POSITION;};S main(float4 z:POSITION,out float4 k:POSITION){S r;r.p=z;return r;}", "C5121"),
+    ("vp", "struct I{float4 q:POSITION;};struct S{float4 p:POSITION;I n;};S main(float4 z:POSITION){S r;r.p=z;r.n.q=z+1;return r;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR;float4 q:COLOR;};S main(float4 z:TEXCOORD0){S r;r.p=z;r.q=z+1;return r;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR;float4 q:COLOR;};S main(float4 z:TEXCOORD0){S r;r.p=z;return r;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR;float4 q:COLOR1;float4 t:COLOR1;};S main(float4 z:TEXCOORD0){S r;r.p=z;r.q=z+1;r.t=z+2;return r;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR;float4 q:COLOR;};void main(float4 z:TEXCOORD0,out S r){r.p=z;r.q=z+1;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR;float4 q:COLOR;};void main(float4 z:TEXCOORD0,out S r){r.p=z;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR;};float4 main(float4 z:TEXCOORD0,out S r):COLOR{r.p=z;return z+1;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR;};S main(float4 z:TEXCOORD0,out float4 k:COLOR){S r;r.p=z;k=z+1;return r;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR;};struct T{float4 q:COLOR;};void main(float4 z:TEXCOORD0,out S r,out T t){r.p=z;t.q=z+1;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR;};S main(float4 z:TEXCOORD0,out float4 k:COLOR){S r;r.p=z;return r;}", "C5121"),
+    ("fp", "struct I{float4 q:COLOR;};struct S{float4 p:COLOR;I n;};S main(float4 z:TEXCOORD0){S r;r.p=z;r.n.q=z+1;return r;}", "C5121"),
+    ("vp", "struct S{float4 p:POSITION;float4 q:HPOS;};S main(float4 z:POSITION){S r;r.p=z;r.q=z+1;return r;}", "C5121"),
+    ("vp", "struct S{float4 p:POSITION;float4 q:POSITION0;};S main(float4 z:POSITION){S r;r.p=z;r.q=z+1;return r;}", "C5121"),
+    ("vp", "struct S{float4 o:POSITION;float4 p:COLOR;float4 q:COLOR0;};S main(float4 z:POSITION){S r;r.o=z;r.p=z;r.q=z+1;return r;}", "C5121"),
+    ("vp", "struct S{float4 o:POSITION;float4 p:COLOR0;float4 q:COL0;};S main(float4 z:POSITION){S r;r.o=z;r.p=z;r.q=z+1;return r;}", "C5121"),
+    ("vp", "struct S{float4 o:POSITION;float4 p:TEXCOORD3;float4 q:TEX3;};S main(float4 z:POSITION){S r;r.o=z;r.p=z;r.q=z+1;return r;}", "C5121"),
+    ("vp", "struct S{float4 o:POSITION;float p:FOG;float q:FOGC;};S main(float4 z:POSITION){S r;r.o=z;r.p=z.x;r.q=z.x+1;return r;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR;float4 q:COLOR0;};S main(float4 z:TEXCOORD0){S r;r.p=z;r.q=z+1;return r;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR;float4 q:COL;};S main(float4 z:TEXCOORD0){S r;r.p=z;r.q=z+1;return r;}", "C5121"),
+    ("fp", "struct S{float4 p:COLOR1;float4 q:COL1;};S main(float4 z:TEXCOORD0){S r;r.p=z;r.q=z+1;return r;}", "C5121"),
 ]
 # An input may share the semantic of an `inout`, and different outputs are free.
 ACCEPTED = [
@@ -89,6 +121,14 @@ ACCEPTED = [
     ("fp", "void main(inout float4 a, out float d : DEPTH) { a = 2; d = 0.5; }"),
     ("vp", "float4 main(out float c : PSIZE, out float d : FOG, out float4 e : BCOL0, out float4 f : COLOR0) : POSITION "
            "{ c = 1; d = 2; e = 3; f = 4; return 3; }"),
+    ("vp", "struct S{float4 p:POSITION;float4 q:TEXCOORD0;};S main(float4 z:POSITION){S r;r.p=z;r.q=z+1;return r;}"),
+    ("vp", "struct S{float4 p:POSITION;float4 q:POSITION;};float4 main(S r):POSITION{return r.p+r.q;}"),
+    ("vp", "struct S{float4 p:POSITION;};float4 main(S r,float4 k:POSITION):POSITION{return r.p+k;}"),
+    ("fp", "struct S{float4 p:COLOR;float4 q:COLOR1;};S main(float4 z:TEXCOORD0){S r;r.p=z;r.q=z+1;return r;}"),
+    ("fp", "struct S{float4 p:TEXCOORD0;float4 q:TEXCOORD0;};float4 main(S r):COLOR{return r.p+r.q;}"),
+    ("fp", "struct S{float4 p:TEXCOORD0;};float4 main(S r,float4 k:TEXCOORD0):COLOR{return r.p+k;}"),
+    ("vp", "struct S{float4 o:POSITION;float4 p:TEXCOORD0;float4 q:TEXCOORD1;};S main(float4 z:POSITION){S r;r.o=z;r.p=z;r.q=z+1;return r;}"),
+    ("fp", "struct S{float4 p:COLOR0;float4 q:COLOR1;};S main(float4 z:TEXCOORD0){S r;r.p=z;r.q=z+1;return r;}"),
 ]
 TYPES = [("float4", 4), ("half4", 4), ("float3", 3), ("float2", 2)]
 

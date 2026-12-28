@@ -174,6 +174,8 @@ The version stamped into builds is generated from the most recent
   static struct may contain an array.  One that is not static is a uniform: `S g = {..};` gives each
   member its default in the container.  A parameter of the entry function that has the name of a uniform
   struct is read again; the members of the uniform were read in its place.
+- **`rsx-cg-compiler`: one output semantic used twice through a struct is refused (C5121).**  Two members with
+  `POSITION`, or a member and an `out` parameter, compiled without a message, and one of the values was lost.
 - **`rsx-cg-compiler`: `return (int)x;` from a vertex program fills all four components.**  Only the first
   one had the number.
 - **`rsx-cg-compiler`: lost writes to a `static` variable.**  With a parameter or a local of the same name
