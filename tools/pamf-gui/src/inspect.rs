@@ -72,7 +72,7 @@ impl Pamf {
     }
 }
 
-fn known(label: &'static str, value: String) -> Fact {
+pub(crate) fn known(label: &'static str, value: String) -> Fact {
     Fact { label, value, known: true }
 }
 
@@ -220,6 +220,12 @@ impl Inspect {
         self.task.forget();
         self.failed = None;
         self.files = None;
+    }
+
+    pub fn close(&mut self) {
+        self.changed();
+        self.chosen.clear();
+        self.pamf.clear();
     }
 
     pub fn open(&mut self, path: PathBuf) {

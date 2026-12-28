@@ -2321,7 +2321,12 @@ dependencies = [
 name = "pamf-gui"
 version = "0.0.0"
 dependencies = [
+ "clap",
+ "eframe",
  "pamftool",
+ "ps3dk-ui",
+ "ps3dk-version",
+ "rfd",
  "tempfile",
 ]
 

@@ -5,6 +5,8 @@ use std::ops::Range;
 
 use pamftool::LPCM_UNIT;
 
+use crate::inspect::{known, Fact};
+
 /// Bytes of one frame: a left and a right sample of 16 bits.
 const FRAME: usize = 4;
 /// The subformat of an extensible WAV header that says PCM.
@@ -34,6 +36,15 @@ impl Sound {
     /// Frames, which are samples per channel.
     pub fn frames(&self) -> usize {
         self.lpcm.len() / FRAME
+    }
+
+    pub fn facts(&self) -> Vec<Fact> {
+        let source = if self.from_wav { "WAV file, converted to raw LPCM" } else { "raw LPCM, taken as it is" };
+        vec![
+            known("Samples per channel", self.frames().to_string()),
+            known("Length", format!("{:.3} s", self.frames() as f64 / 48_000.0)),
+            known("Source", source.into()),
+        ]
     }
 }
 

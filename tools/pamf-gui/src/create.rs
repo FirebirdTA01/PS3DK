@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use pamftool::{create_pamf, video_facts, CreateError, CreateOptions, FrameRate, VideoFacts, DEFAULT_MUX_RATE, FRAME_RATES, MAX_ENTRY_PICTURES, MAX_MUX_RATE};
 
 use crate::input::Input;
-use crate::inspect::{size_facts, Fact};
+use crate::inspect::{known, size_facts, Fact};
 use crate::sound::Sound;
 use crate::task::Task;
 
@@ -20,6 +20,26 @@ impl Video {
     /// The size of the picture, in the words that an opened PAMF is shown with.
     pub fn size(&self) -> Vec<Fact> {
         size_facts(self.facts.coded_size, self.facts.cut_off)
+    }
+
+    /// What the window shows about the file.
+    pub fn shown_facts(&self) -> Vec<Fact> {
+        let f = &self.facts;
+        let rate = match (f.frame_rate(None), f.stated_rate) {
+            (Ok(rate), _) => rate.name().into(),
+            (_, Some((num, den))) => format!("{num}/{den}"),
+            _ => "not stated".into(),
+        };
+        let mut facts = self.size();
+        facts.extend([
+            known("Profile and level", format!("{}, {}.{}", f.profile, f.level / 10, f.level % 10)),
+            known("Pictures per second", rate),
+            known("Pictures", f.pictures.to_string()),
+            known("Entry points", f.entry_points.to_string()),
+            known("Longest way to the next", format!("{} pictures, from picture {} (the most is {MAX_ENTRY_PICTURES})", f.longest_entry.1, f.longest_entry.0)),
+            known("Largest picture", format!("{} bytes, picture {}", f.largest_picture.1, f.largest_picture.0)),
+        ]);
+        facts
     }
 }
 
@@ -102,6 +122,11 @@ impl Create {
             let facts = video_facts(&data).map_err(|e| explain(&e.into()).text)?;
             Ok(Video { data, facts })
         });
+    }
+
+    pub fn remove_video(&mut self) {
+        self.changed();
+        self.video.clear();
     }
 
     pub fn choose_sound(&mut self, path: PathBuf) {

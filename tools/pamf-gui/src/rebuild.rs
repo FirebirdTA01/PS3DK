@@ -77,6 +77,12 @@ impl Rebuild {
         self.made = None;
     }
 
+    pub fn close(&mut self) {
+        self.changed();
+        self.files.clear();
+        self.template.clear();
+    }
+
     /// Another template has other streams, so the files are chosen again.
     pub fn open(&mut self, path: PathBuf) {
         self.changed();

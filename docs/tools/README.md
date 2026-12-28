@@ -29,6 +29,7 @@ in `$PS3DEV/bin` (mirrored to `$PS3DK/bin`); in the Windows release they are
 | `vag-gui` | [vag-gui.md](vag-gui.md) | The same in a window: hear the encoded sound and its loop before the export |
 | `gtfconv` | [gtfconv.md](gtfconv.md) | Convert between GTF texture files and DDS |
 | `pamftool` | [pamftool.md](pamftool.md) | Inspect, extract, create and rebuild PAMF (PlayStation Advanced Media Format) files |
+| `pamf-gui` | [pamf-gui.md](pamf-gui.md) | The same in a window: check the inputs of a PAMF and look into one; it cannot write files yet |
 | `cellOvisConfigAuto`, `cellOvisMkLdscript` | [ovis.md](ovis.md) | SPU overlay support |
 | `abi-verify` | [abi-verify.md](abi-verify.md) | Check PPU objects against the ABI contract |
 | `ps3dk-run`, PS3DK Loader | [ps3dk-run.md](ps3dk-run.md) | Run a SELF on a console over the network: loader PKG, pairing, file upload, the run hook and its check, watchdog |
