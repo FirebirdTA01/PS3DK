@@ -3069,6 +3069,11 @@ jobs:
         run: |
           cmake --build tools/rsx-cg-compiler/build --target source-encoder-refusal-test --parallel 2
           tools/rsx-cg-compiler/build/source-encoder-refusal-test
+      - name: Fragment loops with a write under a test, hand cases and six programs by value
+        run: |
+          cmake --build tools/rsx-cg-compiler/build --target fp-loop-join-unit-test --parallel 2
+          tools/rsx-cg-compiler/build/fp-loop-join-unit-test
+          bash tests/shader-compiler/fp-loop-values-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Registers assigned again over a finished fragment program
         run: bash tests/shader-compiler/fp-register-assignment-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Another order for fragment programs above 17 registers
