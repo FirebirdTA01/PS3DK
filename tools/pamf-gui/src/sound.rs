@@ -1,6 +1,8 @@
 //! The sound input of a new PAMF: raw LPCM as `pamftool` takes it, or a WAV file
 //! that is turned into it.
 
+use std::ops::Range;
+
 use pamftool::LPCM_UNIT;
 
 /// Bytes of one frame: a left and a right sample of 16 bits.
@@ -24,7 +26,7 @@ impl Sound {
         if named_wav && !from_wav {
             return Err("the file is named .wav but has no RIFF/WAVE header".into());
         }
-        let lpcm = if from_wav { lpcm_from_wav(&data)? } else { data };
+        let lpcm = if from_wav { lpcm_from_wav(data)? } else { data };
         check_length(lpcm.len())?;
         Ok(Sound { lpcm, from_wav })
     }
@@ -63,8 +65,18 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
 }
 
 /// The samples of a WAV file of 48 kHz, 16 bit PCM, stereo, in big-endian order.
-/// `data` starts with a RIFF/WAVE header.
-fn lpcm_from_wav(data: &[u8]) -> Result<Vec<u8>, String> {
+/// `data` starts with a RIFF/WAVE header.  They are turned in their place, because a
+/// long sound may not fit into the memory twice.
+fn lpcm_from_wav(mut data: Vec<u8>) -> Result<Vec<u8>, String> {
+    let samples = wav_samples(&data)?;
+    data.truncate(samples.end);
+    data.drain(..samples.start);
+    data.chunks_exact_mut(2).for_each(|sample| sample.swap(0, 1));
+    Ok(data)
+}
+
+/// Where the samples are.
+fn wav_samples(data: &[u8]) -> Result<Range<usize>, String> {
     let mut rest = &data[12..];
     let mut has_format = false;
     while rest.len() >= 8 {
@@ -79,7 +91,10 @@ fn lpcm_from_wav(data: &[u8]) -> Result<Vec<u8>, String> {
                 has_format = true;
             }
             b"data" if !has_format => return Err("the WAV file has no format description before its samples".into()),
-            b"data" => return Ok(body.chunks(2).flat_map(|s| s.iter().rev().copied()).collect()),
+            b"data" => {
+                let start = data.len() - rest.len() + 8;
+                return Ok(start..start + body.len());
+            }
             _ => {}
         }
         // A part of odd size is followed by one byte of padding.

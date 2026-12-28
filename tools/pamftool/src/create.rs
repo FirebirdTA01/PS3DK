@@ -10,7 +10,7 @@
 //! systems standard (ISO/IEC 13818-1).
 
 use crate::avc::{self, AvcError, AvcStream};
-use crate::{check_ep_tables, parse_pamf, walk_packs, StreamType};
+use crate::{check_ep_tables, parse_pamf, walk_packs, MuxError, NoMemory, StreamType};
 
 const PACK: usize = 2048;
 /// The presentation starts at one second of the 90 kHz clock.
@@ -124,6 +124,8 @@ impl Default for CreateOptions {
 /// Why a PAMF cannot be made.  Nothing has been written when one is returned.
 #[derive(Debug, thiserror::Error)]
 pub enum CreateError {
+    #[error(transparent)]
+    NoMemory(#[from] NoMemory),
     #[error("video: {0}")]
     Avc(#[from] AvcError),
     #[error("the video states no fixed frame rate; name it with --fps ({})", rate_names())]
@@ -551,7 +553,8 @@ pub fn create_pamf(video: &[u8], lpcm: Option<&[u8]>, options: &CreateOptions) -
     let offsets = reference_offsets(pictures, &entries, &slots, &video_feed)?;
     let mut out = header(&avc, rate, end_time, video_buffer, lpcm.is_some(), options.mux_rate, &entries, &offsets, &slots, &video_feed)?;
     let header_len = out.len();
-    out.reserve_exact(slots.len() * PACK);
+    let data_len = slots.len() * PACK;
+    out.try_reserve_exact(data_len).map_err(|_| NoMemory(data_len as u64))?;
     for slot in &slots {
         let info = slot.entry.map(|e| entry_info(pictures, &entries[e], &offsets[e]));
         let (feed, data, buffer) = if slot.is_video {
@@ -781,12 +784,20 @@ fn write_pack(out: &mut Vec<u8>, slot: &Slot, feed: &Feed, data: &[u8], buffer: 
 }
 
 /// Read the finished file with the same code as `extract` and compare.
+/// Missing memory is no fault of the new file.
+fn not_read(e: MuxError) -> CreateError {
+    match e {
+        MuxError::NoMemory(e) => e.into(),
+        e => CreateError::ReadBack(e.to_string()),
+    }
+}
+
 fn read_back(out: &[u8], video: &[u8], lpcm: Option<&[u8]>) -> Result<(), CreateError> {
     let fail = |e: &dyn std::fmt::Display| CreateError::ReadBack(e.to_string());
     let file = parse_pamf(out).map_err(|e| fail(&e))?;
-    check_ep_tables(&file).map_err(|e| fail(&e))?;
+    check_ep_tables(&file).map_err(not_read)?;
     let mut rest = [video, lpcm.unwrap_or(&[])];
-    for (p, spans) in walk_packs(&file).map_err(|e| fail(&e))?.iter().enumerate() {
+    for (p, spans) in walk_packs(&file).map_err(not_read)?.iter().enumerate() {
         for s in spans {
             let at = p * PACK + s.es_offset;
             let rest = &mut rest[s.stream_index.unwrap_or(0)];
@@ -797,4 +808,15 @@ fn read_back(out: &[u8], video: &[u8], lpcm: Option<&[u8]>) -> Result<(), Create
         return Err(fail(&"a stream is incomplete"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_memory_is_no_internal_error() {
+        assert!(matches!(not_read(MuxError::NoMemory(NoMemory(64))), CreateError::NoMemory(NoMemory(64))));
+        assert!(matches!(not_read(MuxError::NoDataPacks), CreateError::ReadBack(_)));
+    }
 }

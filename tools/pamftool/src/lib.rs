@@ -69,6 +69,19 @@ pub use create::{
 
 use std::io;
 
+/// The system has no room for a large buffer.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("there is not enough memory: {0} more bytes are needed at once")]
+pub struct NoMemory(pub u64);
+
+/// An empty buffer with room for exactly `len` items.  The buffers that grow with the
+/// file are made here, because a plain `Vec` ends the program when there is no room.
+fn buffer<T>(len: usize) -> Result<Vec<T>, NoMemory> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(len).map_err(|_| NoMemory((len as u64).saturating_mul(size_of::<T>() as u64)))?;
+    Ok(out)
+}
+
 /// The PAMF file magic, ASCII `'PAMF'`, big-endian at offset 0.
 pub const PAMF_MAGIC: [u8; 4] = *b"PAMF";
 
@@ -814,7 +827,7 @@ pub fn walk_packs(file: &PamfFile<'_>) -> Result<Vec<Vec<PesSpan>>, MuxError> {
     check_stream_keys(file)?;
     let pack_size = 2048usize;
     let packs = file.data.len() / pack_size;
-    let mut out = Vec::with_capacity(packs);
+    let mut out = buffer(packs)?;
     for p in 0..packs {
         let pack = &file.data[p * pack_size..(p + 1) * pack_size];
         if pack.len() < 14 || pack[0..4] != [0x00, 0x00, 0x01, 0xBA] {
@@ -877,6 +890,7 @@ pub fn walk_packs(file: &PamfFile<'_>) -> Result<Vec<Vec<PesSpan>>, MuxError> {
             if stream_index.is_none() && stream_id != 0xBB && stream_id != 0xBF && stream_id != 0xBE {
                 return Err(MuxError::PacketBelongsToNoStream { stream_id });
             }
+            spans.try_reserve(1).map_err(|_| NoMemory(size_of::<PesSpan>() as u64))?;
             spans.push(PesSpan { stream_id, stream_index, pes_offset: off, es_offset, es_len, bd_framing_offset });
             off = payload_end;
         }
@@ -891,8 +905,15 @@ pub fn walk_packs(file: &PamfFile<'_>) -> Result<Vec<Vec<PesSpan>>, MuxError> {
 /// each PES to its stream and leaves out the four private id bytes of a BD packet,
 /// so extracting and muxing cannot disagree about where the bytes of a stream sit.
 pub fn extract_streams(file: &PamfFile<'_>) -> Result<Vec<Vec<u8>>, MuxError> {
-    let mut streams = vec![Vec::new(); file.streams.len()];
-    for (p, spans) in walk_packs(file)?.iter().enumerate() {
+    let packs = walk_packs(file)?;
+    let mut sizes = vec![0; file.streams.len()];
+    for span in packs.iter().flatten() {
+        if let Some(index) = span.stream_index {
+            sizes[index] += span.es_len;
+        }
+    }
+    let mut streams = sizes.into_iter().map(buffer).collect::<Result<Vec<Vec<u8>>, _>>()?;
+    for (p, spans) in packs.iter().enumerate() {
         for s in spans {
             if let Some(index) = s.stream_index {
                 // es_offset counts from the start of the pack.
@@ -1016,6 +1037,8 @@ fn read_timestamp(pack: &[u8], off: usize, nibble: u8, pack_no: u64) -> Result<u
 /// Errors specific to the mux walk and rebuild.
 #[derive(Debug, thiserror::Error)]
 pub enum MuxError {
+    #[error(transparent)]
+    NoMemory(#[from] NoMemory),
     #[error("the template is not a valid PAMF file: {0}")]
     Parse(#[from] PamfError),
     #[error("the template has no data packs; a header-only template has no schedule to copy")]
@@ -1117,7 +1140,7 @@ pub fn mux_pamf(template: &[u8], inputs: &[impl AsRef<[u8]>]) -> Result<Vec<u8>,
     // 2048 bytes.  At emission the output pack number is recorded so the EP
     // positions can be written from the actual mapping.
     let header_len = (file.header_size_2048 as usize) * 2048;
-    let mut out = Vec::with_capacity(header_len + spans.len() * 2048);
+    let mut out = buffer(header_len + spans.len() * 2048)?;
     out.extend_from_slice(&template[..header_len]);
     let mut cursors = vec![0usize; inputs.len()];
     // The output pack number for each source pack, in source order.  The packs
@@ -1326,4 +1349,17 @@ fn validate_all_timestamps(file: &PamfFile<'_>, spans: &[Vec<PesSpan>]) -> Resul
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_buffer_that_cannot_be_had_is_an_error() {
+        assert_eq!(buffer::<u8>(usize::MAX), Err(NoMemory(u64::MAX)));
+        let room = isize::MAX as usize / 2;
+        assert_eq!(buffer::<u32>(room), Err(NoMemory(room as u64 * 4)));
+        assert_eq!(buffer::<u32>(3).unwrap().capacity(), 3);
+    }
 }

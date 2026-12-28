@@ -227,7 +227,7 @@ pub fn explain(e: &CreateError) -> Problem {
         CreateError::PictureTooLarge { .. } => (Place::Video, format!("{e}; encode the video with a lower bit rate")),
         CreateError::LpcmEmpty | CreateError::LpcmPartialUnit(_) => (Place::Sound, e.to_string()),
         CreateError::Avc(e) => (Place::Video, format!("The video cannot be used: {e}")),
-        CreateError::ReferenceTooFar(_) | CreateError::TooLong(_) | CreateError::ReadBack(_) => (Place::Video, e.to_string()),
+        CreateError::NoMemory(_) | CreateError::ReferenceTooFar(_) | CreateError::TooLong(_) | CreateError::ReadBack(_) => (Place::Video, e.to_string()),
     };
     Problem { place, text }
 }
