@@ -174,6 +174,11 @@ The version stamped into builds is generated from the most recent
   static struct may contain an array.  One that is not static is a uniform: `S g = {..};` gives each
   member its default in the container.  A parameter of the entry function that has the name of a uniform
   struct is read again; the members of the uniform were read in its place.
+- **`rsx-cg-compiler`: the semantic names of samplers and uniforms in the container.**  They are recorded as
+  written, also with brackets: `WORLDVIEWPROJECTION`, `TEXUNIT[2]`, `C[5]`, `C1[5]`.  Most of them were empty
+  before.  In fragment programs `C[5]` and `C` no longer name a register, a uniform the program does not use
+  records none, and a used `register(C1024)` or higher is refused.  `sampler2D tex : C[3];` in a uniform
+  struct sampled the wrong texture.
 - **`rsx-cg-compiler`: `return (int)x;` from a vertex program fills all four components.**  Only the first
   one had the number.
 - **`rsx-cg-compiler`: lost writes to a `static` variable.**  With a parameter or a local of the same name
