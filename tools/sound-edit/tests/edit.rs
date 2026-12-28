@@ -10,7 +10,7 @@ fn ramp(len: usize, channels: usize) -> Vec<Vec<i16>> {
 }
 
 fn editor(len: usize, channels: usize, loop_range: Option<Range<usize>>) -> Editor {
-    Editor::new(State { channels: Arc::new(ramp(len, channels)), rate: 44_100, loop_range, selection: 0..0 })
+    Editor::new(State::new(Arc::new(ramp(len, channels)), 44_100, loop_range))
 }
 
 fn left(e: &Editor) -> Vec<i16> {
@@ -142,7 +142,7 @@ fn undo_restores_samples_rate_channels_loop_and_selection() {
     e.insert_silence(7).unwrap();
     states.push(e.state().clone());
     // Another rate and one channel, as an effect does it.
-    let mono = State { channels: Arc::new(vec![left(&e)]), rate: 22_050, loop_range: None, selection: 1..2 };
+    let mono = State { selection: 1..2, ..State::new(Arc::new(vec![left(&e)]), 22_050, None) };
     e.apply("Mono", mono);
     states.push(e.state().clone());
     let names = ["Delete", "Insert silence", "Mono"];
@@ -224,4 +224,32 @@ fn a_clip_that_is_no_sound_is_refused() {
         assert_eq!(e.paste(&Clip { channels, rate: 44_100 }), Err(EditError::BadClip));
     }
     assert_eq!((e.state(), e.undo_name()), (&before, None));
+}
+
+#[test]
+fn the_opened_and_the_saved_loop_move_like_the_loop() {
+    let same = |e: &Editor| {
+        let s = e.state();
+        (s.loop_range == s.opened_loop, s.loop_range == s.saved_loop)
+    };
+    let mut e = editor(100, 1, Some(20..60));
+    e.select(0..5);
+    e.delete().unwrap();
+    assert_eq!((same(&e), e.state().loop_range.clone()), ((true, true), Some(15..55)));
+    e.select(10..80);
+    e.trim().unwrap();
+    assert_eq!((same(&e), e.state().loop_range.clone()), ((true, true), Some(5..45)));
+    e.set_loop(Some(10..40));
+    assert_eq!(same(&e), (false, false));
+    e.mark_saved(Some(10..40));
+    assert_eq!(same(&e), (false, true));
+    e.select(0..5);
+    e.delete().unwrap();
+    assert_eq!((same(&e), e.state().loop_range.clone()), ((false, true), Some(5..35)));
+    // Saved again: the older step is not what is in the file any more.
+    e.mark_saved(Some(5..35));
+    e.undo();
+    assert_eq!((same(&e), e.state().loop_range.clone()), ((false, false), Some(10..40)));
+    e.redo();
+    assert_eq!(same(&e), (false, true));
 }
