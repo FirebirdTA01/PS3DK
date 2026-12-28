@@ -58,8 +58,12 @@ host_bin  bin/make_self_npdrm.exe
 host_bin  bin/make_sprx.exe
 host_bin  bin/nidgen.exe
 host_bin  bin/package_finalize.exe
+host_bin  bin/pamftool.exe
 host_bin  bin/pkg.exe
 host_bin  bin/prx-gen.exe
+host_bin  bin/ps3dk-prof.exe
+host_bin  bin/ps3dk-prof-viewer.exe
+host_bin  bin/ps3dk-run.exe
 host_bin  bin/psarc.exe
 host_bin  bin/psgl-shader-builder.exe
 host_bin  bin/rsx-cg-compiler.exe

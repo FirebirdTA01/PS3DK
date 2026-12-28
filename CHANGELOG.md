@@ -24,6 +24,8 @@ The version stamped into builds is generated from the most recent
   is refused with the valid ones beside it.  Exports a mono file or a `_L` / `_R` pair, asks before it
   replaces a file, and leaves both old files in place when one of a pair cannot be written.  The `vagconv`
   library has two new parts for it: `vag_info`, and `VagPlayer`, which decodes on through a loop.
+  The waveform zooms down to single samples and scrolls; samples are selected with the mouse, keys or
+  numbers and played alone, and the loop ends can be dragged.
   Guide: `docs/tools/vag-gui.md`.
 
 - **`pamftool create`: a new PAMF from separate streams.**  One progressive H.264 stream and, if
@@ -158,6 +160,10 @@ The version stamped into builds is generated from the most recent
   The warning also comes where the cut worked silently: initialisers, `+=` and function arguments.
 
 ### Fixed
+
+- **Desktop tools: a click no longer scrolls the page.**  In `sfo-gui`, `vag-gui` and the others that
+  use the shared page, a click with a moving pointer could throw the page away from under it.  Pages
+  scroll with the wheel and the scroll bar.
 
 - **`rsx-cg-compiler`: structs with a value at file scope.**  `static const S g = {3, {1, 2, 3, 4}};`
   was refused.  A static struct starts with its value, also when it is a call or another struct, and a

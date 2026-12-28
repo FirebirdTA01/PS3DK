@@ -1,5 +1,6 @@
 //! The preview: what is played, sample by sample, and the sound device.
 
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -12,15 +13,22 @@ pub const MAX_RATE: u32 = 384_000;
 
 /// Sound that comes one frame at a time.
 pub enum Source {
-    /// The samples of a file, once.
-    Pcm { channels: Arc<Vec<Vec<i16>>>, at: usize },
+    /// Samples up to `end`, once.
+    Pcm { channels: Arc<Vec<Vec<i16>>>, at: usize, end: usize },
     /// Encoded blocks as a player decodes them.  With a loop it never ends.
     Vag { players: Vec<VagPlayer>, blocks: Vec<[i16; VAG_SAMPLES_PER_BLOCK]>, used: usize },
 }
 
 impl Source {
     pub fn pcm(channels: Arc<Vec<Vec<i16>>>) -> Source {
-        Source::Pcm { channels, at: 0 }
+        let all = 0..channels[0].len();
+        Source::pcm_part(channels, all)
+    }
+
+    /// A part of the sound; what is behind its end is left out.
+    pub fn pcm_part(channels: Arc<Vec<Vec<i16>>>, part: Range<usize>) -> Source {
+        let end = part.end.min(channels[0].len());
+        Source::Pcm { channels, at: part.start, end }
     }
 
     /// Play encoded files, one per channel, from the block that holds sample
@@ -46,8 +54,11 @@ impl Source {
     /// The next sample of every channel; a single channel goes to both sides.
     fn next_frame(&mut self) -> Option<[i16; 2]> {
         match self {
-            Source::Pcm { channels, at } => {
-                let frame = [*channels[0].get(*at)?, channels[channels.len() - 1][*at]];
+            Source::Pcm { channels, at, end } => {
+                if *at >= *end {
+                    return None;
+                }
+                let frame = [channels[0][*at], channels[channels.len() - 1][*at]];
                 *at += 1;
                 Some(frame)
             }
@@ -78,6 +89,7 @@ impl Source {
 /// What the window can see of a running preview.
 #[derive(Debug, Default)]
 pub struct Progress {
+    start: AtomicUsize,
     position: AtomicUsize,
     finished: AtomicBool,
     failed: AtomicBool,
@@ -86,6 +98,10 @@ pub struct Progress {
 impl Progress {
     pub fn position(&self) -> usize {
         self.position.load(Ordering::Relaxed)
+    }
+    /// The sample that it started with.
+    pub fn start(&self) -> usize {
+        self.start.load(Ordering::Relaxed)
     }
     pub fn is_finished(&self) -> bool {
         self.finished.load(Ordering::Relaxed)
@@ -115,6 +131,10 @@ impl Renderer {
         if rate > MAX_RATE {
             return Err(format!("{rate} Hz is too high for the preview, which goes up to {MAX_RATE} Hz"));
         }
+        // Known before the device asks for its first buffer.
+        let start = source.position();
+        progress.start.store(start, Ordering::Relaxed);
+        progress.position.store(start, Ordering::Relaxed);
         let (now, next) = (source.next_frame(), source.next_frame());
         Ok(Renderer { source, rate: rate.into(), device_rate: device_rate.max(1).into(), now, next, phase: 0, progress })
     }

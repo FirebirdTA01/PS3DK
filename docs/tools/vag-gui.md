@@ -32,8 +32,27 @@ it is, not the name:
   loop and name can be read but not changed.
 
 The first card shows the channels, the sample rate, the length and the waveform
-of each channel, with the loop marked.  When a file cannot be opened, the message
+of each channel.  When a file cannot be opened, the message
 is in the status bar and the open sound stays.
+
+## Look at the waveform and select
+
+| To | Do |
+|---|---|
+| Zoom in and out | **In**, **Out**, Ctrl+1, Ctrl+3, or Ctrl with the wheel at the pointer |
+| Zoom to the selection, show everything | **Selection** or Ctrl+E, **Whole sound** or Ctrl+F |
+| Scroll | The bar below the waveform, or Shift with the wheel |
+| Draw a quiet sound taller | **Taller**, **Flatter**, or Alt with the wheel |
+| Set the cursor | Click; Home and End go to the start and the end |
+| Select | Drag; Shift with a click moves the nearer end; Ctrl+A selects everything |
+| Select by numbers | Type into **From** and **to**; both are counted in samples |
+
+Close up, every sample is a dot; 16 samples are the closest view.  The ruler shows
+seconds, and close up the numbers of the samples.  A selection from 100 to 200
+holds samples 100 to 199.  The line below the waveform names the sample under the
+pointer and its value.  Taller and flatter change only the picture.
+
+The waveform cannot be edited yet.
 
 ## Set a loop
 
@@ -43,13 +62,21 @@ is never rounded: the field turns red, and the valid values beside it are offere
 as buttons.  Sound behind the loop end is not written, and the window says how
 many samples that is.
 
+The ends can also be dragged in the waveform.  They then go to the nearest block, and
+at least one block stays between them.
+
 ## Listen
 
 | Button | Plays |
 |---|---|
+| Play selection | The selected samples as they are, once |
+| Play from cursor | The same from the cursor to the end, when nothing is selected |
 | Play source | The WAV file as it is |
 | Play encoded | The encoded sound from its start, on through the loop until **Stop** |
 | Play loop join | The same, from one second before the loop end |
+
+The space bar starts the first of these and stops whatever plays.  While a sound
+plays, the waveform moves on with it, unless you have scrolled away.
 
 The preview decodes the encoded blocks and goes on through the loop with the two
 samples that the prediction needs, as `libsnd3` does.  The first samples after a
