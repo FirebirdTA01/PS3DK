@@ -126,6 +126,17 @@ impl WaveView {
         WaveView { len, start: 0.0, visible: len.max(1) as f64, gain: 1.0, drag: None, bar: None, played: None, pointer: None }
     }
 
+    /// The sound has another length now.  The view keeps its place and its zoom,
+    /// and one that showed everything still does.  A drag ends, because the place
+    /// where it began belongs to the old samples.
+    pub fn resize(&mut self, len: usize) {
+        let all = self.visible >= self.len.max(1) as f64;
+        self.len = len;
+        self.played = None;
+        self.drag = None;
+        self.set(self.start, if all { f64::INFINITY } else { self.visible });
+    }
+
     /// The visible borders, from the left to the right edge.
     pub fn shown(&self) -> Range<f64> {
         self.start..self.start + self.visible

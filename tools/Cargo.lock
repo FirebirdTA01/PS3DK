@@ -3008,6 +3008,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sound-edit"
+version = "0.0.0"
+
+[[package]]
 name = "spu-elf-to-ppu-obj"
 version = "0.0.0"
 dependencies = [
@@ -3290,6 +3294,7 @@ dependencies = [
  "ps3dk-version",
  "rfd",
  "same-file",
+ "sound-edit",
  "tempfile",
  "vagconv",
  "winapi-util",

@@ -23,6 +23,7 @@ ps3dk-ui.workspace = true
 ps3dk-version.workspace = true
 rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "async-std"] }
 same-file = "1.0"
+sound-edit = { path = "../sound-edit" }
 vagconv = { path = "../vagconv" }
 
 # The number of a file on its disk; same-file uses it for the same purpose.
