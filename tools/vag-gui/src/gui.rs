@@ -93,11 +93,15 @@ impl App {
                 self.welcome(ui);
                 return;
             }
-            self.sound_card(ui);
-            self.edit_card(ui);
-            self.loop_card(ui);
-            self.preview_card(ui);
-            self.export_card(ui);
+            // Other fields for each file: what is typed in one, and what Esc puts back,
+            // must not reach the next file.
+            ui.push_id(self.model.opened, |ui| {
+                self.sound_card(ui);
+                self.edit_card(ui);
+                self.loop_card(ui);
+                self.preview_card(ui);
+                self.export_card(ui);
+            });
         });
         // One question at a time.
         if self.ask.is_some() {
@@ -332,11 +336,13 @@ impl App {
             },
             |ui| {
                 if self.model.sound.is_some() {
-                    ui.add_enabled_ui(self.model.can_export(), |ui| {
-                        if ui::primary_button(ui, "Export").clicked() {
-                            self.model.export();
-                        }
-                    });
+                    let blocked = self.model.export_blocked();
+                    let button = ui.add_enabled_ui(blocked.is_none(), |ui| ui::primary_button(ui, "Export")).inner;
+                    match blocked {
+                        Some(why) => drop(button.on_disabled_hover_text(format!("Not possible now: {why}"))),
+                        None if button.clicked() => self.model.export(),
+                        None => {}
+                    }
                 }
                 if ui.button("Open...").clicked() {
                     self.open_dialog();
@@ -634,13 +640,27 @@ impl App {
                     ui.end_row();
                 }
                 ui::field_label(ui, "File name", None, None);
-                text_field(ui, "stem", &mut self.model.stem, 260.0, false);
+                let old = self.model.stem_state();
+                let mut stem = old.0.clone();
+                let field = text_field(ui, "stem", &mut stem, 260.0, false);
+                let before = field.id.with("state before");
+                if field.gained_focus() {
+                    ui.data_mut(|d| d.insert_temp(before, old));
+                }
+                if escaped(ui, &field) {
+                    if let Some(before) = ui.data_mut(|d| d.get_temp(before)) {
+                        self.model.restore_stem(before);
+                    }
+                } else if field.changed() {
+                    // Also when the same text was typed again.
+                    self.model.set_stem(stem);
+                }
                 ui.end_row();
                 ui::field_label(ui, "Folder", None, None);
                 ui.horizontal(|ui| {
                     if ui.button("Choose...").clicked() {
                         if let Some(folder) = rfd::FileDialog::new().set_directory(&self.model.folder).pick_folder() {
-                            self.model.folder = folder;
+                            self.model.set_folder(folder);
                         }
                     }
                     let folder = self.model.folder.display().to_string();
@@ -722,7 +742,7 @@ fn output_row(ui: &mut egui::Ui, path: &Path) {
 }
 
 /// A one-line input.  Esc puts back what was there when the user entered it.
-fn text_field(ui: &mut egui::Ui, id: &str, text: &mut String, width: f32, wrong: bool) {
+fn text_field(ui: &mut egui::Ui, id: &str, text: &mut String, width: f32, wrong: bool) -> egui::Response {
     let p = ui::Palette::of(ui);
     let id = ui.make_persistent_id(id);
     let response = ui
@@ -741,11 +761,17 @@ fn text_field(ui: &mut egui::Ui, id: &str, text: &mut String, width: f32, wrong:
     if response.gained_focus() {
         ui.data_mut(|d| d.insert_temp(before, text.clone()));
     }
-    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if escaped(ui, &response) {
         if let Some(old) = ui.data_mut(|d| d.get_temp::<String>(before)) {
             *text = old;
         }
     }
+    response
+}
+
+/// Whether the user has left the field with Escape.
+fn escaped(ui: &egui::Ui, field: &egui::Response) -> bool {
+    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape))
 }
 
 fn loop_field(ui: &mut egui::Ui, label: &str, field: LoopField, text: &mut String, error: Option<&LoopError>) {

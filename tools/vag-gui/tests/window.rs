@@ -226,7 +226,7 @@ fn the_window_asks_before_it_replaces() {
     let other = dir.path().join("other.wav");
     fs::copy(dir.path().join("bell.wav"), &other).unwrap();
     w.drop_file(&other);
-    assert!(w.sees("Replace this file?") && w.app.model.stem == "bell");
+    assert!(w.sees("Replace this file?") && w.app.model.stem() == "bell");
     w.press("Cancel");
     assert!(!w.sees("Replace this file?") && fs::read(&old).unwrap() == b"old");
     w.key(Key::S, Modifiers::COMMAND);
@@ -237,7 +237,7 @@ fn the_window_asks_before_it_replaces() {
     w.wait();
     assert!(w.sees("Wrote") && fs::read(&old).unwrap() != b"old");
     w.drop_file(&other);
-    assert_eq!(w.app.model.stem, "other");
+    assert_eq!(w.app.model.stem(), "other");
 }
 
 #[test]
@@ -800,7 +800,7 @@ fn vag_window(dir: &Path) -> Window {
     let path = dir.join("bell.vag");
     fs::write(&path, encode_vag_channel(&sound, 22_050, "bell", None).unwrap()).unwrap();
     let mut w = Window::open(&path);
-    w.app.model.stem = "new".into();
+    w.app.model.set_stem("new".into());
     w
 }
 
@@ -892,4 +892,180 @@ fn numbers_and_silence_are_whole_blocks_of_a_vag() {
     w.type_over("0", "285");
     w.key(Key::Enter, Modifiers::NONE);
     assert_eq!(w.app.model.selection.start, 285);
+}
+
+#[test]
+fn the_grey_export_button_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    let hover = |w: &mut Window| {
+        let pos = w.texts.iter().filter(|(t, _)| t == "Export").map(|t| t.1.center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        w.frame(vec![Event::PointerMoved(pos)]);
+        (0..12).for_each(|_| w.frame(vec![]));
+        w.sees("Not possible now")
+    };
+    assert!(!hover(&mut w));
+    // The proposed name, which the edit changes.
+    w.app.model.set_stem("bell".into());
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(!hover(&mut w) && w.app.model.stem() == "bell_edited");
+    // The user types the name of the opened file.
+    w.app.model.set_stem("bell".into());
+    assert!(hover(&mut w) && w.sees("bell.vag is the opened file itself"));
+    w.app.model.set_stem("bell_edited".into());
+    w.frame(vec![Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+    assert!(!hover(&mut w));
+    w.press("Export");
+    w.wait();
+    assert!(dir.path().join("bell_edited.vag").exists());
+}
+
+#[test]
+fn a_name_typed_in_the_field_is_the_users() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    w.app.model.set_stem("bell".into());
+    w.type_over("bell", "horn");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.app.model.selection = 0..28;
+    // By key: two frames, because the fields move to the right with the name row.
+    w.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(w.app.model.stem(), "horn");
+    w.type_over("horn", "bell_edited");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.app.model.undo();
+    w.frame(vec![]);
+    assert_eq!(w.app.model.stem(), "bell");
+}
+
+#[test]
+fn escape_gives_the_name_back_to_its_owner() {
+    let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut w = vag_window(dir.path());
+    w.app.model.set_stem("bell".into());
+    w.app.model.selection = 0..28;
+    // By key: two frames, because the fields move to the right with the name row.
+    w.key(Key::Delete, Modifiers::NONE);
+    // An automatic name follows the undo.
+    w.type_over("bell_edited", "horn");
+    assert_eq!(w.app.model.stem(), "horn");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(w.app.model.stem(), "bell_edited");
+    w.app.model.undo();
+    assert_eq!(w.app.model.stem(), "bell");
+    // The same name typed in another folder is the user's, also back in this one.
+    w.app.model.redo();
+    w.app.model.set_folder(other.path().into());
+    w.app.model.set_stem("bell_edited".into());
+    w.app.model.set_folder(dir.path().into());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    w.type_over("bell_edited", "horn");
+    w.key(Key::Escape, Modifiers::NONE);
+    w.app.model.undo();
+    assert_eq!(w.app.model.stem(), "bell_edited");
+}
+
+#[test]
+fn a_blocked_export_by_key_asks_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, old) = (dir.path().join("a.wav"), dir.path().join("a.vag"));
+    fs::write(&path, write_wav(&[100; 2800], 1, 22_050).unwrap()).unwrap();
+    fs::write(&old, b"old").unwrap();
+    let mut w = Window::open(&path);
+    let mut blocked = |act: &dyn Fn(&mut Model), why: &str| {
+        act(&mut w.app.model);
+        w.key(Key::S, Modifiers::COMMAND);
+        w.frame(vec![]);
+        assert!(!w.sees("Replace this file?") && w.app.model.confirm.is_none() && !w.app.model.is_busy());
+        assert!(w.app.model.status.1.starts_with("Not possible now: ") && w.app.model.status.1.contains(why), "{}", w.app.model.status.1);
+        assert!(w.sees("Not possible now: "));
+        assert_eq!(fs::read(&old).unwrap(), b"old");
+    };
+    blocked(&|m| (m.loop_on, m.loop_start) = (true, "5".into()), "loop: 5 is not a multiple");
+    blocked(&|m| (m.loop_on, m.name) = (false, "seventeen letters".into()), "the header holds 16");
+    w.app.model.name = "a".into();
+    w.key(Key::S, Modifiers::COMMAND);
+    w.frame(vec![]);
+    assert!(w.sees("Replace this file?"));
+}
+
+/// A window with a clean `a.wav`, and `b.wav` to drop on it.
+fn two_files(dir: &Path) -> (Window, std::path::PathBuf) {
+    for name in ["a.wav", "b.wav"] {
+        fs::write(dir.join(name), write_wav(&[100; 2800], 1, 22_050).unwrap()).unwrap();
+    }
+    (Window::open(&dir.join("a.wav")), dir.join("b.wav"))
+}
+
+#[test]
+fn a_file_name_does_not_reach_the_next_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, next) = two_files(dir.path());
+    w.app.model.set_stem("mine".into());
+    w.frame(vec![]);
+    w.type_over("mine", "temp");
+    w.drop_file(&next);
+    assert_eq!((w.app.model.opened, w.app.model.stem()), (2, "b"));
+    w.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(w.app.model.stem(), "b");
+    // The field is closed too.
+    w.frame(vec![Event::Text("x".into())]);
+    w.frame(vec![]);
+    assert_eq!(w.app.model.stem(), "b");
+}
+
+#[test]
+fn a_header_name_does_not_reach_the_next_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, next) = two_files(dir.path());
+    w.app.model.name = "mine".into();
+    w.frame(vec![]);
+    w.type_over("mine", "temp");
+    w.drop_file(&next);
+    w.key(Key::Escape, Modifiers::NONE);
+    assert_eq!((w.app.model.opened, w.app.model.name.as_str()), (2, "b"));
+}
+
+#[test]
+fn a_selection_number_does_not_reach_the_next_file() {
+    let dir = tempfile::tempdir().unwrap();
+    for (old, new) in [("285", "100"), ("570", "840")] {
+        let (mut w, next) = two_files(dir.path());
+        w.app.model.selection = 285..570;
+        w.frame(vec![]);
+        w.type_over(old, new);
+        w.drop_file(&next);
+        w.key(Key::Enter, Modifiers::NONE);
+        assert_eq!((w.app.model.opened, w.app.model.selection.clone()), (2, 0..0), "{old}");
+    }
+}
+
+#[test]
+fn a_silence_length_does_not_reach_the_next_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, next) = two_files(dir.path());
+    w.type_over("1000 samples", "20");
+    w.drop_file(&next);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!((w.app.model.opened, w.app.model.silence), (2, 1000));
+}
+
+#[test]
+fn typing_the_proposal_makes_the_name_automatic() {
+    let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut w = vag_window(dir.path());
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    w.app.model.set_folder(other.path().into());
+    w.app.model.set_stem("bell_edited".into());
+    w.app.model.set_folder(dir.path().into());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    // The same text, but the user has typed it now.
+    w.type_over("bell_edited", "bell_edited");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.app.model.undo();
+    assert_eq!(w.app.model.stem(), "bell");
 }
