@@ -859,6 +859,18 @@ fn numbers_and_silence_are_whole_blocks_of_a_vag() {
     assert_eq!(w.app.model.selection.start, 285);
     w.press("Whole blocks");
     assert_eq!(w.app.model.selection.start, 280);
+    // An undo brings back the uneven selection; a new number makes both ends even.
+    for (old, new, expected) in [("570", "840", 280..840), ("285", "100", 112..560)] {
+        w.press("Whole blocks");
+        w.app.model.selection = 285..570;
+        w.key(Key::Delete, Modifiers::NONE);
+        w.press("Whole blocks");
+        w.key(Key::Z, Modifiers::COMMAND);
+        assert_eq!(w.app.model.selection, 285..570);
+        w.type_over(old, new);
+        w.key(Key::Enter, Modifiers::NONE);
+        assert_eq!(w.app.model.selection, expected);
+    }
     // All of the sound, and a loop end with its own rule.
     w.key(Key::End, Modifiers::NONE);
     assert_eq!(w.app.model.selection, 14_000..14_000);

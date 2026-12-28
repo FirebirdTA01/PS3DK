@@ -474,18 +474,18 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label("From");
                 let (mut start, mut end) = (selection.start, selection.end);
+                // The other end too: an undo can have brought back an uneven one.
+                let snapped = |start, end| snap(start, step, len)..snap(end, step, len);
                 // Only a finished number counts, not each digit on the way to it.
                 fn field(value: &mut usize, len: usize, step: usize) -> egui::DragValue<'_> {
                     egui::DragValue::new(value).range(0..=len).speed(step as f64).update_while_editing(false)
                 }
                 if ui.add(field(&mut start, len, step)).changed() {
-                    start = snap(start, step, len);
-                    *selection = start..end.max(start);
+                    *selection = snapped(start, end.max(start));
                 }
                 ui.label("to");
                 if ui.add(field(&mut end, len, step)).changed() {
-                    end = snap(end, step, len);
-                    *selection = start.min(end)..end;
+                    *selection = snapped(start.min(end), end);
                 }
                 let text = match selection.len() {
                     0 => format!("cursor at {:.4} s", seconds(selection.start)),

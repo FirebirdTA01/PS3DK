@@ -66,7 +66,9 @@ struct Exported {
     samples: Samples,
     rate: u32,
     loop_range: Option<Range<usize>>,
-    pieces: Vec<Piece>,
+    /// The place in the opened sound that came next behind what was written, also
+    /// when new samples stood in between.
+    next: Option<usize>,
 }
 
 impl Exported {
@@ -75,22 +77,26 @@ impl Exported {
         self.loop_range.as_ref().map_or(self.samples[0].len(), |range| range.end)
     }
 
-    /// Whether `samples` begin with all that was written.  When they are longer
-    /// than the sound was then, some were added since and are in no file.
+    /// Whether `samples` begin with all that was written.  Without a loop that was
+    /// everything, so longer ones are an edit.
     fn begins(&self, samples: &Samples, rate: u32) -> bool {
         let end = self.written();
-        let fits = |len: usize| len >= end && len <= self.samples[0].len();
+        let fits = |len: usize| len == end || (len > end && self.loop_range.is_some());
         Arc::ptr_eq(&self.samples, samples)
             || (self.rate == rate && self.samples.len() == samples.len() && self.samples.iter().zip(samples.iter()).all(|(a, b)| fits(b.len()) && a[..end] == b[..end]))
     }
 }
 
-/// The end of the opened sound when all of the `len` samples from `from` on are
-/// that, and nothing else: where it begins there, and whether it goes on from the samples
-/// in front of `from`.
-fn opened_end(pieces: &[Piece], from: usize, len: usize, opened: usize) -> Option<(usize, bool)> {
-    let last = pieces.last().filter(|p| p.at <= from && p.at + p.len == len && p.from + p.len == opened)?;
-    Some((last.from + (from - last.at), last.at < from))
+/// Where the first sample at `place` or behind it that is left of the opened
+/// sound was there.
+fn first_opened(pieces: &[Piece], place: usize) -> Option<usize> {
+    pieces.iter().find(|p| p.at + p.len > place).map(|p| p.from + place.saturating_sub(p.at))
+}
+
+/// Whether all of the `len` samples from `place` on are one piece of the opened
+/// sound that reaches to its end.
+fn is_opened_end(pieces: &[Piece], place: usize, len: usize, opened: usize) -> bool {
+    pieces.last().is_some_and(|p| p.at <= place && p.at + p.len == len && p.from + p.len == opened)
 }
 
 /// How samples compare with the last export.  Long sounds are compared only once.
@@ -373,10 +379,10 @@ impl Model {
             return known.clone();
         }
         let exported = self.exported.as_ref().filter(|e| e.begins(&sound.channels, sound.rate));
-        let rest = exported.is_some_and(|e| {
-            let end = |pieces: &[Piece], len: usize| opened_end(pieces, e.written(), len, original[0].len());
-            // Its beginning can be cut off: then it is untouched since the export at best.
-            sound.len() > e.written() && !end(pieces, sound.len()).is_some_and(|(from, whole)| whole || end(&e.pieces, e.samples[0].len()).is_some_and(|old| old.0 == from))
+        // The samples of the opened file are safe whatever was exported.
+        let rest = exported.filter(|_| !Arc::ptr_eq(&sound.channels, original)).is_some_and(|e| {
+            let (end, len) = (e.written(), sound.len());
+            len > end && !(is_opened_end(pieces, end, len, original[0].len()) && first_opened(pieces, end) == e.next)
         });
         last.insert(Compared { samples: sound.channels.clone(), begins: exported.is_some(), rest }).clone()
     }
@@ -423,10 +429,9 @@ impl Model {
         let vag = self.from_vag();
         self.edit(|editor| {
             let (count, old) = (clip.channels[0].len(), editor.state().selection.clone());
-            let follows = old.end < editor.state().len();
             let change = editor.paste(&clip)?;
             let mut done = format!("Pasted {count} samples");
-            if vag && follows && count.abs_diff(old.len()) % SIZE != 0 && editor.state().shifted(SIZE) {
+            if vag && count.abs_diff(old.len()) % SIZE != 0 && editor.state().shifted_from(SIZE, old.start + count) {
                 let what = if count % SIZE != 0 { "That is" } else { "The length has changed by" };
                 done += &format!(". {what} no whole number of blocks ({SIZE} samples), so the sound after it is compressed again");
             }
@@ -721,8 +726,9 @@ impl Model {
                 let range = key.1.map(samples);
                 if let (Some(sound), Some(editor)) = (&self.sound, &mut self.editor) {
                     editor.mark_saved(range.clone());
-                    let pieces = editor.state().pieces.clone();
-                    self.exported = Some(Exported { samples: sound.channels.clone(), rate: sound.rate, loop_range: range, pieces });
+                    let written = range.as_ref().map_or(sound.len(), |range| range.end);
+                    let next = first_opened(&editor.state().pieces, written);
+                    self.exported = Some(Exported { samples: sound.channels.clone(), rate: sound.rate, loop_range: range, next });
                     self.compared = RefCell::new(None);
                 }
             }

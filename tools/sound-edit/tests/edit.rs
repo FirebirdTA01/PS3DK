@@ -330,3 +330,14 @@ fn blocks_are_shifted_only_when_samples_leave_their_grid() {
     step(0..0, &undo);
     assert!(!step(28..2005, &|e| { e.trim().unwrap(); }));
 }
+
+#[test]
+fn a_shift_can_end_before_a_place() {
+    let mut e = editor(2800, 1, None);
+    e.select(28..29);
+    e.delete().unwrap();
+    e.select(559..559);
+    e.insert_silence(1).unwrap();
+    assert!(e.state().shifted(28) && e.state().shifted_from(28, 500));
+    assert!(!e.state().shifted_from(28, 560) && !e.state().shifted_from(28, 2800));
+}

@@ -723,11 +723,12 @@ fn a_copy_of_the_end_after_an_export_is_in_no_file() {
             model.silence = 28;
             model.selection = 2800..2800;
             step(&mut model);
-            assert!(model.sound.as_ref().unwrap().len() == 2828 && model.unsaved() == Some("the edits"));
+            let lost = Some(if loop_on { "the sound behind the loop end, which was not exported" } else { "the edits" });
+            assert!(model.sound.as_ref().unwrap().len() == 2828 && model.unsaved() == lost);
             model.undo();
             assert_eq!(model.unsaved(), None);
             model.redo();
-            assert_eq!(model.unsaved(), Some("the edits"));
+            assert_eq!(model.unsaved(), lost);
             model.undo();
         }
     }
@@ -1418,6 +1419,57 @@ fn the_end_behind_an_exported_loop_is_known_exactly() {
     model.undo();
     model.undo();
     assert_eq!(model.unsaved(), None);
+    // Side by side: with nothing, less and more samples in front than in the file.
+    let paste = |model: &mut Model, at: usize| {
+        model.selection = 0..28;
+        assert!(model.copy());
+        model.selection = at..at;
+        model.paste();
+    };
+    for (cut, added) in [(0, 0), (56, 0), (0, 56)] {
+        // The block before the loop end is new, and so is something behind it.
+        for behind_it in [0, 1400] {
+            let mut model = looped();
+            model.loop_on = false;
+            if cut > 0 {
+                model.selection = 100..100 + cut;
+                model.delete();
+            }
+            if added > 0 {
+                (model.selection, model.silence) = (100..100, added);
+                model.insert_silence();
+            }
+            let end = 1400 + added - cut;
+            (model.selection, model.silence) = (end - 28..end, 28);
+            model.insert_silence();
+            (model.loop_on, model.loop_start, model.loop_end) = (true, "28".into(), end.to_string());
+            paste(&mut model, end + behind_it);
+            exported(dir.path(), &mut model);
+            let case = format!("{cut} {added} {behind_it}");
+            assert_eq!(model.unsaved(), behind, "{case}");
+            model.undo();
+            assert_eq!((model.loop_end.clone(), model.unsaved()), (end.to_string(), None), "{case}");
+            model.redo();
+            assert_eq!(model.unsaved(), behind, "{case}");
+            model.undo();
+            // A cut at its beginning or its end is in no file.
+            for cut in [end..end + 28, end + 1372..end + 1400] {
+                model.selection = cut;
+                model.delete();
+                assert_eq!(model.unsaved(), behind, "{case}");
+                model.undo();
+                assert_eq!(model.unsaved(), None, "{case}");
+            }
+        }
+    }
+    // The end was silence at the export; the samples of the file come back.
+    let mut model = looped();
+    (model.selection, model.silence) = (1400..2800, 1400);
+    model.insert_silence();
+    exported(dir.path(), &mut model);
+    assert_eq!(model.unsaved(), behind);
+    model.undo();
+    assert!(!model.is_edited() && model.unsaved().is_none());
     // The same end as at the export.
     model.selection = 1400..1428;
     model.delete();
@@ -1426,4 +1478,19 @@ fn the_end_behind_an_exported_loop_is_known_exactly() {
     model.selection = 1400..1428;
     model.delete();
     assert_eq!(model.unsaved(), behind);
+}
+
+#[test]
+fn a_paste_is_named_only_when_it_shifts_what_follows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), None);
+    model.set_whole_blocks(false);
+    model.selection = 0..1;
+    assert!(model.copy());
+    model.selection = 28..29;
+    model.delete();
+    // From 560 on everything is at its old place again.
+    model.selection = 559..559;
+    model.paste();
+    assert_eq!((model.status.1.as_str(), model.is_shifted()), ("Pasted 1 samples", true));
 }
