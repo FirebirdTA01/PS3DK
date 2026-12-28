@@ -158,6 +158,8 @@ pub struct Model {
     pub peak: f64,
     /// An effect may cut off what gets too loud.
     pub allow_clipping: bool,
+    /// The samples of a crossfade at the loop join.
+    pub crossfade: usize,
     /// How many files were opened.
     pub opened: u64,
     whole_blocks: bool,
@@ -198,6 +200,7 @@ impl Model {
             volume: 0.0,
             peak: PEAK,
             allow_clipping: false,
+            crossfade: 1,
             opened: 0,
             whole_blocks: true,
             editor: None,
@@ -252,6 +255,8 @@ impl Model {
         self.compared = RefCell::new(None);
         self.whole_blocks = true;
         (self.volume, self.peak, self.allow_clipping) = (0.0, PEAK, false);
+        // 10 ms.
+        self.crossfade = (sound.rate as usize / 100).max(1);
         self.editor = Some(Editor::new(State::new(sound.channels.clone(), sound.rate, range.map(samples))));
         self.status = (Level::Good, format!("Opened {}", path.display()));
         self.sound = Some(sound);
@@ -573,6 +578,22 @@ impl Model {
             let cut = if done.clipped > 0 { format!(". {} were too loud and are cut off", done.clipped) } else { String::new() };
             Ok(Some((format!("{effect}{value} on {count} samples{cut}"), done.change)))
         });
+    }
+
+    /// Both channels become their middle, always in the whole sound.
+    pub fn to_mono(&mut self) {
+        self.edit_or_not(|editor| Ok(editor.to_mono().map(|change| ("Stereo to mono".into(), change))));
+    }
+
+    /// The most samples that a crossfade at the join can have.  `None` without a
+    /// valid loop.
+    pub fn longest_crossfade(&self) -> Option<usize> {
+        Some(sound_edit::longest_crossfade(&samples(self.loop_range().ok()??)))
+    }
+
+    pub fn crossfade_loop(&mut self) {
+        let count = self.crossfade;
+        self.edit_or_not(|editor| Ok(editor.crossfade_loop(count)?.map(|change| (format!("Crossfade of {count} samples at the join"), change))));
     }
 
     /// The samples that an effect changes.

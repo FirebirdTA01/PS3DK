@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use sound_edit::{clips, level, loudest_volume, Done, EditError, Editor, Effect, LoopChange, Piece, State};
+use sound_edit::{clips, level, longest_crossfade, loudest_volume, Done, EditError, Editor, Effect, LoopChange, Piece, State};
 
 const ALL: [Effect; 8] = [Effect::Volume(-7.3), Effect::Normalize(-1.0), Effect::FadeIn, Effect::FadeOut, Effect::Reverse, Effect::Mute, Effect::RemoveOffset, Effect::Invert];
 
@@ -394,4 +394,115 @@ fn silence_has_no_mark_where_a_fade_was_zero_already() {
         e.redo();
         assert_eq!(e.state().treated, vec![], "{fade}");
     }
+}
+
+#[test]
+fn a_crossfade_ends_with_the_sample_before_the_start() {
+    let old = sound(3000);
+    for (start, end, count) in [(1000, 2000, 100), (1000, 2000, 1000), (100, 2000, 100), (1000, 3000, 1), (500, 700, 200)] {
+        let mut e = editor(old.clone(), Some(start..end));
+        e.select(7..9);
+        assert_eq!(e.crossfade_loop(count), Ok(Some(LoopChange::Changed)));
+        for (old, new) in old.iter().zip(e.state().channels.iter()) {
+            assert_eq!((&new[..end - count], &new[end..]), (&old[..end - count], &old[end..]), "only the end of the loop");
+            assert_eq!(new[end - 1], old[start - 1]);
+            for i in 0..count {
+                let part = (i + 1) as f64 / count as f64;
+                let want = f64::from(old[end - count + i]) * (1.0 - part) + f64::from(old[start - count + i]) * part;
+                assert!((f64::from(new[end - count + i]) - want).abs() < 0.5001, "{i} of {count}");
+            }
+        }
+        assert_eq!((&e.state().loop_range, &e.state().selection), (&Some(start..end), &(7..9)));
+        assert_eq!((e.undo(), &*e.state().channels), (Some("Crossfade"), &old));
+    }
+}
+
+#[test]
+fn a_crossfade_needs_room_and_a_loop() {
+    let mut e = editor(sound(3000), None);
+    assert_eq!(e.crossfade_loop(10), Err(EditError::NoLoop));
+    for (range, most) in [(0..2000, 0), (50..2000, 50), (1000..1200, 200)] {
+        e.set_loop(Some(range.clone()));
+        assert_eq!(longest_crossfade(&range), most);
+        for count in [0, most + 1] {
+            assert_eq!(e.crossfade_loop(count), Err(EditError::CrossfadeLength { count, most }));
+        }
+    }
+    assert_eq!(e.undo_name(), None);
+    let mut e = editor(vec![vec![5; 3000]], Some(1000..2000));
+    assert_eq!((e.crossfade_loop(100), e.undo_name()), (Ok(None), None), "the same samples");
+}
+
+#[test]
+fn a_crossfade_knows_both_places_it_is_made_of() {
+    let marks = |mute: Range<usize>| {
+        let mut e = editor(vec![(1..=3000).collect()], Some(1000..2000));
+        e.select(mute);
+        e.apply_effect(Effect::Mute, false).unwrap();
+        e.crossfade_loop(100).unwrap();
+        assert_eq!(e.state().places, [Piece { at: 0, from: 0, len: 3000 }]);
+        e.state().treated.clone()
+    };
+    assert_eq!(marks(0..10), [1900..2000]);
+    assert_eq!(marks(1900..2000), [1900..2000], "the sound before the start");
+    assert_eq!(marks(900..1000), [1900..2000], "the sound at the end");
+}
+
+#[test]
+fn mono_is_the_middle_of_both() {
+    let mut e = editor(vec![vec![100, -100, 32_767, -32_768], vec![300, -300, 32_767, -32_768]], Some(1..3));
+    e.select(1..2);
+    assert_eq!(e.to_mono(), Some(LoopChange::Kept));
+    assert_eq!(*e.state().channels, [vec![200, -200, 32_767, -32_768]]);
+    assert_eq!((&e.state().loop_range, &e.state().selection), (&Some(1..3), &(1..2)));
+    assert_eq!((e.state().pieces.len(), e.state().places.len()), (0, 1));
+    assert_eq!((e.to_mono(), e.undo_name()), (None, Some("Stereo to mono")), "one channel stays one");
+    e.undo();
+    assert_eq!(e.state().channels.len(), 2);
+}
+
+#[test]
+fn a_crossfade_leaves_a_loop_that_fits_as_it_is() {
+    // The loop holds 41 whole waves on the left and 23 on the right.
+    let wave = |waves: f64| -> Vec<i16> { (0..3000).map(|i| (12_000.0 * (f64::from(i) * waves * std::f64::consts::TAU / 2000.0).sin()).round() as i16).collect() };
+    let old = vec![wave(41.0), wave(23.0)];
+    let mut e = editor(old.clone(), Some(900..2900));
+    e.crossfade_loop(900).unwrap();
+    for (old, new) in old.iter().zip(e.state().channels.iter()) {
+        assert!(old.iter().zip(new).all(|(a, b)| (a - b).abs() <= 1), "not quieter in the middle of the fade");
+    }
+}
+
+#[test]
+fn a_second_crossfade_goes_further_in_the_same_place() {
+    let old = sound(3000);
+    let mut e = editor(old.clone(), Some(1000..2000));
+    e.crossfade_loop(100).unwrap();
+    let once = e.state().clone();
+    assert_eq!(e.crossfade_loop(100), Ok(Some(LoopChange::Changed)));
+    let twice = e.state().clone();
+    for c in 0..2 {
+        let (once, twice) = (&once.channels[c], &twice.channels[c]);
+        assert_eq!((&once[..1900], &once[1999..]), (&twice[..1900], &twice[1999..]));
+        for i in 1900..1999 {
+            let far = |s: &[i16]| (i32::from(s[i]) - i32::from(old[c][i - 1000])).abs();
+            assert!(far(twice) <= far(once) + 1, "{i}");
+        }
+    }
+    e.undo();
+    assert_eq!(*e.state(), once);
+    e.undo();
+    assert_eq!(*e.state().channels, old);
+    e.redo();
+    e.redo();
+    assert_eq!(*e.state(), twice);
+}
+
+#[test]
+fn opposite_sides_are_silent_in_mono() {
+    let left = sound(500).remove(0);
+    let right = left.iter().map(|s| -s).collect();
+    let mut e = editor(vec![left, right], None);
+    e.to_mono();
+    assert_eq!(*e.state().channels, [vec![0; 500]]);
 }

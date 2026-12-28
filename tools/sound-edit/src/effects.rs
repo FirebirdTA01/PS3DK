@@ -4,7 +4,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::{moved_pieces, moved_ranges, EditError, Editor, LoopChange, State};
+use crate::{middle, moved_pieces, moved_ranges, EditError, Editor, LoopChange, State};
 
 /// The values that [`Effect::Volume`] is meant for, in dB.
 pub const VOLUME_DB: std::ops::RangeInclusive<f64> = -60.0..=24.0;
@@ -146,26 +146,84 @@ impl Editor {
             return Err(EditError::TooLoud(clipped));
         }
         let Some(changed) = changed(&parts, &new).map(|r| part.start + r.start..part.start + r.end) else { return Ok(None) };
-        let channels = now.channels.iter().zip(&new).map(|(old, new)| [&old[..part.start], new, &old[part.end..]].concat()).collect();
-        // What an effect has made of samples of the opened sound.  Silence is new, also
-        // where an effect had left a 0 before.
+        // Reversed samples are at the mirrored place.  What changes is as far from
+        // both ends of the part, so its middle is the middle of the part.
+        let mirrored = |r: Range<usize>| changed.start + changed.end - r.end..changed.start + changed.end - r.start;
+        let made_of = match effect {
+            Effect::Mute => Vec::new(),
+            Effect::Reverse => opened(now, &changed).into_iter().map(mirrored).collect(),
+            _ => opened(now, &changed),
+        };
+        // Silence is new, also where an effect had left a 0 before.
         let gone = if effect == Effect::Mute { &part } else { &changed };
-        let mut treated = moved_ranges(&now.treated, gone, gone.len());
-        if effect != Effect::Mute {
-            let pieces = now.pieces.iter().filter_map(|p| p.within(changed.clone())).map(|p| p.at..p.at + p.len);
-            let sources = pieces.chain(now.treated.iter().filter_map(|r| common(r, &changed)));
-            // Reversed samples are at the mirrored place.  What changes is as far from
-            // both ends of the part, so its middle is the middle of the part.
-            let mirrored = |r: Range<usize>| changed.start + changed.end - r.end..changed.start + changed.end - r.start;
-            treated.extend(sources.map(|r| if effect == Effect::Reverse { mirrored(r) } else { r }));
-            treated = joined(treated);
-        }
-        let change = if now.loop_range.as_ref().is_some_and(|r| common(r, &changed).is_some()) { LoopChange::Changed } else { LoopChange::Kept };
-        let pieces = moved_pieces(&now.pieces, &changed, changed.len());
-        let new = State { channels: Arc::new(channels), pieces, treated, ..now.clone() };
-        self.apply(effect.name(), new);
+        let change = self.put(effect.name(), &part, &new, &changed, gone, made_of);
         Ok(Some(Done { change, clipped }))
     }
+
+    /// Let the last `count` samples of the loop go over into those before its start.
+    /// The jump back then goes on as the sound does.  Gives `None` when no sample
+    /// would change.
+    pub fn crossfade_loop(&mut self, count: usize) -> Result<Option<LoopChange>, EditError> {
+        let now = self.state();
+        let Some(range) = now.loop_range.clone().filter(|r| r.start < r.end && r.end <= now.len()) else { return Err(EditError::NoLoop) };
+        let most = longest_crossfade(&range);
+        if count == 0 || count > most {
+            return Err(EditError::CrossfadeLength { count, most });
+        }
+        let (before, part) = (range.start - count..range.start, range.end - count..range.end);
+        // The last sample is the one before the start.  Between two values, so nothing clips.
+        let mix = |old: i16, new: i16, i: usize| {
+            let sum = i64::from(old) * (count - 1 - i) as i64 + i64::from(new) * (i + 1) as i64;
+            (sum as f64 / count as f64).round() as i16
+        };
+        let new: Vec<Vec<i16>> = now.channels.iter().map(|c| c[part.clone()].iter().zip(&c[before.clone()]).enumerate().map(|(i, (&a, &b))| mix(a, b, i)).collect()).collect();
+        let parts: Vec<&[i16]> = now.channels.iter().map(|c| &c[part.clone()]).collect();
+        let Some(changed) = changed(&parts, &new).map(|r| part.start + r.start..part.start + r.end) else { return Ok(None) };
+        // Every new sample is made of two old ones.
+        let by = range.end - range.start;
+        let others = opened(now, &(changed.start - by..changed.end - by)).into_iter().map(|r| r.start + by..r.end + by);
+        let made_of = opened(now, &changed).into_iter().chain(others).collect();
+        Ok(Some(self.put("Crossfade", &part, &new, &changed, &changed, made_of)))
+    }
+
+    /// One channel, the middle of both.  Gives `None` when there is only one.
+    pub fn to_mono(&mut self) -> Option<LoopChange> {
+        let now = self.state();
+        if now.channels.len() < 2 {
+            return None;
+        }
+        let treated = opened(now, &(0..now.len()));
+        // Even with equal sides it is no longer what the opened file holds.
+        let new = State { channels: Arc::new(vec![middle(&now.channels)]), pieces: Vec::new(), treated, ..now.clone() };
+        self.apply("Stereo to mono", new);
+        Some(LoopChange::Kept)
+    }
+
+    /// Put `new` in the place of `part`, as a step.  Only `changed` differs.  The old
+    /// marks in `gone` go, and `made_of` are the places that now hold changed samples
+    /// of the opened sound.
+    fn put(&mut self, name: &'static str, part: &Range<usize>, new: &[Vec<i16>], changed: &Range<usize>, gone: &Range<usize>, made_of: Vec<Range<usize>>) -> LoopChange {
+        let now = self.state();
+        let channels = now.channels.iter().zip(new).map(|(old, new)| [&old[..part.start], new, &old[part.end..]].concat()).collect();
+        let treated = joined(moved_ranges(&now.treated, gone, gone.len()).into_iter().chain(made_of).collect());
+        let change = if now.loop_range.as_ref().is_some_and(|r| common(r, changed).is_some()) { LoopChange::Changed } else { LoopChange::Kept };
+        let pieces = moved_pieces(&now.pieces, changed, changed.len());
+        let new = State { channels: Arc::new(channels), pieces, treated, ..now.clone() };
+        self.apply(name, new);
+        change
+    }
+}
+
+/// The most samples that [`Editor::crossfade_loop`] can take: they must be there
+/// before the start and inside of the loop.
+pub fn longest_crossfade(range: &Range<usize>) -> usize {
+    range.start.min(range.len())
+}
+
+/// The places in `part` that hold samples of the opened sound, changed or not.
+fn opened(now: &State, part: &Range<usize>) -> Vec<Range<usize>> {
+    let pieces = now.pieces.iter().filter_map(|p| p.within(part.clone())).map(|p| p.at..p.at + p.len);
+    joined(pieces.chain(now.treated.iter().filter_map(|r| common(r, part))).collect())
 }
 
 /// From the first to the last sample that differs in any channel.
