@@ -1817,8 +1817,15 @@ void IRBuilder::checkEntryOutputSemantics(const FunctionDecl* decl)
         return s;
     };
     std::set<std::pair<std::string, int>> bound;
-    const auto occupy = [&](const Semantic& s, TypeNode* type, const SourceLocation& loc) {
-        if (s.isEmpty() || !type || getStructFields(type)) return;
+    std::function<void(const Semantic&, TypeNode*, const SourceLocation&)> occupy =
+        [&](const Semantic& s, TypeNode* type, const SourceLocation& loc) {
+        if (!type) return;
+        if (const auto* fields = getStructFields(type))
+        {
+            for (const auto& field : *fields) occupy(field.semantic, field.type.get(), loc);
+            return;
+        }
+        if (s.isEmpty()) return;
         const IRTypeInfo t = getIRType(type);
         if (t.isArray() || t.isMatrix()) return;
         std::string name = upper(s.name);
