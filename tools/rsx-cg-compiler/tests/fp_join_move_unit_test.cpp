@@ -20,7 +20,7 @@ using namespace nv40::detail;
 
 namespace
 {
-enum { MOV = 0x01, MUL = 0x02, ADD = 0x03 };
+enum { MOV = 0x01, MUL = 0x02, ADD = 0x03, MIN = 0x08 };
 const int X = 1, Y = 2, Z = 4, W = 8, A = 4, B = 5;   // lanes; the inputs a (TEX0) and b (TEX1)
 
 // "x" is xxxx, "xyzw" each lane, a shorter name repeats its last lane.
@@ -129,17 +129,18 @@ int main()
         std::cout << (ok ? "ok   " : "FAIL ") << "1 a lane is free over the whole life of the second copy: joins, and not without the move\n";
         failures += !ok;
     }
-    // 2: lane w is written inside that life, y and z hold other values.
+    // 2: every other lane is written inside that life, by writes nobody reads.
     {
         Program p;
-        p.add(ADD, false, 2, Z, A, in("z"), in("z"));
         p.add(MOV, false, 2, X, B, in("x"));
-        p.add(MUL, false, 2, Y, A, in("x"), r(2, "x"));
+        p.add(MUL, false, 3, Y, A, in("x"), r(2, "x"));
         p.add(MOV, false, 2, X, B, in("y"));
-        p.add(MUL, false, 2, W, A, in("w"), in("w"));
+        p.add(MUL, false, 2, Y, A, in("w"), in("w"));
+        p.add(ADD, false, 2, Z, A, in("w"), in("w"));
+        p.add(MIN, false, 2, W, A, in("w"), in("w"));
         p.add(MUL, false, 3, X, A, in("y"), r(2, "x"));
-        p.add(ADD, false, 0, X | Y | Z | W, 0, r(2, "yzwy"), r(3, "x"));
-        stays("2 the only lane left is written inside that life", p);
+        p.add(ADD, false, 0, X | Y | Z | W, 0, r(3, "y"), r(3, "x"));
+        stays("2 every other lane is written inside that life", p);
     }
     // 2b: every other lane holds a value that is read later.
     {

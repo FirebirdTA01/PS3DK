@@ -1144,13 +1144,7 @@ private:
         std::vector<char> changed(n, 0);
         constexpr uint32_t maskBits = 0xFu << NVFX_FP_OP_OUTMASK_SHIFT, swizzles = 0xFFu << NVFX_FP_REG_SWZ_X_SHIFT;
         constexpr uint32_t testSwizzles = 0xFFu << NVFX_FP_OP_COND_SWZ_X_SHIFT;
-        const auto shared = [](int c) {
-            std::vector<int> r{c};
-            if (cellHalf(c)) r.push_back(cellAround(cellReg(c), c % 4));
-            else for (int inside : cellsInside(cellReg(c), c % 4))
-                if (inside >= 0) r.push_back(inside);
-            return r;
-        };
+        const auto shared = [](int c) { return sameStorage(c); };
         const char* swapSetting = std::getenv("RSX_FP_JOIN_SWAP");
         const bool swap = !(swapSetting && swapSetting[0] == '0');
         const char* moveSetting = std::getenv("RSX_FP_JOIN_MOVE");

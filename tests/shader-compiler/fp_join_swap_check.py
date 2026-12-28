@@ -1,16 +1,25 @@
-"""Two equal operations on one lane each join when their operands are the other
-way round.
+"""Two equal operations on one lane each join in more cases (joinRound in
+nv40_fp_reassign.cpp).
 
-The copy step joins `MUL R1.x, a, R2; MUL R1.y, a, R2` into one MUL (joinRound
-in nv40_fp_reassign.cpp).  With the factors of the second exchanged it did not;
-now it does, for MUL, ADD, MAD, SEQ and SNE.  Every pair is built with the
-exchange (the default) and without it (RSX_FP_JOIN_SWAP=0).  A pair that joins
-gives a program one instruction shorter with the same values and no more
-registers.  A pair that must stay apart gives the same bytes both ways; each of
-those stands beside a pair that differs from it in one thing only and does join.
+The copy step joins `MUL R1.x, a, R2; MUL R1.y, a, R2` into one MUL.  Two
+things are new, and each row says in its name which of them it needs:
 
-No pair reads two inputs: the second input would be read through a copy, and
-the copies are another matter.  The operands are the input a and the result c.
+  (exchange)           the operands of the second are the other way round;
+                       for MUL, ADD, MAD, SEQ and SNE.  RSX_FP_JOIN_SWAP=0
+                       leaves it out.
+  (move)               both write the same lane of a register one after the
+                       other, as two copies of an input do; the later one
+                       takes a free lane.  RSX_FP_JOIN_MOVE=0 leaves it out.
+  (exchange and move)  neither alone joins the pair.
+  (stays apart)        the same bytes with every setting; each of these
+                       stands beside a pair that differs from it in one thing
+                       only and does join.
+
+Every program is built with both off, each alone and both (the default).  A
+row names how many instructions the pair saves; with a part it does not need
+left out the program is the same, with a part it needs left out it is longer.
+Values are the same in every build, and no build needs more registers than
+the one with both off.
 """
 import contextlib
 import io
@@ -27,26 +36,34 @@ HEAD = 'float4 main(float4 a:TEXCOORD0,float4 b:TEXCOORD1):COLOR{float4 c=a+a;'
 # straight into the colour.
 TAIL = 'float4 r=float4(p,q,q,p)*a+b*p;r=r*b+a*q;return r;}'
 
-# name: (the two operations, do they join)
+X, M, XM, APART = 'exchange', 'move', 'exchange and move', 'stays apart'
+# name: (the two operations, what the pair needs, instructions saved)
 CASES = {
-    'product': ('float p=a.x*c.x;float q=c.y*a.y;', True),
-    'sum': ('float p=a.x+c.x;float q=c.y+a.y;', True),
-    'product and sum': ('float p=a.x*c.x+c.z;float q=c.y*a.y+c.w;', True),
-    'equal': ('float p=(float)(a.x==c.x);float q=(float)(c.y==a.y);', True),
-    'not equal': ('float p=(float)(a.x!=c.x);float q=(float)(c.y!=a.y);', True),
+    'product': ('float p=a.x*c.x;float q=c.y*a.y;', X, 1),
+    'sum': ('float p=a.x+c.x;float q=c.y+a.y;', X, 1),
+    # The factors are results, so nothing is copied.
+    'product and sum of results': ('float4 d=a*a;float p=c.x*d.x+c.z;float q=d.y*c.y+c.w;', X, 1),
+    'equal': ('float p=(float)(a.x==c.x);float q=(float)(c.y==a.y);', X, 1),
+    'not equal': ('float p=(float)(a.x!=c.x);float q=(float)(c.y!=a.y);', X, 1),
     # The sign and the absolute value go with their operand.
-    'product, the input negated in both': ('float p=-a.x*c.x;float q=c.y*-a.y;', True),
-    'product, the absolute value of the input in both': ('float p=abs(a.x)*c.x;float q=c.y*abs(a.y);', True),
-    'product, the input negated in one': ('float p=-a.x*c.x;float q=c.y*a.y;', False),
-    'product, the absolute value of the input in one': ('float p=abs(a.x)*c.x;float q=c.y*a.y;', False),
+    'product, the input negated in both': ('float p=-a.x*c.x;float q=c.y*-a.y;', X, 1),
+    'product, the absolute value of the input in both': ('float p=abs(a.x)*c.x;float q=c.y*abs(a.y);', X, 1),
+    # The second input is read through two copies in one lane: the copies
+    # join, then the products.
+    'product of two inputs': ('float p=a.x*b.x;float q=a.y*b.y;', M, 2),
+    # A MAD copies the input: two copies in one lane, and the factors the
+    # other way round.
+    'product and sum': ('float p=a.x*c.x+c.z;float q=c.y*a.y+c.w;', XM, 2),
+    'product, the input negated in one': ('float p=-a.x*c.x;float q=c.y*a.y;', APART, 0),
+    'product, the absolute value of the input in one': ('float p=abs(a.x)*c.x;float q=c.y*a.y;', APART, 0),
     # a - c and c - a: the sign is on another operand in each.
-    'difference': ('float p=a.x-c.x;float q=c.y-a.y;', False),
+    'difference': ('float p=a.x-c.x;float q=c.y-a.y;', APART, 0),
     # With a NaN on one side the result of MAX and MIN can depend on the order.
-    'largest': ('float p=max(a.x,c.x);float q=max(c.y,a.y);', False),
-    'smallest': ('float p=min(a.x,c.x);float q=min(c.y,a.y);', False),
+    'largest': ('float p=max(a.x,c.x);float q=max(c.y,a.y);', APART, 0),
+    'smallest': ('float p=min(a.x,c.x);float q=min(c.y,a.y);', APART, 0),
     # Not either way round: a < c is not c < a.
-    'less': ('float p=(float)(a.x<c.x);float q=(float)(c.y<a.y);', False),
-    'product, other registers': ('float p=a.x*c.x;float q=c.y*c.w;', False),
+    'less': ('float p=(float)(a.x<c.x);float q=(float)(c.y<a.y);', APART, 0),
+    'product, other registers': ('float p=a.x*c.x;float q=c.y*c.w;', APART, 0),
 }
 
 INPUTS = small.INPUTS + [
@@ -56,11 +73,12 @@ INPUTS = small.INPUTS + [
 ]
 
 
-def build(compiler, text, swap):
+def build(compiler, text, swap, move):
     env = dict(os.environ)
-    env.pop('RSX_FP_JOIN_SWAP', None)
-    if swap is not None:
-        env['RSX_FP_JOIN_SWAP'] = swap
+    for name, value in (('RSX_FP_JOIN_SWAP', swap), ('RSX_FP_JOIN_MOVE', move)):
+        env.pop(name, None)
+        if value is not None:
+            env[name] = value
     with tempfile.TemporaryDirectory(prefix='fp-join-swap-') as folder:
         source, out = os.path.join(folder, 'p.cg'), os.path.join(folder, 'p.o')
         with open(source, 'w') as f:
@@ -82,26 +100,40 @@ def main():
     with contextlib.redirect_stdout(io.StringIO()):
         assert E.self_test()
     bad, joined = [], 0
-    for name, (pair, joins) in CASES.items():
+    for name, (pair, needs, saved) in CASES.items():
         text = HEAD + pair + TAIL
-        off, on = build(compiler, text, '0'), build(compiler, text, None)
-        good, now = small.values(off, INPUTS), small.values(on, INPUTS)
+        row = '%s (%s)' % (name, needs)
+        off = build(compiler, text, '0', '0')
+        swap, move = build(compiler, text, None, '0'), build(compiler, text, '0', None)
+        on = build(compiler, text, None, None)
+        good = small.values(off, INPUTS)
         if any(isinstance(v, str) for v in good):
-            bad.append('%s: not evaluated without the exchange: %s' % (name, good))
-        if now != good:
-            bad.append('%s: other values: %s, not %s' % (name, now, good))
-        if build(compiler, text, '1') != on:
-            bad.append('%s: the setting 1 is not the default' % name)
-        if joins:
-            joined += length(on) == length(off) - 1
-            if length(on) != length(off) - 1:
-                bad.append('%s: %d instructions, %d without the exchange' % (name, length(on), length(off)))
-            if small.registers(on) > small.registers(off):
-                bad.append('%s: %d registers, %d without the exchange' % (name, small.registers(on), small.registers(off)))
-        elif on != off:
-            bad.append('%s: joined, %d instructions against %d' % (name, length(on), length(off)))
-        print('%s: %d instructions in %d registers, without the exchange %d in %d'
-              % (name, length(on), small.registers(on), length(off), small.registers(off)))
+            bad.append('%s: not evaluated with both off: %s' % (row, good))
+        for what, blob in (('the exchange alone', swap), ('the move alone', move), ('both', on)):
+            if small.values(blob, INPUTS) != good:
+                bad.append('%s: other values with %s' % (row, what))
+            if small.registers(blob) > small.registers(off):
+                bad.append('%s: %d registers with %s, %d with both off' % (row, small.registers(blob), what, small.registers(off)))
+        if build(compiler, text, '1', '1') != on:
+            bad.append('%s: the settings 1 are not the default' % row)
+        n = {'off': length(off), 'swap': length(swap), 'move': length(move), 'on': length(on)}
+        if needs == APART:
+            if not off == swap == move == on:
+                bad.append('%s: not the same bytes: %s' % (row, n))
+        else:
+            joined += n['on'] == n['off'] - saved
+            if n['on'] != n['off'] - saved:
+                bad.append('%s: %d instructions, %d with both off, expected %d fewer' % (row, n['on'], n['off'], saved))
+            # A part it does not need changes nothing; without a part it needs
+            # the program is longer.
+            if needs == X and (swap != on or move != off):
+                bad.append('%s: the move changes it: %s' % (row, n))
+            if needs == M and (move != on or swap != off):
+                bad.append('%s: the exchange changes it: %s' % (row, n))
+            if needs == XM and not (n['swap'] > n['on'] and n['move'] > n['on']):
+                bad.append('%s: one of the two is enough: %s' % (row, n))
+        print('%s: %d instructions in %d registers; both off %d in %d, exchange alone %d, move alone %d'
+              % (row, n['on'], small.registers(on), n['off'], small.registers(off), n['swap'], n['move']))
     for line in bad:
         print('FAIL:', line)
     print('fp-join-swap: %d programs, %d joined, %d failures' % (len(CASES), joined, len(bad)))
