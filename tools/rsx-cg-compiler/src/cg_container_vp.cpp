@@ -1487,20 +1487,22 @@ VpContainerResult emitVertexContainerImpl(
     if (attrs.resolvedExplicitBindings) {
         // Names may be shadowed by entry parameters. The parameter number
         // distinguishes those records from the file-scope declaration.
-        std::map<std::pair<std::string, uint32_t>, std::pair<std::string, int>> recordBindings;
+        struct RecordBinding { std::string semantic; int reg; bool shared; };
+        std::map<std::pair<std::string, uint32_t>, RecordBinding> recordBindings;
         const auto addRecords = [&](const auto& uniform, uint32_t paramno) {
             const auto* binding = explicitBindings.find(uniform.valueId);
             if (!binding) return;
+            const bool shared = rsx_cg::samplerRecordSharedName(uniform);
             for (size_t element = 0; element < binding->registers.size(); ++element) {
                 const int base = binding->registers[element];
                 const std::string name = uniform.type.isArray()
                     ? rsx_cg::arrayElementName(uniform.name, static_cast<int>(element), uniform.type)
                     : uniform.name;
-                recordBindings[{name, paramno}] = {binding->semantic, base};
+                recordBindings[{name, paramno}] = {binding->semantic, base, shared};
                 if (uniform.type.isMatrix())
                     for (int row = 0; row < uniform.type.matrixRows; ++row)
                         recordBindings[{name + "[" + std::to_string(row) + "]", paramno}] =
-                            {binding->semantic, base >= 0 ? base + row : -1};
+                            {binding->semantic, base >= 0 ? base + row : -1, shared};
             }
         };
         for (size_t i = 0; i < entry->parameters.size(); ++i)
@@ -1514,11 +1516,12 @@ VpContainerResult emitVertexContainerImpl(
             param.isShared = 0;
             const auto it = recordBindings.find({param.name, param.paramno});
             if (it == recordBindings.end()) continue;
-            const int reg = it->second.second;
-            param.semantic = it->second.first;
+            const int reg = it->second.reg;
+            param.semantic = it->second.semantic;
             param.resIndex = reg >= 0 ? static_cast<uint32_t>(reg) : kInvalidIndex;
             param.res = reg >= 0 ? kCgConst : kCgUnassignedRes;
-            param.isReferenced = param.isShared = reg >= 0 ? 1u : 0u;
+            param.isReferenced = reg >= 0 ? 1u : 0u;
+            param.isShared = reg >= 0 && it->second.shared ? 1u : 0u;
         }
     }
 
