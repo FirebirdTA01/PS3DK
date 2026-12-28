@@ -875,7 +875,26 @@ ContainerResult emitFragmentContainerImpl(
                     const unsigned slot = globalSlotCursor++;
                     ParamDesc e;
                     e.name      = rsx_cg::arrayElementName(g.name, static_cast<int>(k), g.type);
-                    e.semantic  = std::string{};
+                    // Record the written semantic for array elements too (C1[5],
+                    // FOO1[2], TEXCOORD12); the bracket is appended and parsed.
+                    {
+                        std::string sem;
+                        if (!g.rawSemanticName.empty())
+                            sem = g.rawSemanticName;
+                        else if (!g.semanticName.empty())
+                            sem = g.semanticName;
+                        if (!sem.empty()) {
+                            std::transform(sem.begin(), sem.end(), sem.begin(),
+                                           [](unsigned char c){ return static_cast<char>(std::toupper(c)); });
+                            if (!g.bracketText.empty()) {
+                                const long long index = std::stoll(g.bracketText, nullptr, 0);
+                                const size_t bracket = sem.find('[');
+                                sem = (bracket == std::string::npos ? sem : sem.substr(0, bracket))
+                                      + "[" + std::to_string(index) + "]";
+                            }
+                        }
+                        e.semantic = sem;
+                    }
                     e.type      = cgTypeForIRType(g.type);
                     e.paramno   = kInvalidIndex;
                     e.res       = kCgUndefined;
@@ -979,8 +998,28 @@ ContainerResult emitFragmentContainerImpl(
 
             ParamDesc d;
             d.name      = g.name;
-            d.semantic  = (!g.bracketText.empty() ? g.semanticName + "[" + std::to_string(std::stoi(g.bracketText, nullptr, 0)) + "]"
-                                                   : std::string{});   // file-scope uniforms have no semantic string unless bracketed
+            // A file-scope uniform records its written semantic name when it has
+            // one (C5, C1[5], FOO1[2], TEXCOORD12); the bracket is appended and
+            // its content parsed as a number (C[010] -> C[8]).  A uniform with
+            // no semantic records the empty string.
+            {
+                std::string sem;
+                if (!g.rawSemanticName.empty())
+                    sem = g.rawSemanticName;
+                else if (!g.semanticName.empty())
+                    sem = g.semanticName;
+                if (!sem.empty()) {
+                    std::transform(sem.begin(), sem.end(), sem.begin(),
+                                   [](unsigned char c){ return static_cast<char>(std::toupper(c)); });
+                    if (!g.bracketText.empty()) {
+                        const long long index = std::stoll(g.bracketText, nullptr, 0);
+                        const size_t bracket = sem.find('[');
+                        sem = (bracket == std::string::npos ? sem : sem.substr(0, bracket))
+                              + "[" + std::to_string(index) + "]";
+                    }
+                }
+                d.semantic = sem;
+            }
             d.type      = cgTypeForIRType(g.type);
             d.paramno   = kInvalidIndex;
             d.isReferenced = 1;
