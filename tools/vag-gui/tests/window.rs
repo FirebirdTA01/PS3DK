@@ -990,3 +990,82 @@ fn a_blocked_export_by_key_asks_nothing() {
     w.frame(vec![]);
     assert!(w.sees("Replace this file?"));
 }
+
+/// A window with a clean `a.wav`, and `b.wav` to drop on it.
+fn two_files(dir: &Path) -> (Window, std::path::PathBuf) {
+    for name in ["a.wav", "b.wav"] {
+        fs::write(dir.join(name), write_wav(&[100; 2800], 1, 22_050).unwrap()).unwrap();
+    }
+    (Window::open(&dir.join("a.wav")), dir.join("b.wav"))
+}
+
+#[test]
+fn a_file_name_does_not_reach_the_next_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, next) = two_files(dir.path());
+    w.app.model.set_stem("mine".into());
+    w.frame(vec![]);
+    w.type_over("mine", "temp");
+    w.drop_file(&next);
+    assert_eq!((w.app.model.opened, w.app.model.stem()), (2, "b"));
+    w.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(w.app.model.stem(), "b");
+    // The field is closed too.
+    w.frame(vec![Event::Text("x".into())]);
+    w.frame(vec![]);
+    assert_eq!(w.app.model.stem(), "b");
+}
+
+#[test]
+fn a_header_name_does_not_reach_the_next_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, next) = two_files(dir.path());
+    w.app.model.name = "mine".into();
+    w.frame(vec![]);
+    w.type_over("mine", "temp");
+    w.drop_file(&next);
+    w.key(Key::Escape, Modifiers::NONE);
+    assert_eq!((w.app.model.opened, w.app.model.name.as_str()), (2, "b"));
+}
+
+#[test]
+fn a_selection_number_does_not_reach_the_next_file() {
+    let dir = tempfile::tempdir().unwrap();
+    for (old, new) in [("285", "100"), ("570", "840")] {
+        let (mut w, next) = two_files(dir.path());
+        w.app.model.selection = 285..570;
+        w.frame(vec![]);
+        w.type_over(old, new);
+        w.drop_file(&next);
+        w.key(Key::Enter, Modifiers::NONE);
+        assert_eq!((w.app.model.opened, w.app.model.selection.clone()), (2, 0..0), "{old}");
+    }
+}
+
+#[test]
+fn a_silence_length_does_not_reach_the_next_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, next) = two_files(dir.path());
+    w.type_over("1000 samples", "20");
+    w.drop_file(&next);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!((w.app.model.opened, w.app.model.silence), (2, 1000));
+}
+
+#[test]
+fn typing_the_proposal_makes_the_name_automatic() {
+    let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut w = vag_window(dir.path());
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    w.app.model.set_folder(other.path().into());
+    w.app.model.set_stem("bell_edited".into());
+    w.app.model.set_folder(dir.path().into());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    // The same text, but the user has typed it now.
+    w.type_over("bell_edited", "bell_edited");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.app.model.undo();
+    assert_eq!(w.app.model.stem(), "bell");
+}

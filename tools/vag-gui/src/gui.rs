@@ -93,11 +93,15 @@ impl App {
                 self.welcome(ui);
                 return;
             }
-            self.sound_card(ui);
-            self.edit_card(ui);
-            self.loop_card(ui);
-            self.preview_card(ui);
-            self.export_card(ui);
+            // Other fields for each file: what is typed in one, and what Esc puts back,
+            // must not reach the next file.
+            ui.push_id(self.model.opened, |ui| {
+                self.sound_card(ui);
+                self.edit_card(ui);
+                self.loop_card(ui);
+                self.preview_card(ui);
+                self.export_card(ui);
+            });
         });
         // One question at a time.
         if self.ask.is_some() {
@@ -636,17 +640,19 @@ impl App {
                     ui.end_row();
                 }
                 ui::field_label(ui, "File name", None, None);
-                let (old, before) = (self.model.stem_state(), egui::Id::new("stem before"));
+                let old = self.model.stem_state();
                 let mut stem = old.0.clone();
                 let field = text_field(ui, "stem", &mut stem, 260.0, false);
+                let before = field.id.with("state before");
                 if field.gained_focus() {
-                    ui.data_mut(|d| d.insert_temp(before, old.clone()));
+                    ui.data_mut(|d| d.insert_temp(before, old));
                 }
                 if escaped(ui, &field) {
                     if let Some(before) = ui.data_mut(|d| d.get_temp(before)) {
                         self.model.restore_stem(before);
                     }
-                } else if stem != old.0 {
+                } else if field.changed() {
+                    // Also when the same text was typed again.
                     self.model.set_stem(stem);
                 }
                 ui.end_row();
