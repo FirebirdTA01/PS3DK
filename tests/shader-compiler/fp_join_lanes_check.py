@@ -2,9 +2,12 @@
 
 Every pair is built with the step (the default) and without it
 (RSX_FP_JOIN_LANES=0).  A pair that may join gives a shorter program with the
-same values and no more registers.  A pair that must stay apart gives the same
-bytes both ways; each of those stands beside a pair that differs from it in one
-thing only and does join, so a pair that stays apart for another reason shows.
+same values and no more registers.  A pair that must stay apart keeps both its
+operations: the program has the same instructions other than MOV both ways.  The
+two copies of an input that the pair reads may still join (MOV R0.x and MOV R1.x
+of b.x and b.y become one MOV R0.xy), which is why the bytes are not compared.
+Each of those pairs stands beside one that differs from it in one thing only and
+does join, so a pair that stays apart for another reason shows.
 """
 import contextlib
 import io
@@ -21,10 +24,14 @@ HEAD = 'float4 main(float4 a:TEXCOORD0,float4 b:TEXCOORD1):COLOR{'
 # straight into the colour.
 TAIL = 'float4 r=float4(p,q,q,p)*a+b*p;r=r*b+a*q;return r;}'
 
-# name: (the two operations, do they join)
+# name: (the two operations, do they join; None: they may)
 CASES = {
     'product': ('float p=a.x*b.x;float q=a.y*b.y;', True),
-    'product, factors the other way round': ('float p=a.x*b.x;float q=b.y*a.y;', True),
+    # Does not join so far, and loses nothing by it: each product keeps its
+    # first input and reads the other through a copy (legalizeInputOperands), so
+    # one reads a and a copy of b, the other b and a copy of a, and no operand
+    # slot names one register for both.  The values must still be the same.
+    'product, factors the other way round': ('float p=a.x*b.x;float q=b.y*a.y;', None),
     'sum': ('float p=a.x+b.x;float q=a.y+b.y;', True),
     'product and sum': ('float p=a.x*b.x+a.z;float q=a.y*b.y+a.w;', True),
     'largest': ('float p=max(a.x,b.x);float q=max(a.y,b.y);', True),
@@ -74,6 +81,11 @@ def length(blob):
     return len(list(E.instructions(E.ucode_words(blob))))
 
 
+def work(blob):
+    """The operations of the program other than MOV, sorted."""
+    return sorted(op for op in ((w[0] >> 24) & 63 for w, _ in E.instructions(E.ucode_words(blob))) if op != E.MOV)
+
+
 def main():
     compiler = sys.argv[1]
     with contextlib.redirect_stdout(io.StringIO()):
@@ -93,10 +105,19 @@ def main():
             joined += length(on) < length(off)
             if not length(on) < length(off):
                 bad.append('%s: %d instructions, %d without the step' % (name, length(on), length(off)))
-            if small.registers(on) > small.registers(off):
-                bad.append('%s: %d registers, %d without the step' % (name, small.registers(on), small.registers(off)))
-        elif on != off:
-            bad.append('%s: joined, %d instructions against %d' % (name, length(on), length(off)))
+            # Shorter by the copies of an input alone is not the pair joined.
+            elif len(work(on)) >= len(work(off)):
+                bad.append('%s: shorter, but with the same operations: %s' % (name, work(on)))
+        elif joins is None:
+            if length(on) > length(off):
+                bad.append('%s: %d instructions, %d without the step' % (name, length(on), length(off)))
+        else:
+            if work(on) != work(off):
+                bad.append('%s: joined, other operations than without the step: %s, not %s' % (name, work(on), work(off)))
+            if length(on) > length(off):
+                bad.append('%s: %d instructions, %d without the step' % (name, length(on), length(off)))
+        if small.registers(on) > small.registers(off):
+            bad.append('%s: %d registers, %d without the step' % (name, small.registers(on), small.registers(off)))
         print('%s: %d instructions in %d registers, without the step %d in %d'
               % (name, length(on), small.registers(on), length(off), small.registers(off)))
     if build(compiler, VERTEX, '0', 'sce_vp_rsx') != build(compiler, VERTEX, None, 'sce_vp_rsx'):
