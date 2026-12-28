@@ -802,9 +802,11 @@ private:
     // that read it: the store rounds as the copy did.  It never goes the other
     // way, which would keep bits that the half register dropped.
 public:
-    std::optional<FpWithoutCopies> removeCopies(bool keepUnreadFetches, int steps)
+    int lanesMoved() const { return lanesMoved_; }
+    std::optional<FpWithoutCopies> removeCopies(bool keepUnreadFetches, int steps, bool move)
     {
         keepUnreadFetches_ = keepUnreadFetches;
+        move_ = move;
         FpWithoutCopies out;
         for (size_t e = 0; e < attrs_.embeddedUniforms.size(); ++e)
             for (uint32_t at : attrs_.embeddedUniforms[e].ucodeByteOffsets) patched_[at] = static_cast<int>(e);
@@ -1049,7 +1051,9 @@ private:
     // known to the end (valueLife): all its readers in the same straight piece,
     // each seeing this write alone, and no output.  No register is added: the
     // lane is one of a register the program has.  A register that holds an
-    // output is left alone.
+    // output is left alone.  The lane it takes is then missing for the joins of
+    // later rounds, so removeFragmentCopies builds the program with and
+    // without the moves and keeps them only when it ends shorter.
     // For the tests: RSX_FP_JOIN_MOVE=0 leaves this out;
     // RSX_FP_JOIN_MOVE_REPORT prints how often it was done and how often no
     // lane was free.
@@ -1117,6 +1121,7 @@ private:
     // For the report.  A write that finds no lane is met again in every round,
     // so it is counted in the first one only, beside those moved in that round.
     int lanesMoved_ = 0, lanesMovedFirst_ = 0, noFreeLane_ = 0;
+    bool move_ = true;
     bool firstJoinRound_ = true;
     static bool eitherWayRound(uint32_t op)
     {
@@ -1147,8 +1152,7 @@ private:
         const auto shared = [](int c) { return sameStorage(c); };
         const char* swapSetting = std::getenv("RSX_FP_JOIN_SWAP");
         const bool swap = !(swapSetting && swapSetting[0] == '0');
-        const char* moveSetting = std::getenv("RSX_FP_JOIN_MOVE");
-        const bool move = !(moveSetting && moveSetting[0] == '0');
+        const bool move = move_;
         int removed = 0;
         for (int a = 0; a < n; ++a) {
             const Instr& A = code_[a];
@@ -2195,7 +2199,21 @@ std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>&
                                                     const FpAttributes& attrs, bool keepUnreadFetches,
                                                     int steps)
 {
-    return Reassign(diskWords, attrs).removeCopies(keepUnreadFetches, steps);
+    const char* moveSetting = std::getenv("RSX_FP_JOIN_MOVE");
+    const bool move = !(moveSetting && moveSetting[0] == '0');
+    Reassign withMove(diskWords, attrs);
+    auto moved = withMove.removeCopies(keepUnreadFetches, steps, move);
+    if (!move || withMove.lanesMoved() == 0) return moved;
+    // A write that moved to a free lane takes that lane from the joins of
+    // later rounds, so a program can end longer with the moves than without
+    // them.  The moves stay only when the finished program is shorter with
+    // them and needs no more registers; otherwise it is the program without.
+    auto plain = Reassign(diskWords, attrs).removeCopies(keepUnreadFetches, steps, false);
+    const bool keep = moved && (!plain || (moved->removed > plain->removed && moved->registerCount <= plain->registerCount));
+    if (std::getenv("RSX_FP_JOIN_MOVE_REPORT") != nullptr)
+        std::fprintf(stderr, "join-move: %s: %d instructions out with the moves, %d without\n", keep ? "kept" : "dropped",
+                     moved ? moved->removed : 0, plain ? plain->removed : 0);
+    return keep ? std::move(moved) : std::move(plain);
 }
 
 std::optional<FpWithoutCopies> removeFragmentZeroLoads(const std::vector<uint32_t>& diskWords,

@@ -180,9 +180,9 @@ int main()
     }
     // 4: the free lanes z and w of R2 are the storage of H5, which holds a value.
     // A write there would spoil it; the analysis of the next round sees that
-    // and gives the whole program back unchanged.  So a pair elsewhere (the
-    // two MINs) shows that the step went on: with the move the result is the
-    // one without it.
+    // and the step falls back to the program without any move.  So a second
+    // pair, in R1, shows which of the two happened: it joins, and the pair in
+    // R2 is as it was.
     {
         Program p;
         p.add(MOV, true, 5, X | Z, A, in("xyzw"));
@@ -191,13 +191,16 @@ int main()
         p.add(MOV, false, 2, X, B, in("y"));
         p.add(MUL, false, 3, X, A, in("y"), r(2, "x"));
         p.add(ADD, false, 3, Y, 0, r(2, "y"), h(5, "x"));
-        p.add(MIN, false, 1, X, A, in("z"), in("z"));
-        p.add(MIN, false, 1, Y, A, in("w"), in("w"));
-        p.add(ADD, false, 3, Z, 0, r(1, "x"), r(1, "y"));
+        p.add(MOV, false, 1, X, B, in("z"));
+        p.add(MUL, false, 1, Y, A, in("z"), r(1, "x"));
+        p.add(MOV, false, 1, X, B, in("w"));
+        p.add(MUL, false, 1, Z, A, in("w"), r(1, "x"));
+        p.add(ADD, false, 3, Z, 0, r(1, "y"), r(1, "z"));
         p.add(ADD, false, 0, X | Y | Z | W, 0, r(3, "xyzz"), h(5, "z"));
         const Result off = run(p, 0), on = run(p, 1);
-        const bool ok = off.changed && off.removed == 1 && on.changed && on.words == off.words;
-        std::cout << (ok ? "ok   " : "FAIL ") << "4 the other lanes are the storage of a half register that holds a value: stays, the rest is done\n";
+        bool ok = !off.changed && on.changed && on.removed == 2 && on.words.size() == p.words.size() - 8;
+        for (size_t w = 0; ok && w < 24; ++w) ok = on.words[w] == p.words[w];
+        std::cout << (ok ? "ok   " : "FAIL ") << "4 the other lanes are the storage of a half register that holds a value: stays, the pair in R1 joins\n";
         failures += !ok;
     }
     // 5: the same pair in the register of the colour.
