@@ -487,6 +487,7 @@ struct IRInputMember
     IRTypeInfo type;
     std::string semanticName;
     std::string rawSemanticName;  // empty if absent
+    std::string bracketText;      // bracket content (e.g. "5" from C[5]); empty if no bracket
     int semanticIndex = 0;
     bool inferredSemantic = false;
     bool uniform = false;  // a uniform or sampler member: its own IRParameter carries the record

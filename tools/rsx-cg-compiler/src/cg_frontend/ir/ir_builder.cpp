@@ -2120,6 +2120,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 output.storage = StorageQualifier::Out;
                 output.semanticName = field.semantic.name;
                 output.rawSemanticName = field.semantic.rawName;
+                output.bracketText = field.semantic.bracket;
                 output.semanticIndex = field.semantic.index;
                 if (output.type.isArray() && !output.type.isMatrix())
                 {
@@ -2580,6 +2581,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                     IRInputMember m;
                     m.semanticName     = field.semantic.name;
                     m.rawSemanticName  = field.semantic.rawName;
+                    m.bracketText      = field.semantic.bracket;
                     m.semanticIndex    = field.semantic.index;
                     m.inferredSemantic = field.semantic.inferred || field.semantic.isEmpty();
                     if (!type.isArray())
@@ -6995,6 +6997,7 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                             output->addOperand(elements[i]);
                             output->semanticName = field.semantic.name;
                             output->rawSemanticName = field.semantic.rawName;
+                            output->bracketText = field.semantic.bracket;
                             output->inferredSemantic = field.semantic.inferred;
                             output->semanticIndex = field.semantic.index + static_cast<int>(i);
                             output->fieldName = fieldPath + "[" + std::to_string(i) + "]";
@@ -13494,6 +13497,7 @@ void IRBuilder::emitEntryStructOutputs(ExprNode* target)
         store->addOperand(value->second);
         store->semanticName = field->semantic.name;
         store->rawSemanticName = field->semantic.rawName;
+        store->bracketText = field->semantic.bracket;
         store->inferredSemantic = field->semantic.inferred;
         store->semanticIndex = field->semantic.index;
         store->fieldName = fieldPath;
@@ -13757,6 +13761,7 @@ void IRBuilder::storeOutStructs(const SourceLocation& loc)
                 output->addOperand(value->second);
                 output->semanticName = field.semantic.name;
                 output->rawSemanticName = field.semantic.rawName;
+                output->bracketText = field.semantic.bracket;
                 output->inferredSemantic = field.semantic.inferred;
                 output->semanticIndex = field.semantic.index;
                 output->fieldName = name;
