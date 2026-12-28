@@ -454,7 +454,8 @@ fn nal_units(data: &[u8]) -> Vec<(usize, &[u8])> {
     out
 }
 
-/// Read an SPS of any profile through to its end, which `parse_sps` does not do.
+/// Read an SPS of profile 44, 66, 77, 88, 100, 110, 122 or 244 through to its end,
+/// which `parse_sps` does not do.
 /// `None` means that this is none: the stop bit has to be where the last field ends,
 /// and other bytes that begin like an SPS do not have it there.
 fn read_whole_sps(nal: &[u8]) -> Option<()> {

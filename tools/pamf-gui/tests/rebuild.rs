@@ -265,12 +265,48 @@ fn round_trip(template: &[u8]) {
     assert!(made(&mut r) == template);
 }
 
+/// `wav_start` with another size behind RIFF.
+fn sized(size: u32) -> Vec<u8> {
+    let mut out = wav_start(200 * 960);
+    out[4..8].copy_from_slice(&size.to_le_bytes());
+    out
+}
+
+#[test]
+fn a_wav_is_known_wherever_its_format_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (v, a, old) = (video(3000), pcm(200, 7), template());
+    let head = sized(200 * 960 - 8);
+    // The format as chunk 17 and as chunk 1000, and sizes as they are written into a pipe.
+    let late = |n: usize| [&head[..12], &b"JUNK\0\0\0\0".repeat(n), &head[24..]].concat();
+    for start in [late(16), late(999), sized(0), sized(u32::MAX), sized(200 * 960)] {
+        let r = opened(dir.path(), &old, &[("v.h264", &v), ("x.pcm", &with_start(&start, &a))]);
+        assert!(problem(&r).1.ends_with("but x.pcm is a WAV file."), "{:x?}", &start[..16]);
+    }
+    // Too short for the whole extension of MPEG-2, so only the size is wrong.
+    let r = opened(dir.path(), &old, &[("v.h264", &v), ("x.pcm", &mpeg_start()[..17])]);
+    assert!(problem(&r).1.ends_with("missing."), "{:?}", r.problems());
+}
+
 /// Raw sound can begin with any bytes.
 #[test]
 fn raw_sound_that_begins_like_something_else_is_taken() {
     let dir = tempfile::tempdir().unwrap();
     let (v, a, old) = (video(3000), pcm(200, 7), template());
-    let starts: [&[u8]; 8] = [&[0, 0, 1, 9], b"RIFF", b"RIFF\0\0\0\0WAVE", b"RIFF\0\0\0\0WAVELIST\x20\0\0\0", &[0, 0, 0, 1, 0x67, 77], &[0, 0, 1, 9, 0x10, 0, 0, 1, 0x67, 200, 0, 30], &[0, 0, 1, 0xB3], &mpeg_start()[..12]];
+    // MPEG-2 with an empty extension, without the marker bit, and without a chroma format.  Then WAV
+    // whose RIFF ends before the format, and one byte before the end of the format.
+    let mpeg = |at: std::ops::Range<usize>| {
+        let mut start = mpeg_start();
+        start[at].fill(0);
+        start
+    };
+    // Another extension, and a format that is longer than the file.
+    let mut other = mpeg_start();
+    other[16] = 0x24;
+    let mut long = sized(u32::MAX);
+    long[28..32].copy_from_slice(&0x00FF_FFFF_u32.to_le_bytes());
+    assert!(long[24..28] == *b"fmt ");
+    let starts: [&[u8]; 15] = [&other, &long, &mpeg(17..22), &mpeg(19..20), &mpeg(17..18), &sized(4), &sized(39), &[0, 0, 1, 9], b"RIFF", b"RIFF\0\0\0\0WAVE", b"RIFF\0\0\0\0WAVELIST\x20\0\0\0", &[0, 0, 0, 1, 0x67, 77], &[0, 0, 1, 9, 0x10, 0, 0, 1, 0x67, 200, 0, 30], &[0, 0, 1, 0xB3], &mpeg_start()[..12]];
     for start in starts {
         let sound = with_start(start, &a);
         // Unchanged, and as a new sound for another template.

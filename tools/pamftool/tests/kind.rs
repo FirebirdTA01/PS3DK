@@ -49,7 +49,7 @@ fn check(name: &str, b: &BitWriter) {
 }
 
 #[test]
-fn a_parameter_set_of_any_profile_is_known() {
+fn a_parameter_set_of_each_profile_is_known() {
     for profile in [66, 77, 88] {
         let mut b = start(profile, |_| ());
         picture(&mut b);
@@ -64,8 +64,8 @@ fn a_parameter_set_of_any_profile_is_known() {
 
 #[test]
 fn the_fields_of_the_high_profiles_are_read() {
-    // 4:2:0, 4:2:2 and 4:4:4 with 10 bits; the last has a flag more, and 12 lists.
-    for (profile, chroma, lists) in [(100, 1, 8), (110, 1, 8), (122, 2, 8), (244, 3, 12)] {
+    // 4:2:0, 4:2:2 and 4:4:4 with 10 bits; the last two have a flag more, and 12 lists.
+    for (profile, chroma, lists) in [(100, 1, 8), (110, 1, 8), (122, 2, 8), (244, 3, 12), (44, 3, 12)] {
         for with_lists in [false, true] {
             let mut b = start(profile, |b| {
                 b.ue(chroma);

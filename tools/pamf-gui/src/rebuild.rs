@@ -208,26 +208,29 @@ fn kind_of(data: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// RIFF, WAVE and a whole format chunk among the first chunks.
+/// RIFF, WAVE and a whole format chunk before the end that RIFF names.
 fn is_wav(data: &[u8]) -> bool {
-    if data.len() < 12 || data[..4] != *b"RIFF" || data[8..12] != *b"WAVE" {
+    let size_at = |at: usize| data.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let Some(riff) = size_at(4) else { return false };
+    if !data.starts_with(b"RIFF") || data.get(8..12) != Some(b"WAVE") {
         return false;
     }
-    let mut rest = &data[12..];
-    for _ in 0..16 {
-        let Some((id, size)) = rest.get(..4).zip(rest.get(4..8)) else { return false };
-        let size = u32::from_le_bytes([size[0], size[1], size[2], size[3]]) as usize;
-        if id == b"fmt " {
-            return size >= 16 && rest.len() - 8 >= size;
+    // A program that writes into a pipe does not know the size: 0, or more than is there.
+    let end = if riff == 0 { data.len() } else { riff.saturating_add(8).min(data.len()) };
+    let mut at = 12;
+    while end.saturating_sub(at) >= 8 {
+        let Some(size) = size_at(at + 4).filter(|&size| size <= end - at - 8) else { return false };
+        if data[at..].starts_with(b"fmt ") {
+            return size >= 16;
         }
         // Chunks begin at even places.
-        let Some(next) = size.checked_add(8 + size % 2).and_then(|at| rest.get(at..)) else { return false };
-        rest = next;
+        at += 8 + size + size % 2;
     }
     false
 }
 
-/// A sequence header with possible values and the extension that MPEG-2 has behind it.
+/// A sequence header with possible values and the whole sequence extension that MPEG-2
+/// has behind it.
 fn begins_as_mpeg2(data: &[u8]) -> bool {
     let zeros = data.iter().take_while(|&&b| b == 0).count();
     let Some(header) = data[zeros..].strip_prefix(&[1, 0xB3]).filter(|h| zeros >= 2 && h.len() >= 8) else { return false };
@@ -245,6 +248,8 @@ fn begins_as_mpeg2(data: &[u8]) -> bool {
     }
     let Some(behind) = header.get(end..) else { return false };
     let zeros = behind.iter().take_while(|&&b| b == 0).count();
-    let extension = zeros >= 2 && behind[zeros..].starts_with(&[1, 0xB5]) && behind.get(zeros + 2).is_some_and(|b| b >> 4 == 1);
+    let Some(extension) = behind[zeros..].strip_prefix(&[1, 0xB5]).filter(|e| zeros >= 2 && e.len() >= 6) else { return false };
+    // Its number, the chroma format, of which 0 is reserved, and the marker bit.
+    let extension = extension[0] >> 4 == 1 && extension[1] >> 1 & 3 != 0 && extension[3] & 1 == 1;
     width > 0 && height > 0 && (1..=4).contains(&aspect) && (1..=8).contains(&rate) && marker == 1 && extension
 }
