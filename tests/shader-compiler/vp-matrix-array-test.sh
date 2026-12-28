@@ -251,7 +251,7 @@ with tempfile.TemporaryDirectory(prefix='ps3dk-vp-matrix-array-') as temp:
         compile_case('blend-refuse-'+index_sem+'-'+weight_sem,'uniform float4x4 M[8]; '
                 f'float4 main(float4 p:POSITION,float4 bi:{index_sem},float4 bw:{weight_sem}):POSITION {{'
                 'int4 ix=int4(bi); return bw.x*mul(M[ix.y],p)+bw.y*mul(M[ix.x],p);}',
-                refusal='could not be resolved')
+                refusal='has a number that is too large')
 
     # A vector made from cast lanes and independent integer constants must
     # never be aliased wholesale to i. Either preserve lane provenance or

@@ -17,6 +17,19 @@ struct DeclNode;
 struct TypeNode;
 
 // Source location for error reporting
+// A message with the names as in the source: Parser::moveStructDefinitions
+// calls the struct V of a block V$1.
+inline std::string withSourceNames(std::string message)
+{
+    for (size_t at = message.find('$'); at != std::string::npos; at = message.find('$', at + 1))
+    {
+        size_t end = at + 1;
+        while (end < message.size() && message[end] >= '0' && message[end] <= '9') ++end;
+        if (at > 0 && end > at + 1 && message[at - 1] != '\'') message.erase(at, end - at);
+    }
+    return message;
+}
+
 struct SourceLocation
 {
     std::string filename;
@@ -47,6 +60,7 @@ struct Semantic
 {
     std::string name;      // e.g., "POSITION", "TEXCOORD", "COLOR" — digit suffix stripped
     std::string rawName;   // original source spelling, e.g., "TEXCOORD0" — preserved for byte-exact .vpo/.fpo emit
+    std::string bracket;   // the number of TEXCOORD[010] as written, "010"; for messages only
     int index = 0;         // e.g., 0 for TEXCOORD0, 1 for TEXCOORD1
     // True when assigned by the front-end's default-binding pass for an
     // entry-point parameter the user left unbound. The established compiler
@@ -245,6 +259,7 @@ enum class BinaryOp
     BitwiseAnd, BitwiseOr, BitwiseXor,
     ShiftLeft, ShiftRight,
     Assign, AddAssign, SubAssign, MulAssign, DivAssign, ModAssign,
+    AndAssign, OrAssign, XorAssign, ShiftLeftAssign, ShiftRightAssign,
     Comma
 };
 
@@ -342,6 +357,24 @@ inline std::optional<int64_t> foldIntegers(BinaryOp op, int64_t left, int64_t ri
         return wrapInteger(static_cast<int64_t>(static_cast<uint64_t>(left) * static_cast<uint64_t>(right)), isUnsigned);
     case BinaryOp::Div: if (right == 0) return std::nullopt; return wrapInteger(left / right, isUnsigned);
     case BinaryOp::Mod: if (right == 0) return std::nullopt; return left % right;
+    default: return std::nullopt;
+    }
+}
+
+// & | ^ << >> of two constants.  A shift has the type of its left side and uses
+// the low five bits of the count (measured: 5 << 33 is 10, -8 >> 1u is -4).
+inline std::optional<int64_t> foldBits(BinaryOp op, int64_t left, int64_t right, bool isUnsigned)
+{
+    left = wrapInteger(left, isUnsigned);
+    right = wrapInteger(right, isUnsigned);
+    switch (op)
+    {
+    case BinaryOp::BitwiseAnd: return left & right;
+    case BinaryOp::BitwiseOr:  return left | right;
+    case BinaryOp::BitwiseXor: return left ^ right;
+    case BinaryOp::ShiftLeft:
+        return wrapInteger(static_cast<int64_t>(static_cast<uint64_t>(left) << (right & 31)), isUnsigned);
+    case BinaryOp::ShiftRight: return left >> (right & 31);
     default: return std::nullopt;
     }
 }

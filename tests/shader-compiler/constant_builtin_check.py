@@ -1,7 +1,8 @@
 """Measured finite float builtin initializers, with literal and binding controls.
 
-The private measurement is never needed by this test. User-defined calls and runtime
-dependencies stay named debts; they must not be mistaken for builtin constants.
+The private measurement is never needed by this test. A plain const with a call
+stays a named refusal; for a static const with one, struct_start_value_check has
+the values.
 """
 import argparse
 from pathlib import Path
@@ -41,17 +42,6 @@ REFUSALS = {
     'const_call_binding_debt': 'const float K=ceil(1.25);',
     'const_nested_binding_debt': 'const float K=float2(0.5+ceil(1.25),0).x;',
     'const_transitive_binding_debt': 'static const float A=ceil(1.25);static const float B=A+1.0;const float K=B;',
-    'opposite_zero_min_debt': 'static const float K=min(-0.0,0.0);',
-    'opposite_zero_max_debt': 'static const float K=max(0.0,-0.0);',
-    'user_ceil': 'float ceil(float x){return x+4;}static const float K=ceil(0.25);',
-    'uniform_dependency': 'uniform float U=0.25;static const float K=max(U,0.5);',
-    'const_dependency': 'const float U=0.25;static const float K=max(U,0.5);',
-    'static_dependency': 'static float U=0.25;static const float K=max(U,0.5);',
-    'half_debt': 'static const half K=max(half(0.375),half(0.25));',
-    'fixed_debt': 'static const fixed K=max(fixed(0.375),fixed(0.25));',
-    'int_debt': 'static const int K=max(int(0.375),int(0.25));',
-    'nan_debt': 'static const float K=max(0.0/0.0,1.0);',
-    'infinity_debt': 'static const float K=ceil(1.0/0.0);',
 }
 
 
@@ -119,6 +109,13 @@ def run(compiler, work):
             b = compile_one('dependency_literal', 'static const float K=0.25;')
             assert a == b
         check('dependency', dependency)
+        def infinite():
+            # No evaluator judges a floor of infinity, so the bytes are compared.
+            a = compile_one('ceil_infinity', 'static const float K=ceil(1.0/0.0);', 'p*K')
+            local = 'float4 f(float4 p){float K=ceil(1.0/0.0);return p*K;}'
+            assert a == compile_one('ceil_infinity_local', local, 'f(p)'), 'differs from the same in a local'
+            assert a != compile_one('ceil_infinity_zero', 'static const float K=0.0;', 'p*K'), 'K is 0'
+        check('ceil_infinity', infinite)
         def repeated_dependencies():
             declarations = 'static const float A0=1.0;'
             for i in range(1,29):

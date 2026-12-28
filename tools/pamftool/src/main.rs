@@ -4,12 +4,14 @@
 //! Usage:
 //!   pamftool info IN.pam
 //!   pamftool extract IN.pam OUTDIR
+//!   pamftool create --video IN.h264 [--lpcm IN.pcm] OUT.pam
 //!   pamftool mux --like TEMPLATE.pam OUT.pam STREAM...
 //!   pamftool --version
 //!
 //! `info` prints the header, the stream table (type, channel, parameters), the
 //! presentation times, the mux rate and the entry-point tables.  `extract`
-//! writes each elementary stream to its own file under OUTDIR.  `mux` puts
+//! writes each elementary stream to its own file under OUTDIR.  `create` makes
+//! a new PAMF from separate streams, without a template.  `mux` puts
 //! finished elementary streams back together into a PAMF, taking the fields
 //! that are not established from a template file.
 //!
@@ -33,6 +35,7 @@ fn main() -> ExitCode {
     match args[0].to_str() {
         Some("info") => info_cmd(&args[1..]),
         Some("extract") => extract_cmd(&args[1..]),
+        Some("create") => create_cmd(&args[1..]),
         Some("mux") => mux_cmd(&args[1..]),
         Some("version") | Some("-v") | Some("--version") => {
             println!("{}", version_line());
@@ -57,15 +60,28 @@ fn usage() -> String {
          Usage:\n\
          \x20 pamftool info IN.pam\n\
          \x20 pamftool extract [--force] IN.pam OUTDIR\n\
+         \x20 pamftool create --video IN.h264 [--lpcm IN.pcm] [--fps RATE]\n\
+         \x20                 [--mux-rate N] [--force] OUT.pam\n\
          \x20 pamftool mux --like TEMPLATE.pam [--force] OUT.pam STREAM...\n\
          \x20 pamftool --version\n\
          \n\
          --force replaces an existing output file; without it an existing\n\
-         output file is refused.  mux takes the fields that are not established\n\
+         output file is refused.\n\
+         \n\
+         create makes a new PAMF from one progressive H.264 stream and at most\n\
+         one raw LPCM stream (48 kHz, 16 bit, stereo, big-endian).  --fps is\n\
+         needed when the video states no fixed frame rate: {}.\n\
+         --mux-rate is the highest data rate in units of 50 bytes per second\n\
+         (default {}, which is {} bytes per second).\n\
+         \n\
+         mux takes the fields that are not established\n\
          (some stream-entry parameter bits, the rate codes other than 1, the low\n\
          bits of an entry point) from the template file named by --like; it\n\
          refuses to run without it.\n",
-        version_line()
+        version_line(),
+        pamftool::FRAME_RATES.map(|r| r.name()).join(", "),
+        pamftool::DEFAULT_MUX_RATE,
+        u64::from(pamftool::DEFAULT_MUX_RATE) * 50
     )
 }
 
@@ -361,6 +377,100 @@ fn stream_extension(stream: &pamftool::Stream) -> &'static str {
         pamftool::StreamType::UserData => "bin",
         pamftool::StreamType::Unknown(_) => "bin",
     }
+}
+
+/// `pamftool create --video IN.h264 [--lpcm IN.pcm] OUT.pam`: make a new PAMF.
+///
+/// Everything is read, built and checked in memory first; an existing output is
+/// touched only when the new file is complete.
+fn create_cmd(args: &[std::ffi::OsString]) -> ExitCode {
+    let mut video: Option<&std::ffi::OsString> = None;
+    let mut lpcm: Option<&std::ffi::OsString> = None;
+    let mut fps: Option<&std::ffi::OsString> = None;
+    let mut mux_rate: Option<&std::ffi::OsString> = None;
+    let mut force = false;
+    let mut positional: Vec<&std::ffi::OsString> = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let text = arg.to_string_lossy();
+        let slot = match text.as_ref() {
+            "--video" => &mut video,
+            "--lpcm" => &mut lpcm,
+            "--fps" => &mut fps,
+            "--mux-rate" => &mut mux_rate,
+            "--force" | "-f" => {
+                force = true;
+                continue;
+            }
+            other if other.starts_with('-') => return fail(format!("unknown option: {other}")),
+            _ => {
+                positional.push(arg);
+                continue;
+            }
+        };
+        if slot.is_some() {
+            return fail(format!("create: {text} given twice"));
+        }
+        match it.next() {
+            Some(value) if !value.to_string_lossy().starts_with('-') => *slot = Some(value),
+            _ => return fail(format!("create: {text} needs a value")),
+        }
+    }
+    let Some(video) = video else {
+        return fail("create: --video IN.h264 is needed".to_string());
+    };
+    let [out_path] = positional[..] else {
+        return fail(format!("create: exactly one output file is needed, {} given", positional.len()));
+    };
+    let mut options = pamftool::CreateOptions::default();
+    if let Some(value) = fps {
+        let text = value.to_string_lossy();
+        options.frame_rate = pamftool::FrameRate::from_name(&text);
+        if options.frame_rate.is_none() {
+            let names = pamftool::FRAME_RATES.map(|r| r.name()).join(", ");
+            return fail(format!("create: --fps {text} is not one of {names}"));
+        }
+    }
+    if let Some(value) = mux_rate {
+        let text = value.to_string_lossy();
+        options.mux_rate = match text.parse() {
+            Ok(rate) => rate,
+            Err(_) => return fail(format!("create: --mux-rate {text} is not a number from 1 to {}", pamftool::MAX_MUX_RATE)),
+        };
+    }
+    let out_path = std::path::Path::new(out_path);
+    if let Err(code) = check_output_path(out_path, force) {
+        return code;
+    }
+    // --force must not replace one of the inputs.
+    for input in [Some(video), lpcm].into_iter().flatten() {
+        let same = std::fs::canonicalize(input).ok().zip(std::fs::canonicalize(out_path).ok());
+        if same.is_some_and(|(a, b)| a == b) {
+            return fail(format!("create: {} is an input and the output", out_path.display()));
+        }
+    }
+    let video = match read_input(std::path::Path::new(video)) {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
+    let lpcm = match lpcm.map(|p| read_input(std::path::Path::new(p))).transpose() {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
+    let out = match pamftool::create_pamf(&video, lpcm.as_deref(), &options) {
+        Ok(v) => v,
+        Err(e) => return fail(e.to_string()),
+    };
+    let mut f = match open_output(out_path, force) {
+        Ok(f) => f,
+        Err(code) => return code,
+    };
+    use std::io::Write;
+    if let Err(e) = f.write_all(&out) {
+        return fail(format!("write error: {e}"));
+    }
+    println!("created {} ({} bytes)", out_path.display(), out.len());
+    ExitCode::SUCCESS
 }
 
 /// `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...`: put finished

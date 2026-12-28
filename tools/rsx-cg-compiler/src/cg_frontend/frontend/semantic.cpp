@@ -183,7 +183,7 @@ int SemanticAnalyzer::warningCount() const
 
 void SemanticAnalyzer::error(const SourceLocation& loc, const std::string& message)
 {
-    diagnostics_.emplace_back(SemanticDiagnostic::Severity::Error, loc, message);
+    diagnostics_.emplace_back(SemanticDiagnostic::Severity::Error, loc, withSourceNames(message));
 }
 
 void SemanticAnalyzer::warning(const SourceLocation& loc, const std::string& message)
@@ -200,8 +200,67 @@ void SemanticAnalyzer::note(const SourceLocation& loc, const std::string& messag
 // Pass 1: Collect Declarations
 // ============================================================================
 
+// A struct that contains itself, directly, through another struct, an alias or
+// an array, has no layout; everything that flattens structs would not end.
+bool SemanticAnalyzer::refuseRecursiveStructs(const TranslationUnit& unit)
+{
+    std::unordered_map<std::string, const StructDecl*> structs;
+    std::unordered_map<std::string, const TypeNode*> aliases;
+    for (const auto& decl : unit.declarations)
+        if (decl->kind == DeclKind::Struct)
+            structs.emplace(decl->name, static_cast<const StructDecl*>(decl.get()));
+        else if (decl->kind == DeclKind::Typedef)
+            aliases.emplace(decl->name, static_cast<const TypedefDecl*>(decl.get())->aliasedType.get());
+
+    enum class State { Open, Done };
+    std::unordered_map<std::string, State> state;
+    bool found = false;
+    const auto visit = [&](const auto& self, const TypeNode* type) -> void {
+        for (size_t steps = 0; type && steps <= aliases.size(); ++steps)
+        {
+            while (type->elementType)
+                type = type->elementType.get();
+            if (type->baseType != BaseType::Struct || type->structName.empty())
+                return;
+            const auto decl = structs.find(type->structName);
+            if (decl == structs.end())
+            {
+                const auto alias = aliases.find(type->structName);
+                type = alias == aliases.end() ? nullptr : alias->second;
+                continue;
+            }
+            const auto [entry, first] = state.emplace(decl->first, State::Open);
+            if (!first)
+            {
+                if (entry->second == State::Open && !found)
+                {
+                    error(decl->second->loc, "struct '" + decl->first + "' contains itself");
+                    found = true;
+                }
+                return;
+            }
+            for (const auto& field : decl->second->fields)
+                self(self, field.type.get());
+            state[decl->first] = State::Done;
+            return;
+        }
+    };
+    for (const auto& decl : unit.declarations)
+        if (decl->kind == DeclKind::Struct)
+        {
+            TypeNode named;
+            named.baseType = BaseType::Struct;
+            named.structName = decl->name;
+            visit(visit, &named);
+        }
+    return found;
+}
+
 void SemanticAnalyzer::collectDeclarations(TranslationUnit& unit)
 {
+    if (refuseRecursiveStructs(unit))
+        return;
+
     // ONE INDEX PER TOP-LEVEL DECLARATION, in parser order.  Pass 2 replays
     // the same order, so a call inside declaration #N sees exactly #0..#N -
     // its own index included, which is what makes direct recursion resolve.
@@ -802,7 +861,9 @@ void SemanticAnalyzer::analyzeVarDecl(VarDecl* decl)
     // Check initializer
     if (decl->initializer)
     {
+        uniformDefault_ = !currentFunction_ && !decl->isStatic;
         CgType initType = analyzeExpr(decl->initializer.get());
+        uniformDefault_ = false;
         // An unsized array declaration takes its length from the
         // initialiser: `const float c[] = float[](1.0, ...)` and
         // `float c[] = {...}` (lcd-grid-v2; the established compiler accepts both).
@@ -1269,21 +1330,9 @@ static std::optional<LiteralNumber> literalNumber(const ExprNode* expr)
         {
             const bool isShift = binary->op == BinaryOp::ShiftLeft || binary->op == BinaryOp::ShiftRight;
             const bool isUnsigned = a->isUnsigned || (b->isUnsigned && !isShift);
-            std::optional<int64_t> value;
-            switch (binary->op)
-            {
-            case BinaryOp::BitwiseAnd: value = wrapInteger(a->integer & b->integer, isUnsigned); break;
-            case BinaryOp::BitwiseOr: value = wrapInteger(a->integer | b->integer, isUnsigned); break;
-            case BinaryOp::BitwiseXor: value = wrapInteger(a->integer ^ b->integer, isUnsigned); break;
-            case BinaryOp::ShiftLeft:
-            case BinaryOp::ShiftRight:
-                if (b->integer < 0 || b->integer > 31) return std::nullopt;
-                value = binary->op == BinaryOp::ShiftLeft
-                    ? wrapInteger(static_cast<int64_t>(static_cast<uint64_t>(a->integer) << b->integer), isUnsigned)
-                    : a->integer >> b->integer;
-                break;
-            default: value = foldIntegers(binary->op, a->integer, b->integer, isUnsigned); break;
-            }
+            const auto value = TypeOperations::isBitwiseOp(binary->op)
+                ? foldBits(binary->op, a->integer, b->integer, isUnsigned)
+                : foldIntegers(binary->op, a->integer, b->integer, isUnsigned);
             return value ? std::optional<LiteralNumber>(LiteralNumber::Whole(*value, isUnsigned)) : std::nullopt;
         }
         const float left = a->value(), right = b->value();
@@ -1354,7 +1403,9 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
     if (expr->op == BinaryOp::Comma)
         return rightType;
 
-    if (expr->op != BinaryOp::Assign && !TypeOperations::isLogicalOp(expr->op))
+    // The count of a shift does not change the left side: 2049 << 1h is 4098.
+    if (expr->op != BinaryOp::Assign && !TypeOperations::isLogicalOp(expr->op) &&
+        !TypeOperations::isBitwiseOp(expr->op))
     {
         const bool divides = expr->op == BinaryOp::Div || expr->op == BinaryOp::DivAssign;
         takeTypeOf(leftType, expr->right, rightType, divides);
@@ -1376,6 +1427,22 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
         {
             error(expr->loc, "C1021: operands to \"mod\" must be integral");
             return CgType::Error();
+        }
+        // k &= 2.0 is refused, k <<= 2.0 shifts by 2, and nothing shifts a bool (measured).
+        const bool shifts = expr->op == BinaryOp::ShiftLeftAssign || expr->op == BinaryOp::ShiftRightAssign;
+        if (shifts || expr->op == BinaryOp::AndAssign || expr->op == BinaryOp::OrAssign || expr->op == BinaryOp::XorAssign)
+        {
+            const auto isFloat = [](const CgType& type) {
+                return type.scalarKind() == ScalarKind::Float || type.scalarKind() == ScalarKind::Half ||
+                       type.scalarKind() == ScalarKind::Fixed;
+            };
+            if (isFloat(leftType) || (!shifts && isFloat(rightType)) ||
+                (shifts && leftType.scalarKind() == ScalarKind::Bool))
+            {
+                error(expr->loc, "invalid operands to '" + binaryOpToString(expr->op) +
+                      "' (have '" + leftType.toString() + "' and '" + rightType.toString() + "')");
+                return CgType::Error();
+            }
         }
         const bool narrowing = allowsScalarNarrowing(leftType, rightType);
         bool broadcast = false;
@@ -2214,15 +2281,11 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
 
     // Struct initializers supply one argument per field, with exact aggregate
     // shape. Unlike ordinary assignment, a scalar does not splat and a vector
-    // does not narrow here (measured against the established compiler).
+    // does not narrow here (measured against the established compiler), except
+    // in the default of a uniform.
     if (constructedType.isStruct())
     {
         const auto& fields = constructedType.structFields();
-        if (!currentFunction_)
-        {
-            error(expr->loc, "file-scope struct constructors are not supported (local-struct-initializer)");
-            return CgType::Error();
-        }
         if (expr->arguments.size() != fields.size())
         {
             error(expr->loc, "struct initializer requires one argument per field (local-struct-initializer)");
@@ -2256,13 +2319,17 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
                 fieldType.vectorSize() == argType.vectorSize() &&
                 fieldType.matrixRows() == argType.matrixRows() &&
                 fieldType.matrixCols() == argType.matrixCols();
+            const bool converts = uniformDefault_ && fieldType.isNumeric() && argType.isNumeric() &&
+                !fieldType.isArray() && !argType.isArray() && !argType.isMatrix() &&
+                (argType.isScalar() || fieldType.isScalar() ||
+                 (fieldType.isVector() && fieldType.vectorSize() < argType.vectorSize()));
             const bool sameArray = fieldType.isArray() && argType.isArray() &&
                 fieldType.arraySize() == argType.arraySize() && argType.elementType().isNumeric() &&
                 !argType.elementType().isArray() && fieldType.elementType().scalarKind() == argType.elementType().scalarKind() &&
                 elementType.vectorSize() == argType.elementType().vectorSize() &&
                 elementType.matrixRows() == argType.elementType().matrixRows() &&
                 elementType.matrixCols() == argType.elementType().matrixCols();
-            if (!sameStruct && !sameNumericShape && !sameArray)
+            if (!sameStruct && !sameNumericShape && !converts && !sameArray)
             {
                 error(arg->loc, "unsupported or mismatched struct field '" + fields[i].name +
                       "' (local-struct-initializer)");
@@ -2272,8 +2339,8 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
         return failed ? CgType::Error() : constructedType;
     }
 
-    // A local array of structs: one struct for each element.
-    if (constructedType.isArray() && constructedType.elementType().isStruct() && currentFunction_)
+    // An array of structs: one struct for each element.
+    if (constructedType.isArray() && constructedType.elementType().isStruct())
     {
         const CgType element = constructedType.elementType();
         bool failed = static_cast<int>(expr->arguments.size()) != constructedType.arraySize();
@@ -3486,7 +3553,61 @@ void SemanticAnalyzer::validateEntryPoint()
         return;
     }
 
+    checkEntrySemantics(shaderInfo_.entryPoint);
     collectShaderIO(shaderInfo_.entryPoint);
+}
+
+// The semantic names the established compiler knows, per stage (measured:
+// 100 names, 10 places, both stages).  Compared without case and without a
+// number at the end, so TEXCOORD3 and texcoord are TEXCOORD.  Everything
+// else - SV_POSITION, SV_TARGET, FOO, and the stage-crossing names - is
+// unknown on the entry function and refused there.  The codes noted in the
+// measurement table come from that table; the wording below is ours.
+//
+// Each name has the highest number that it may have as an input and as an
+// output; -1 is a place where the name may not stand (measured with the
+// numbers 0 to 17 on scalars and vectors).  No number is the same as 0.
+struct SemanticEntry
+{
+    const char* name;
+    int maxInput;
+    int maxOutput;
+};
+
+static const SemanticEntry kVertexSemantics[] = {
+    {"POSITION", 0, 0}, {"HPOS", -1, 0}, {"COLOR", 1, 1}, {"COL", -1, 1},
+    {"BCOL", -1, 1}, {"DIFFUSE", 0, -1}, {"SPECULAR", 0, -1}, {"FOG", -1, 0},
+    {"FOGC", -1, 0}, {"FOGCOORD", 0, -1}, {"FOGP", -1, 0}, {"PSIZE", 0, 0},
+    {"PSIZ", -1, 0}, {"TEXCOORD", 7, 9}, {"TEX", -1, 9}, {"TEXUNIT", -1, -1},
+    {"NORMAL", 0, -1}, {"TANGENT", 0, -1}, {"BINORMAL", 0, -1},
+    {"BLENDWEIGHT", 0, -1}, {"BLENDINDICES", 0, -1}, {"TESSFACTOR", 0, -1},
+    {"ATTR", 15, -1}, {"WPOS", -1, 0}, {"CLP", -1, 5}, {"C", -1, -1},
+};
+
+static const SemanticEntry kFragmentSemantics[] = {
+    {"POSITION", 0, -1}, {"HPOS", 0, -1}, {"COLOR", 1, 3}, {"COL", 1, 3},
+    {"BCOL", 1, -1}, {"DEPTH", -1, 0}, {"DEPR", -1, 0}, {"FOG", 0, -1},
+    {"FOGC", 0, -1}, {"FOGFRAC", 0, -1}, {"FOGP", 0, -1}, {"PSIZE", 0, -1},
+    {"PSIZ", 0, -1}, {"TEXCOORD", 9, -1}, {"TEX", 9, -1}, {"TEXUNIT", -1, -1},
+    {"WPOS", 0, -1}, {"FACE", 0, -1}, {"CLP", 5, -1}, {"C", -1, -1},
+};
+
+// The place a semantic is checked against: an input, an output, or both (an
+// inout parameter).  A parameter's storage says which, also for the members of
+// a struct parameter; the function result and its members are outputs.
+enum class SemanticPlace { Input, Output, Both };
+
+// The entry of a semantic, null when the stage does not know the name.
+static const SemanticEntry* findSemanticEntry(const std::string& name, ShaderStage stage)
+{
+    std::string base = name;
+    for (char& c : base) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    const auto find = [&](const auto& table) -> const SemanticEntry* {
+        for (const SemanticEntry& entry : table)
+            if (base == entry.name) return &entry;
+        return nullptr;
+    };
+    return stage == ShaderStage::Vertex ? find(kVertexSemantics) : find(kFragmentSemantics);
 }
 
 // A struct member is a uniform when declared `uniform`, and always when it
@@ -3496,6 +3617,110 @@ void SemanticAnalyzer::validateEntryPoint()
 static bool uniformMember(const StructField& field)
 {
     return field.storage == StorageQualifier::Uniform || (field.type && field.type->isSampler());
+}
+
+// One error per unknown name on the ENTRY function: parameters (in, out,
+// inout), the function result, and the members of a struct parameter or
+// struct result.  A uniform parameter and a helper function's parameters
+// are NOT refused - those are accepted.  An unused entry parameter
+// with an unknown semantic is refused too.  Samplers are uniforms without
+// the keyword.  Only a scalar or a vector is checked: the established
+// compiler takes any name on an array, a matrix or a whole struct.
+//
+// A semantic that IS known on the stage can still be in the wrong place: a
+// vertex INPUT, a vertex OUTPUT, a fragment INPUT or a fragment OUTPUT
+// (measured on the established compiler).  An inout parameter is both an
+// input and an output.  Its number can be too large for the place as well.  The
+// tables above have both.  An output that is bound twice is not checked here.
+void SemanticAnalyzer::checkEntrySemantics(FunctionDecl* entryPoint)
+{
+    if (!entryPoint)
+        return;
+
+    // One error per semantic on the entry function: unknown on the stage, or
+    // known but used in a place the stage refuses, or known with a number too
+    // large for that place.  `: register(C5)` binds a register and is not a
+    // semantic; an array, a matrix or a whole struct takes any name.  The
+    // tables above carry, per name, the places the stage accepts it in and the
+    // highest number it accepts there; an inout parameter is named by the
+    // direction whose table has it, and by the input when both have it.
+    auto refuse = [&](const Semantic& sem, const CgType& type, const SourceLocation& loc,
+                      const std::string& onName, SemanticPlace place) {
+        if (sem.isEmpty() || sem.hasExplicitRegister() || type.isArray() || type.isMatrix() ||
+            type.isStruct())
+            return;
+        std::string shown = sem.rawName.empty() ? sem.name : sem.rawName;
+        if (!sem.bracket.empty()) shown += "[" + sem.bracket + "]";
+        const SemanticEntry* entry = findSemanticEntry(sem.name, shaderInfo_.stage);
+        if (!entry)
+        {
+            error(loc, "unknown semantic '" + shown + "' on '" + onName + "'");
+            return;
+        }
+        const bool badInput = place != SemanticPlace::Output && entry->maxInput < 0;
+        const bool badOutput = place != SemanticPlace::Input && entry->maxOutput < 0;
+        if (badInput || badOutput)
+        {
+            error(loc, "semantic '" + shown + "' cannot be used for an " +
+                  (badInput ? "input" : "output") + ", on '" + onName + "'");
+            return;
+        }
+        // An inout parameter has to pass both, and no name allows more as an
+        // input and less as an output.
+        const bool output = place == SemanticPlace::Output;
+        const int highest = output ? entry->maxOutput : entry->maxInput;
+        if (sem.index > highest)
+            error(loc, "semantic '" + shown + "' has a number that is too large for an " +
+                  (output ? "output" : "input") + " (highest " + std::to_string(highest) + "), on '" + onName + "'");
+    };
+
+    // The place a parameter's storage names: an inout parameter is both.
+    auto placeOf = [](StorageQualifier storage) {
+        return storage == StorageQualifier::InOut ? SemanticPlace::Both
+             : storage == StorageQualifier::Out ? SemanticPlace::Output
+             : SemanticPlace::Input;
+    };
+
+    // The members of a struct, or of the structs in an array, with their full
+    // path: 's.i.k'.  A struct cannot contain itself, that is refused before.
+    const std::function<void(CgType, const std::string&, const SourceLocation&, SemanticPlace)> checkMembers =
+        [&](CgType type, const std::string& path, const SourceLocation& loc, SemanticPlace place) {
+            while (type.isArray()) type = CgType(type.elementType());
+            if (!type.isStruct()) return;
+            for (const auto& field : type.structFields())
+            {
+                if (uniformMember(field)) continue;
+                const std::string name = path + "." + field.name;
+                const CgType member = resolveType(field.type.get());
+                CgType element = member;
+                while (element.isArray()) element = CgType(element.elementType());
+                if (element.isStruct()) checkMembers(member, name, loc, place);
+                else refuse(field.semantic, member, loc, name, place);
+            }
+        };
+
+    for (const auto& param : entryPoint->parameters)
+    {
+        if (!param)
+            continue;
+        CgType paramType = resolveType(param->type.get());
+        // A uniform parameter is skipped whole, members included.  A sampler
+        // parameter is uniform domain even without the `uniform` keyword
+        // (collectShaderIO normalizes it the same way), so it is skipped too.
+        if (param->storage == StorageQualifier::Uniform || paramType.isSampler())
+            continue;
+        const SemanticPlace place = placeOf(param->storage);
+        refuse(param->semantic, paramType, param->loc, param->name, place);
+        checkMembers(paramType, param->name, param->loc, place);
+    }
+
+    // The function result: the established compiler names the function itself.
+    if (entryPoint->returnType)
+    {
+        const CgType returnType = resolveType(entryPoint->returnType.get());
+        refuse(entryPoint->returnSemantic, returnType, entryPoint->loc, entryPoint->name, SemanticPlace::Output);
+        checkMembers(returnType, entryPoint->name, entryPoint->loc, SemanticPlace::Output);
+    }
 }
 
 void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)

@@ -140,7 +140,7 @@ MUTATED_COUNTS = {
     'insert_lane_check.py': 1,
     'literal-const-dedup-test.sh': 15,
     'mrt_output_check.py': 23,
-    'nested_struct_check.py': 8,
+    'nested_struct_check.py': 9,
     'pow_constant_check.py': 14,
     'sampler_array_check.py': 20,
     'sampler_binding_check.py': 19,

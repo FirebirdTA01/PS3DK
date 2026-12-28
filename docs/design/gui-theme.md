@@ -73,4 +73,6 @@ Type scale: heading 22, title 16 (`title_style()`), body and buttons 14, monospa
 
 ## Adding a widget
 
+`ps3dk_ui::wave` draws a waveform with zoom, scrolling, a selection and loop markers; `vag-gui` uses it. A tool that shows sound takes it from there.
+
 If a second tool needs a control the crate lacks, add it to `ps3dk-ui` rather than styling it locally. The widget takes its colours from `Palette` and its sizes from the spacing constants, and gets a one-line doc comment that says when to use it.
