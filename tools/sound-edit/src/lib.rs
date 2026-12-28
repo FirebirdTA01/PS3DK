@@ -1,0 +1,265 @@
+//! Editing of 16-bit sounds, without a window.
+//!
+//! [`Editor`] holds a sound, its loop and the selection, and every change can be
+//! undone.  Positions are borders between samples: 0 is before the first sample
+//! and the length is behind the last one.  An empty selection is the cursor.
+//!
+//! All channels always have the same length, and a change is made to all of them.
+
+use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
+
+/// One state of the sound.  A copy shares the samples.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct State {
+    /// One or two channels of equal length.
+    pub channels: Arc<Vec<Vec<i16>>>,
+    pub rate: u32,
+    pub loop_range: Option<Range<usize>>,
+    pub selection: Range<usize>,
+}
+
+impl State {
+    /// Samples per channel.
+    pub fn len(&self) -> usize {
+        self.channels[0].len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn bytes(&self) -> usize {
+        self.channels.iter().map(|c| c.len() * 2).sum()
+    }
+}
+
+/// Copied samples.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clip {
+    pub channels: Vec<Vec<i16>>,
+    pub rate: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditError {
+    NothingSelected,
+    /// The change would leave no samples.
+    NothingLeft,
+    /// The clip has another sample rate; it would play at the wrong pitch.
+    OtherRate { clip: u32, sound: u32 },
+    TooLong,
+}
+
+impl fmt::Display for EditError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EditError::NothingSelected => write!(f, "nothing is selected"),
+            EditError::NothingLeft => write!(f, "no samples would be left"),
+            EditError::OtherRate { clip, sound } => write!(f, "the copied samples have {clip} Hz and the sound has {sound} Hz"),
+            EditError::TooLong => write!(f, "the sound would be too long"),
+        }
+    }
+}
+
+impl std::error::Error for EditError {}
+
+/// What a change did to the loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopChange {
+    /// The same samples repeat, perhaps at another place.
+    Kept,
+    /// Samples inside the loop were added, removed or replaced.
+    Changed,
+    /// Nothing of the loop is left.
+    Removed,
+}
+
+/// The samples per channel that a sound can have.  The size field of a WAV file
+/// has 32 bits.
+pub const MAX_LEN: usize = 500_000_000;
+/// The oldest steps are forgotten when all of them hold more than this.
+const UNDO_BYTES: usize = 512 << 20;
+
+pub struct Editor {
+    now: State,
+    /// The states before each step and the name of the step.
+    undo: Vec<(&'static str, State)>,
+    redo: Vec<(&'static str, State)>,
+    limit: usize,
+}
+
+impl Editor {
+    /// # Panics
+    /// When there is no channel or the channels differ in length.
+    pub fn new(state: State) -> Editor {
+        assert!(!state.channels.is_empty() && state.channels.iter().all(|c| c.len() == state.len()));
+        Editor { now: state, undo: Vec::new(), redo: Vec::new(), limit: UNDO_BYTES }
+    }
+
+    /// Keep fewer or more bytes of old states.
+    pub fn with_undo_limit(mut self, bytes: usize) -> Editor {
+        self.limit = bytes;
+        self
+    }
+
+    pub fn state(&self) -> &State {
+        &self.now
+    }
+
+    /// Selecting is no step of its own.
+    pub fn select(&mut self, range: Range<usize>) {
+        let end = range.end.min(self.now.len());
+        self.now.selection = range.start.min(end)..end;
+    }
+
+    /// The loop as the user sets it.  It is part of the state that a later step
+    /// goes back to, but no step of its own.
+    pub fn set_loop(&mut self, range: Option<Range<usize>>) {
+        self.now.loop_range = range;
+    }
+
+    /// The step that [`Editor::undo`] takes back.
+    pub fn undo_name(&self) -> Option<&'static str> {
+        self.undo.last().map(|s| s.0)
+    }
+
+    pub fn redo_name(&self) -> Option<&'static str> {
+        self.redo.last().map(|s| s.0)
+    }
+
+    /// Go back to the samples, the rate, the loop and the selection before the
+    /// last step.
+    pub fn undo(&mut self) -> Option<&'static str> {
+        let (name, old) = self.undo.pop()?;
+        self.redo.push((name, std::mem::replace(&mut self.now, old)));
+        Some(name)
+    }
+
+    pub fn redo(&mut self) -> Option<&'static str> {
+        let (name, new) = self.redo.pop()?;
+        self.undo.push((name, std::mem::replace(&mut self.now, new)));
+        Some(name)
+    }
+
+    /// Make a new state the current one, as a step that can be undone.
+    pub fn apply(&mut self, name: &'static str, new: State) {
+        self.undo.push((name, std::mem::replace(&mut self.now, new)));
+        self.redo.clear();
+        let mut size: usize = self.undo.iter().map(|(_, s)| s.bytes()).sum();
+        // The last step can always be undone.
+        while size > self.limit && self.undo.len() > 1 {
+            size -= self.undo.remove(0).1.bytes();
+        }
+    }
+
+    pub fn copy(&self) -> Result<Clip, EditError> {
+        let part = self.selected()?;
+        Ok(Clip { channels: self.now.channels.iter().map(|c| c[part.clone()].to_vec()).collect(), rate: self.now.rate })
+    }
+
+    pub fn cut(&mut self) -> Result<(Clip, LoopChange), EditError> {
+        let clip = self.copy()?;
+        Ok((clip, self.remove("Cut")?))
+    }
+
+    pub fn delete(&mut self) -> Result<LoopChange, EditError> {
+        self.remove("Delete")
+    }
+
+    /// Put a clip in the place of the selection, or at the cursor.  One channel
+    /// goes to both sides of a stereo sound; stereo becomes the middle of both in
+    /// a mono sound.
+    pub fn paste(&mut self, clip: &Clip) -> Result<LoopChange, EditError> {
+        if clip.rate != self.now.rate {
+            return Err(EditError::OtherRate { clip: clip.rate, sound: self.now.rate });
+        }
+        let new = match (clip.channels.len(), self.now.channels.len()) {
+            (a, b) if a == b => clip.channels.clone(),
+            (1, b) => vec![clip.channels[0].clone(); b],
+            (_, b) => vec![middle(&clip.channels); b],
+        };
+        self.replace("Paste", self.now.selection.clone(), new)
+    }
+
+    /// Put silence in the place of the selection, or at the cursor.
+    pub fn insert_silence(&mut self, samples: usize) -> Result<LoopChange, EditError> {
+        if samples > MAX_LEN {
+            return Err(EditError::TooLong);
+        }
+        self.replace("Insert silence", self.now.selection.clone(), vec![vec![0; samples]; self.now.channels.len()])
+    }
+
+    /// Keep only the selection.
+    pub fn trim(&mut self) -> Result<LoopChange, EditError> {
+        let part = self.selected()?;
+        let channels = self.now.channels.iter().map(|c| c[part.clone()].to_vec()).collect();
+        let (loop_range, change) = match &self.now.loop_range {
+            None => (None, LoopChange::Kept),
+            Some(old) => {
+                let (start, end) = (old.start.max(part.start), old.end.min(part.end));
+                if start >= end {
+                    (None, LoopChange::Removed)
+                } else {
+                    let change = if (start..end) == *old { LoopChange::Kept } else { LoopChange::Changed };
+                    (Some(start - part.start..end - part.start), change)
+                }
+            }
+        };
+        let selection = 0..part.len();
+        self.apply("Trim", State { channels: Arc::new(channels), rate: self.now.rate, loop_range, selection });
+        Ok(change)
+    }
+
+    fn selected(&self) -> Result<Range<usize>, EditError> {
+        Some(self.now.selection.clone()).filter(|s| !s.is_empty()).ok_or(EditError::NothingSelected)
+    }
+
+    fn remove(&mut self, name: &'static str) -> Result<LoopChange, EditError> {
+        let part = self.selected()?;
+        self.replace(name, part, vec![Vec::new(); self.now.channels.len()])
+    }
+
+    /// Put `new`, one list per channel, in the place of `part` and select it.
+    fn replace(&mut self, name: &'static str, part: Range<usize>, new: Vec<Vec<i16>>) -> Result<LoopChange, EditError> {
+        let added = new[0].len();
+        let len = self.now.len() - part.len() + added;
+        if len == 0 {
+            return Err(EditError::NothingLeft);
+        }
+        if len > MAX_LEN {
+            return Err(EditError::TooLong);
+        }
+        let channels = self.now.channels.iter().zip(&new).map(|(old, new)| [&old[..part.start], new, &old[part.end..]].concat()).collect();
+        let (loop_range, change) = moved_loop(self.now.loop_range.as_ref(), &part, added);
+        let selection = part.start..part.start + added;
+        self.apply(name, State { channels: Arc::new(channels), rate: self.now.rate, loop_range, selection });
+        Ok(change)
+    }
+}
+
+fn middle(channels: &[Vec<i16>]) -> Vec<i16> {
+    let count = channels.len() as i32;
+    (0..channels[0].len()).map(|i| (channels.iter().map(|c| i32::from(c[i])).sum::<i32>() / count) as i16).collect()
+}
+
+/// Where a loop is after `added` samples took the place of `part`.  What is put
+/// in at an end of the loop is outside of it.
+fn moved_loop(old: Option<&Range<usize>>, part: &Range<usize>, added: usize) -> (Option<Range<usize>>, LoopChange) {
+    let Some(old) = old else { return (None, LoopChange::Kept) };
+    let behind = |place: usize| place - part.len() + added;
+    if part.end <= old.start {
+        return (Some(behind(old.start)..behind(old.end)), LoopChange::Kept);
+    }
+    if part.start >= old.end {
+        return (Some(old.clone()), LoopChange::Kept);
+    }
+    // An end inside the replaced part goes to its border, outside the new samples.
+    let start = if part.start <= old.start { part.start + added } else { old.start };
+    let end = if part.end >= old.end { part.start } else { behind(old.end) };
+    if start >= end {
+        return (None, LoopChange::Removed);
+    }
+    (Some(start..end), LoopChange::Changed)
+}
