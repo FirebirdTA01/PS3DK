@@ -129,7 +129,8 @@ fn what_does_not_fit_is_explained_at_its_place() {
         assert_eq!(c.video().ready().unwrap().facts.pictures, pics.len());
     };
     check(&Video { timing: Some((1, 30, true)), ..base() }, &short(), Place::Video, "30/2 pictures per second");
-    check(&base(), &pictures(1, MAX_ENTRY_PICTURES + 1, false, |_| 20), Place::Video, "shorter keyframe interval");
+    check(&base(), &pictures(1, MAX_ENTRY_PICTURES + 1, false, |_| 20), Place::Video, &format!("{} pictures from the entry point at picture 0", MAX_ENTRY_PICTURES + 1));
+    check(&base(), &pictures(1, MAX_ENTRY_PICTURES + 1, false, |_| 20), Place::Video, "--repeat-headers");
     check(&base(), &pictures(1, 40, false, |i| if i == 30 { 3_000_000 } else { 20 }), Place::Video, "lower bit rate");
     let mut c = with_video(dir.path(), &base(), &short());
     c.set_frame_rate(FrameRate::from_name("25"));
@@ -177,7 +178,7 @@ fn a_mux_rate_that_is_too_low_is_explained_and_can_be_raised() {
     c.make();
     wait(&mut c);
     let got = problem(&c);
-    assert!(got.0 == Place::MuxRate && got.1.contains("50000 bytes per second") && got.1.contains("Raise the mux rate"), "{got:?}");
+    assert!(got.0 == Place::MuxRate && got.1.contains("50000 bytes per second") && got.1.contains("Raise the mux rate, or encode the video"), "{got:?}");
     assert!(c.take_made().is_none());
     c.set_mux_rate(DEFAULT_MUX_RATE);
     assert!(c.is_ready() && c.problems().is_empty(), "it was about the old rate");
@@ -311,4 +312,18 @@ fn a_refused_file_names_the_input_and_the_reason() {
         let got = problem(&c);
         assert!(got.0 == Place::Video && got.1.starts_with("The video cannot be used: ") && got.1.contains("not supported"), "{got:?}");
     }
+}
+
+/// Raw sound needs 192000 bytes per second, however small the video is.
+#[test]
+fn a_smaller_video_is_no_advice_when_the_sound_is_late() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = with_video(dir.path(), &Video::default(), &pictures(2, 30, false, |_| 20));
+    c.choose_sound(file(dir.path(), "a.pcm", &pcm(200)));
+    wait(&mut c);
+    c.set_mux_rate(1000);
+    c.make();
+    wait(&mut c);
+    let got = problem(&c);
+    assert!(got.0 == Place::MuxRate && got.1.contains("LPCM") && got.1.ends_with("Raise the mux rate."), "{got:?}");
 }

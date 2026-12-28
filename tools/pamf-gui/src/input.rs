@@ -22,11 +22,14 @@ impl<T: Send + Sync + 'static> Input<T> {
     pub(crate) fn choose(&mut self, path: PathBuf, take: impl FnOnce(Vec<u8>) -> Result<T, String> + Send + 'static) {
         self.read = None;
         self.path = Some(path.clone());
-        self.task.start(move || take(read_file(&path)?));
+        self.task.start(move |wanted| read(&path, wanted, take));
     }
 
     pub(crate) fn clear(&mut self) {
-        *self = Input::default();
+        // The task stays: what it has begun still counts as the one that runs.
+        self.task.forget();
+        self.path = None;
+        self.read = None;
     }
 
     /// Whether something new was read.
@@ -56,10 +59,66 @@ impl<T: Send + Sync + 'static> Input<T> {
     }
 }
 
+fn read<T>(path: &Path, wanted: &dyn Fn() -> bool, take: impl FnOnce(Vec<u8>) -> Result<T, String>) -> Result<T, String> {
+    let data = read_file(path)?;
+    if !wanted() {
+        return Err("another file was chosen".into());
+    }
+    take(data)
+}
+
 fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     let failed = |e: std::io::Error| format!("cannot read the file: {e}");
     if !std::fs::metadata(path).map_err(failed)?.is_file() {
         return Err("this is not a file".into());
     }
     std::fs::read(path).map_err(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    use super::*;
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// A file that is there, also on another system than the one that built the tests.
+    fn file() -> PathBuf {
+        std::env::current_exe().unwrap()
+    }
+
+    #[test]
+    fn a_file_chosen_after_clear_waits_for_the_one_before() {
+        let (begun, begins) = channel();
+        let (release, wait) = channel::<()>();
+        let mut input = Input::<u8>::default();
+        let first = begun.clone();
+        input.choose(file(), move |_| {
+            first.send(1).unwrap();
+            wait.recv_timeout(LONG).unwrap();
+            Ok(1)
+        });
+        assert_eq!(begins.recv_timeout(LONG), Ok(1));
+        input.clear();
+        assert!(input.path().is_none() && !input.is_reading() && input.ready().is_none());
+        input.choose(file(), move |_| {
+            begun.send(2).unwrap();
+            Ok(2)
+        });
+        assert!(input.task.is_waiting(), "the first one still runs");
+        release.send(()).unwrap();
+        assert_eq!(begins.recv_timeout(LONG), Ok(2));
+        while !input.poll() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(input.ready().map(|n| **n), Some(2));
+    }
+
+    #[test]
+    fn a_file_that_is_not_wanted_any_more_is_not_looked_at() {
+        assert_eq!(read(&file(), &|| true, |data| Ok(data.len() > 9)), Ok(true));
+        assert!(read(&file(), &|| false, |_| -> Result<(), String> { panic!("looked at") }).is_err());
+    }
 }

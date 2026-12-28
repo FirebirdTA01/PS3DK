@@ -161,7 +161,7 @@ impl Create {
         let sound = self.sound.ready().cloned();
         let options = CreateOptions { frame_rate: self.frame_rate, mux_rate: self.mux_rate };
         self.made = None;
-        self.task.start(move || create_pamf(&video.data, sound.as_ref().map(|s| &s.lpcm[..]), &options));
+        self.task.start(move |_| create_pamf(&video.data, sound.as_ref().map(|s| &s.lpcm[..]), &options));
     }
 
     pub fn is_making(&self) -> bool {
@@ -207,14 +207,16 @@ pub fn explain(e: &CreateError) -> Problem {
         CreateError::RateTooLow { stream, time, rate } => (
             Place::MuxRate,
             format!(
-                "The {stream} for {time:.3} s cannot arrive in time at {} bytes per second. Raise the mux rate, or encode the video with a lower bit rate.",
-                u64::from(*rate) * 50
+                "The {stream} for {time:.3} s cannot arrive in time at {} bytes per second. Raise the mux rate{}.",
+                u64::from(*rate) * 50,
+                // A smaller video does not help when it is the sound that is late.
+                if *stream == "video" { ", or encode the video with a lower bit rate" } else { "" }
             ),
         ),
         CreateError::EntryTooLong(count, picture) => (
             Place::Video,
             format!(
-                "{count} pictures follow the entry point at picture {picture} without another one; the most is {MAX_ENTRY_PICTURES}. Encode the video with a shorter keyframe interval (x264: --keyint {MAX_ENTRY_PICTURES} or less)."
+                "There are {count} pictures from the entry point at picture {picture} to the next one; the most is {MAX_ENTRY_PICTURES}. An entry point is an IDR picture with its SPS and PPS. Encode the video with a shorter keyframe interval and repeated headers (x264: --keyint {MAX_ENTRY_PICTURES} or less, and --repeat-headers)."
             ),
         ),
         CreateError::PictureTooLarge { .. } => (Place::Video, format!("{e}; encode the video with a lower bit rate")),
