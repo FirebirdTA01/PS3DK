@@ -30,6 +30,7 @@ The version stamped into builds is generated from the most recent
   loop moves with its samples, and the opened file is never changed.  The window asks before edits or a
   loop that were not exported are lost.  With an opened VAG, edits keep to its 28-sample blocks, so that
   encoding it again loses almost no quality; the window warns when an edit has moved the sound off them.
+  The export proposes a file name that is not the opened file, and a grey **Export** button says why.
   Guide: `docs/tools/vag-gui.md`.
 
 - **`pamftool create`: a new PAMF from separate streams.**  One progressive H.264 stream and, if

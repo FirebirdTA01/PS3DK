@@ -97,8 +97,8 @@ an end before the start, must be corrected or switched off before the next edit.
 
 An edited VAG is encoded again from its decoded samples.  How much quality that
 costs depends on the [blocks](#whole-blocks-of-a-vag); the window says which it is.
-Its loop and name can then be changed, and the export writes a VAG.  The file name must
-be another one, because the opened file is never written.  Undo back to the
+Its loop and name can then be changed, and the export writes a VAG.  The export
+has another file name, because the opened file is never written.  Undo back to the
 opened samples gives the file as it was.
 
 ### Whole blocks of a VAG
@@ -165,6 +165,10 @@ already playing; press the button again.
 - a mono WAV gives `NAME.vag`;
 - a stereo WAV gives `NAME_L.vag` and `NAME_R.vag`, with the same loop and name;
 - a VAG gives `NAME.wav`, one pass of the sound; an edited one gives `NAME.vag`.
+
+`NAME` is proposed from the opened file.  When the export would write over that file, it
+is `NAME_edited`.  A name that you type stays.  While **Export** is grey, a hint on
+the button says why.
 
 **Name in the file** is the name in the VAG header, up to 16 bytes.  A longer one is
 refused, not cut.

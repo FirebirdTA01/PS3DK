@@ -893,3 +893,30 @@ fn numbers_and_silence_are_whole_blocks_of_a_vag() {
     w.key(Key::Enter, Modifiers::NONE);
     assert_eq!(w.app.model.selection.start, 285);
 }
+
+#[test]
+fn the_grey_export_button_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    let hover = |w: &mut Window| {
+        let pos = w.texts.iter().filter(|(t, _)| t == "Export").map(|t| t.1.center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        w.frame(vec![Event::PointerMoved(pos)]);
+        (0..12).for_each(|_| w.frame(vec![]));
+        w.sees("Not possible now")
+    };
+    assert!(!hover(&mut w));
+    // The proposed name, which the edit changes.
+    w.app.model.stem = "bell".into();
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(!hover(&mut w) && w.app.model.stem == "bell_edited");
+    // The user types the name of the opened file.
+    w.app.model.stem = "bell".into();
+    assert!(hover(&mut w) && w.sees("bell.vag is the opened file itself"));
+    w.app.model.stem = "bell_edited".into();
+    w.frame(vec![Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+    assert!(!hover(&mut w));
+    w.press("Export");
+    w.wait();
+    assert!(dir.path().join("bell_edited.vag").exists());
+}

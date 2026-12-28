@@ -332,11 +332,13 @@ impl App {
             },
             |ui| {
                 if self.model.sound.is_some() {
-                    ui.add_enabled_ui(self.model.can_export(), |ui| {
-                        if ui::primary_button(ui, "Export").clicked() {
-                            self.model.export();
-                        }
-                    });
+                    let blocked = self.model.export_blocked();
+                    let button = ui.add_enabled_ui(blocked.is_none(), |ui| ui::primary_button(ui, "Export")).inner;
+                    match blocked {
+                        Some(why) => drop(button.on_disabled_hover_text(format!("Not possible now: {why}"))),
+                        None if button.clicked() => self.model.export(),
+                        None => {}
+                    }
                 }
                 if ui.button("Open...").clicked() {
                     self.open_dialog();
@@ -640,7 +642,7 @@ impl App {
                 ui.horizontal(|ui| {
                     if ui.button("Choose...").clicked() {
                         if let Some(folder) = rfd::FileDialog::new().set_directory(&self.model.folder).pick_folder() {
-                            self.model.folder = folder;
+                            self.model.set_folder(folder);
                         }
                     }
                     let folder = self.model.folder.display().to_string();

@@ -128,6 +128,9 @@ pub struct Model {
     pub folder: PathBuf,
     /// The file name of the export without its extension.
     pub stem: String,
+    /// The name that was proposed last.  With another one in `stem` the user has
+    /// chosen it.
+    proposed: String,
     pub status: (Level, String),
     /// The existing files that an export would replace; the window asks.
     pub confirm: Option<Vec<Existing>>,
@@ -164,6 +167,7 @@ impl Model {
             selection: 0..0,
             folder: PathBuf::new(),
             stem: String::new(),
+            proposed: String::new(),
             status: (Level::Info, "Open a WAV or VAG file".into()),
             confirm: None,
             export_errors: Vec::new(),
@@ -197,6 +201,7 @@ impl Model {
         self.job = None;
         self.confirm = None;
         self.stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        self.proposed = self.stem.clone();
         self.folder = path.parent().map(Path::to_owned).unwrap_or_default();
         let range = match &sound.vag {
             Some(vag) => vag.loop_range,
@@ -220,6 +225,22 @@ impl Model {
         self.editor = Some(Editor::new(State::new(sound.channels.clone(), sound.rate, range.map(samples))));
         self.status = (Level::Good, format!("Opened {}", path.display()));
         self.sound = Some(sound);
+        self.propose_name();
+    }
+
+    pub fn set_folder(&mut self, folder: PathBuf) {
+        self.folder = folder;
+        self.propose_name();
+    }
+
+    /// Propose the name of the opened file, or another one when the export would
+    /// write over that file.  A name of the user stays.
+    fn propose_name(&mut self) {
+        let Some(sound) = self.sound.as_ref().filter(|_| self.stem == self.proposed) else { return };
+        let name = sound.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let taken = self.paths(&name).is_ok_and(|paths| self.opened_file(&paths).is_some());
+        self.stem = if taken { name + "_edited" } else { name };
+        self.proposed = self.stem.clone();
     }
 
     fn fail(&mut self, message: String) {
@@ -301,6 +322,7 @@ impl Model {
         self.preview = None;
         self.job = None;
         self.encoded = None;
+        self.propose_name();
     }
 
     /// Whether the samples differ from the opened file.
@@ -517,13 +539,23 @@ impl Model {
 
     /// The files that an export writes: VAG files from a WAV, a WAV from a VAG.
     pub fn outputs(&self) -> Result<Vec<PathBuf>, String> {
+        let paths = self.paths(&self.stem)?;
+        match self.opened_file(&paths) {
+            Some(p) => Err(format!("{} is the opened file itself", p.display())),
+            None => Ok(paths),
+        }
+    }
+
+    fn paths(&self, stem: &str) -> Result<Vec<PathBuf>, String> {
         let sound = self.sound.as_ref().ok_or("no sound is open")?;
         let extension = if sound.vag.is_some() { "wav" } else { "vag" };
-        let paths = output_paths(&self.folder, &self.stem, extension, sound.channels.len())?;
-        if let Some(p) = paths.iter().find(|p| same_file::is_same_file(p, &sound.path).unwrap_or(false)) {
-            return Err(format!("{} is the opened file itself", p.display()));
-        }
-        Ok(paths)
+        output_paths(&self.folder, stem, extension, sound.channels.len())
+    }
+
+    /// The path that is the opened file.
+    fn opened_file<'a>(&self, paths: &'a [PathBuf]) -> Option<&'a PathBuf> {
+        let sound = self.sound.as_ref()?;
+        paths.iter().find(|p| same_file::is_same_file(p, &sound.path).unwrap_or(false))
     }
 
     fn key(&self) -> Result<Key, String> {
@@ -623,8 +655,13 @@ impl Model {
     }
 
     /// Whether all settings are valid and nothing is being exported.
-    pub fn can_export(&self) -> bool {
-        !self.is_exporting() && self.outputs().is_ok() && (self.is_vag() || self.key().is_ok())
+    /// Why nothing can be exported now.
+    pub fn export_blocked(&self) -> Option<String> {
+        if self.is_exporting() {
+            return Some("an export is running".into());
+        }
+        let key = if self.is_vag() { Ok(()) } else { self.key().map(drop) };
+        self.outputs().map(drop).and(key).err()
     }
 
     /// Export, or ask first when a file is in the way.

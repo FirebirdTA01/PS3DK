@@ -463,7 +463,7 @@ fn the_loop_moves_with_an_edit_and_is_corrected_before_the_export() {
     model.selection = 0..10;
     model.delete();
     assert_eq!((model.loop_start.as_str(), model.loop_end.as_str()), ("214", "2734"));
-    assert!(model.loop_range().unwrap_err().nearest == [196, 224] && !model.can_export());
+    assert!(model.loop_range().unwrap_err().nearest == [196, 224] && model.export_blocked().is_some());
     // More edits are possible meanwhile.
     model.selection = 1000..1100;
     model.delete();
@@ -524,7 +524,7 @@ fn an_edited_vag_is_encoded_again_and_undo_gives_the_file_back() {
     model.selection = 0..28;
     model.delete();
     assert!(!model.is_vag() && model.loop_range() == Ok(Some((252, 2772))));
-    assert!(model.outputs().unwrap_err().contains("the opened file itself"));
+    assert_eq!(model.outputs().unwrap(), [dir.path().join("a_edited.vag")]);
     model.stem = "b".into();
     model.export();
     wait(&mut model);
@@ -845,14 +845,14 @@ fn an_invalid_loop_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut model = open(dir.path(), "a.wav", &wav(2), NoDevice);
     model.loop_on = true;
-    assert!(model.can_export());
+    assert!(model.export_blocked().is_none());
     model.loop_start = "29".into();
-    assert!(!model.can_export());
+    assert!(model.export_blocked().is_some());
     model.export();
     assert!(!model.is_busy() && model.status.0 == Level::Bad);
     model.loop_start = "28".into();
     model.name = "far_too_long_for_it".into();
-    assert!(!model.can_export());
+    assert!(model.export_blocked().is_some());
     model.export();
     assert!(!model.is_busy() && model.status.0 == Level::Bad);
     assert_eq!(names(dir.path()), ["a.wav"]);
@@ -918,6 +918,8 @@ fn a_vag_is_exported_as_wav_and_never_over_itself() {
     assert_eq!((samples, rate, channels), (decode_vag(&vag).unwrap().0, 32_000, 1));
     // A VAG file with the name of a WAV.
     let mut model = open(dir.path(), "c.wav", &vag, NoDevice);
+    assert_eq!(model.outputs().unwrap(), [dir.path().join("c_edited.wav")]);
+    model.stem = "c".into();
     assert!(model.outputs().unwrap_err().contains("opened file itself"));
     model.export();
     assert_eq!(fs::read(dir.path().join("c.wav")).unwrap(), vag);
@@ -1493,4 +1495,70 @@ fn a_paste_is_named_only_when_it_shifts_what_follows() {
     model.selection = 559..559;
     model.paste();
     assert_eq!((model.status.1.as_str(), model.is_shifted()), ("Pasted 1 samples", true));
+}
+
+#[test]
+fn an_edited_vag_is_exported_without_typing_a_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = encode_vag_channel(&tone(2800, 0.11), 22_050, "bell", None).unwrap();
+    let mut model = open(dir.path(), "a.vag", &file, NoDevice);
+    let to = |name: &str| Ok(vec![dir.path().join(name)]);
+    assert_eq!(model.outputs(), to("a.wav"), "the decoded sound keeps the name");
+    model.selection = 0..28;
+    model.delete();
+    assert_eq!((model.outputs(), model.export_blocked()), (to("a_edited.vag"), None));
+    model.export();
+    wait(&mut model);
+    assert!(model.status.1.starts_with("Wrote"), "{}", model.status.1);
+    assert_eq!(names(dir.path()), ["a.vag", "a_edited.vag"]);
+    assert_eq!(fs::read(dir.path().join("a.vag")).unwrap(), file);
+    model.undo();
+    assert_eq!(model.outputs(), to("a.wav"));
+    model.redo();
+    assert_eq!(model.outputs(), to("a_edited.vag"));
+    // It is asked for like every other file.
+    model.export();
+    assert!(model.confirm.is_some());
+    model.answer(false);
+    // In another folder the name is free.
+    let other = tempfile::tempdir().unwrap();
+    model.set_folder(other.path().into());
+    assert_eq!(model.outputs(), Ok(vec![other.path().join("a.vag")]));
+    model.set_folder(dir.path().into());
+    assert_eq!(model.outputs(), to("a_edited.vag"));
+    // A name of the user stays, also one that cannot be written.
+    model.stem = "mine".into();
+    model.undo();
+    model.redo();
+    assert_eq!(model.outputs(), to("mine.vag"));
+    model.stem = "a".into();
+    model.undo();
+    model.redo();
+    assert_eq!(model.stem, "a");
+    assert!(model.export_blocked().unwrap().contains("the opened file itself"));
+    // The next file has its own.
+    model.open(&dir.path().join("a_edited.vag"));
+    assert_eq!(model.outputs(), to("a_edited.wav"));
+}
+
+#[test]
+fn a_blocked_export_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    assert_eq!(model.export_blocked(), None);
+    let mut why = |act: &dyn Fn(&mut Model)| {
+        act(&mut model);
+        let text = model.export_blocked().unwrap();
+        (model.stem, model.name, model.loop_on) = ("a".into(), "a".into(), false);
+        assert_eq!(model.export_blocked(), None);
+        text
+    };
+    assert!(why(&|m| m.stem = " ".into()).contains("type a file name"));
+    assert!(why(&|m| m.stem = "a?".into()).contains("cannot have the character"));
+    assert!(why(&|m| m.name = "seventeen letters".into()).contains("the header holds 16"));
+    assert!(why(&|m| (m.loop_on, m.loop_start) = (true, "5".into())).starts_with("loop: 5 is not a multiple"));
+    model.export();
+    assert_eq!(model.export_blocked().unwrap(), "an export is running");
+    wait(&mut model);
+    assert_eq!(model.export_blocked(), None);
 }
