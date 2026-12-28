@@ -433,15 +433,17 @@ impl Model {
         // What is typed and is no loop counts as a change.
         let range = self.typed_loop().ok();
         let opened = vag.as_ref().and_then(|vag| vag.loop_range).map(samples);
-        if Arc::ptr_eq(&sound.channels, original) && range == Some(opened) {
+        if Arc::ptr_eq(&sound.channels, original) && range.as_ref() == Some(&opened) {
             return None;
         }
         let Compared { in_wav, begins, rest, .. } = self.compare(sound, original, &editor.state().pieces);
         let exported = self.exported.as_ref().filter(|_| begins);
-        // The last VAG has one loop, the opened file another.  Both move with edits.
+        // No work of the user: the loop of the opened file or of the last VAG, as it is
+        // in that file or as the edits have moved it.
         let state = editor.state();
-        let last = exported.map_or(&state.saved_loop, |e| &e.loop_range);
-        let looped = range.as_ref().is_none_or(|range| range != last && *range != state.opened_loop);
+        let last = self.exported.as_ref().map(|e| &e.loop_range);
+        let known = [Some(&opened), Some(&state.opened_loop), last, last.and(Some(&state.saved_loop))];
+        let looped = range.is_none() || !known.contains(&range.as_ref());
         let rest = rest && !in_wav;
         let edits = !Arc::ptr_eq(&sound.channels, original) && exported.is_none() && !in_wav;
         match (edits, rest, looped) {
@@ -508,17 +510,9 @@ impl Model {
 
     pub fn paste(&mut self) {
         let Some(clip) = self.clip.take() else { return self.fail("nothing was copied yet".into()) };
-        // Not format(): an unedited VAG gives a WAV, but not after this edit.
-        let vag = self.from_vag() && self.format != Some(Format::Wav);
         self.edit(|editor| {
-            let (count, old) = (clip.channels[0].len(), editor.state().selection.clone());
             let change = editor.paste(&clip)?;
-            let mut done = format!("Pasted {count} samples");
-            if vag && count.abs_diff(old.len()) % SIZE != 0 && editor.state().shifted_from(SIZE, old.start + count) {
-                let what = if count % SIZE != 0 { "That is" } else { "The length has changed by" };
-                done += &format!(". {what} no whole number of blocks ({SIZE} samples), so the sound after it is compressed again");
-            }
-            Ok((done, change))
+            Ok((format!("Pasted {} samples", clip.channels[0].len()), change))
         });
         self.clip = Some(clip);
     }

@@ -54,12 +54,7 @@ impl State {
     /// Whether samples of the opened sound that filled a block of `size` samples
     /// do not fill a block any more.
     pub fn shifted(&self, size: usize) -> bool {
-        self.shifted_from(size, 0)
-    }
-
-    /// The same for the samples from `place` on.
-    pub fn shifted_from(&self, size: usize, place: usize) -> bool {
-        self.pieces.iter().filter_map(|p| p.within(place..usize::MAX)).any(|p| {
+        self.pieces.iter().any(|p| {
             let skip = p.from.next_multiple_of(size) - p.from;
             skip + size <= p.len && (p.at + skip) % size != 0
         })

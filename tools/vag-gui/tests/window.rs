@@ -1110,8 +1110,13 @@ fn a_wav_has_no_warning_about_quality() {
     assert_eq!(seen(&mut w, Format::Wav), (false, false));
     assert_eq!(seen(&mut w, Format::Vag), (true, false));
     w.app.model.set_whole_blocks(false);
-    w.app.model.selection = 0..1;
-    w.key(Key::Delete, Modifiers::NONE);
-    assert_eq!(seen(&mut w, Format::Wav), (false, false));
-    assert_eq!(seen(&mut w, Format::Vag), (false, true));
+    w.app.model.selection = 0..5;
+    assert!(w.app.model.copy());
+    w.app.model.selection = 100..100;
+    w.app.model.paste();
+    // The status says the same for both, also when the format is chosen afterwards.
+    for (format, warned) in [(Format::Vag, true), (Format::Wav, false), (Format::Vag, true)] {
+        assert_eq!(seen(&mut w, format), (false, warned));
+        assert_eq!(w.app.model.status.1, "Pasted 5 samples");
+    }
 }
