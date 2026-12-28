@@ -13842,7 +13842,16 @@ private:
     int joinFragmentLaneOperations(bool apply, size_t distance)
     {
         if (profile_ != GeneralProfile::Fragment) return 0;
-        auto& code = program_.instrs;
+        return joinLaneOperations(program_.instrs, program_.vregToFp16, nextVReg_, apply, distance, joinReasons_);
+    }
+
+public:
+    // The step itself, on a list of instructions alone, so that it can be
+    // tried on lists made by hand (tests/fp_join_lanes_unit_test.cpp).
+    static int joinLaneOperations(std::vector<VInstr>& code, std::unordered_map<int, bool>& vregToFp16,
+                                  int& nextVReg, bool apply, size_t distance,
+                                  std::map<std::string, int>* joinReasons_)
+    {
         const auto tempDst = [](const VDst& d) { return !d.none && !d.output && !d.address; };
         const auto joinable = [](VOp op) {
             return op == VOp::Mov || op == VOp::Add || op == VOp::Mul || op == VOp::Mad ||
@@ -13957,8 +13966,8 @@ private:
                 ++joined;
                 if (!apply) return joined;
                 const int first = code[i].dst.index, second = b.dst.index;
-                const int both = newVReg();
-                program_.vregToFp16[both] = code[i].dst.fp16;
+                const int both = nextVReg++;
+                vregToFp16[both] = code[i].dst.fp16;
                 VInstr& a = code[i];
                 for (size_t n = 0; n < a.srcs.size(); ++n) {
                     if (a.srcs[n].kind == VSrcKind::None) continue;
@@ -13984,6 +13993,7 @@ private:
         return joined;
     }
 
+private:
     void packFragmentScalarsWhenOverBudget()
     {
         if (profile_ != GeneralProfile::Fragment) return;

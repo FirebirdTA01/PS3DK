@@ -255,6 +255,17 @@ add_executable(source-encoder-refusal-test EXCLUDE_FROM_ALL
 )
 target_include_directories(source-encoder-refusal-test PRIVATE ${SRC_DIR})
 
+# The lane-joining step of the fragment lowering on lists made by hand.  The
+# test includes nv40_general_lowering.cpp itself (the step and its types are
+# local to that file), so it links everything else the compiler has but that
+# file and main.cpp.
+set(SRC_JOIN_LANES_UNIT ${SRC_CG_FRONTEND} ${SRC_CG_FRONTEND_IR} ${SRC_NV40} ${SRC_CONTAINER}
+    ${SRC_DIR}/extensions.cpp ${SRC_PSGL_FFP} ${EMBED_OUTPUT})
+list(REMOVE_ITEM SRC_JOIN_LANES_UNIT ${NV40_DIR}/nv40_general_lowering.cpp)
+add_executable(fp-join-lanes-unit-test EXCLUDE_FROM_ALL tests/fp_join_lanes_unit_test.cpp ${SRC_JOIN_LANES_UNIT})
+get_target_property(_compiler_includes rsx-cg-compiler INCLUDE_DIRECTORIES)
+target_include_directories(fp-join-lanes-unit-test PRIVATE ${_compiler_includes})
+
 target_include_directories(rsxcg2elf PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}    # generated version.h
 )
