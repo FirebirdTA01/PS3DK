@@ -10,7 +10,7 @@ use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape
 use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
 use vag_gui::gui::App;
 use vag_gui::model::{Level, Model};
-use vagconv::{vag_info, write_wav};
+use vagconv::{encode_vag_channel, vag_info, write_wav};
 
 struct NoDevice;
 impl Output for NoDevice {
@@ -581,4 +581,32 @@ fn an_edit_ends_a_drag() {
     assert_eq!(w.app.model.selection, selected.start..selected.start, "not from a place that is gone");
     w.frame(vec![button(false)]);
     assert_eq!(w.app.model.selection, selected.start..selected.start);
+}
+
+#[test]
+fn an_edited_vag_warns_about_its_quality() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bell.vag");
+    let samples: Vec<i16> = (0..2800).map(|i| (i * 37 % 9000) as i16).collect();
+    fs::write(&path, encode_vag_channel(&samples, 22_050, "bell", None).unwrap()).unwrap();
+    let mut w = Window::open(&path);
+    // The badge, and the warning.
+    let seen = |w: &Window| {
+        let badge = |text: &str| w.texts.iter().any(|(t, _)| t == text);
+        (badge("VAG"), badge("WAV"), w.sees("costs some quality"))
+    };
+    assert_eq!(seen(&w), (true, false, false));
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(seen(&w), (true, false, true));
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(seen(&w), (true, false, false), "the file as it was");
+    w.key(Key::Y, Modifiers::COMMAND);
+    assert_eq!(seen(&w), (true, false, true));
+    // A WAV is encoded only once, edited or not.
+    w.drop_file(&stereo(dir.path()));
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(w.app.model.is_edited());
+    assert_eq!(seen(&w), (false, true, false));
 }

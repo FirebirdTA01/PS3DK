@@ -91,7 +91,8 @@ as below, and until you choose one the waveform shows no loop and the export is
 off.  Further edits are possible meanwhile.  Only a loop that makes no sense, such as
 an end before the start, must be corrected or switched off before the next edit.
 
-An edited VAG is encoded again from its decoded samples, which costs some quality.
+An edited VAG is encoded again from its decoded samples, which costs some quality;
+the window says so.
 Its loop and name can then be changed, and the export writes a VAG.  The file name must
 be another one, because the opened file is never written.  Undo back to the
 opened samples gives the file as it was.

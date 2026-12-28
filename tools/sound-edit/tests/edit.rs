@@ -183,3 +183,45 @@ fn old_steps_are_forgotten_before_the_memory_is_full() {
     e.delete().unwrap();
     assert!(e.undo().is_some(), "the last step can always be undone");
 }
+
+#[test]
+fn the_longest_sound_is_allowed_and_one_more_sample_is_not() {
+    let clip = |len| Clip { channels: vec![vec![1; len]], rate: 44_100 };
+    // At the cursor, and in the place of a selection.
+    for (selection, fits) in [(2..2, 4), (1..4, 7)] {
+        let start = || {
+            let mut e = editor(6, 2, None).with_max_len(10);
+            e.select(selection.clone());
+            e
+        };
+        let (mut a, mut b) = (start(), start());
+        assert_eq!((a.insert_silence(fits + 1), b.paste(&clip(fits + 1))), (Err(EditError::TooLong), Err(EditError::TooLong)));
+        assert_eq!((a.state(), a.undo_name()), (start().state(), None));
+        a.insert_silence(fits).unwrap();
+        b.paste(&clip(fits)).unwrap();
+        assert_eq!((a.state().len(), b.state().len()), (10, 10));
+    }
+}
+
+#[test]
+fn trimming_everything_is_no_step() {
+    let mut e = editor(10, 2, Some(2..8));
+    e.select(0..1);
+    e.delete().unwrap();
+    e.undo();
+    e.select(0..10);
+    let before = e.state().clone();
+    assert_eq!(e.trim(), Ok(LoopChange::Kept));
+    assert!(*e.state() == before && Arc::ptr_eq(&e.state().channels, &before.channels), "the same samples, not a copy");
+    assert_eq!((e.undo_name(), e.redo_name()), (None, Some("Delete")));
+}
+
+#[test]
+fn a_clip_that_is_no_sound_is_refused() {
+    let mut e = editor(5, 2, None);
+    let before = e.state().clone();
+    for channels in [vec![], vec![vec![1, 2], vec![3]], vec![vec![], vec![3]]] {
+        assert_eq!(e.paste(&Clip { channels, rate: 44_100 }), Err(EditError::BadClip));
+    }
+    assert_eq!((e.state(), e.undo_name()), (&before, None));
+}

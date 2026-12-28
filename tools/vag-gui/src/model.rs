@@ -253,6 +253,11 @@ impl Model {
         }
     }
 
+    /// Whether the opened file is a VAG, also when its samples were edited since.
+    pub fn from_vag(&self) -> bool {
+        self.original.as_ref().is_some_and(|(_, vag)| vag.is_some())
+    }
+
     pub fn has_clip(&self) -> bool {
         self.clip.is_some()
     }
@@ -304,6 +309,11 @@ impl Model {
     /// Keep only the selection.
     pub fn trim(&mut self) {
         let count = self.selection.len();
+        if count > 0 && self.sound.as_ref().is_some_and(|sound| self.selection == (0..sound.len())) {
+            // No edit: a VAG stays the file it is, and what plays goes on.
+            self.status = (Level::Info, "The whole sound is selected, nothing to trim".into());
+            return;
+        }
         self.edit(|editor| Ok((format!("Kept {count} samples"), editor.trim()?)));
     }
 

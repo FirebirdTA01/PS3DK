@@ -372,7 +372,7 @@ impl App {
             if sound.channels.len() == 2 { "Stereo" } else { "Mono" },
             seconds(len)
         );
-        let kind = if sound.vag.is_some() { "VAG" } else { "WAV" };
+        let kind = if self.model.from_vag() { "VAG" } else { "WAV" };
         let marks = Marks {
             loop_range: self.model.loop_range().ok().flatten().map(|(start, end)| start as usize..end as usize),
             loop_movable: sound.vag.is_none(),
@@ -463,6 +463,10 @@ impl App {
             if self.model.is_edited() {
                 let text = "The opened file is not changed. Export writes the edited sound.";
                 ui::field_message(ui, ui::Tone::Neutral, text);
+            }
+            if self.model.from_vag() && !self.model.is_vag() {
+                let text = "This VAG is encoded again from its decoded samples, which costs some quality. Undo all edits to get the file as it was.";
+                ui::field_message(ui, ui::Tone::Warning, text);
             }
         });
     }

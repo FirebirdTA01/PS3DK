@@ -537,6 +537,23 @@ fn an_edited_vag_is_encoded_again_and_undo_gives_the_file_back() {
 }
 
 #[test]
+fn trimming_a_whole_vag_leaves_it_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = encode_vag_channel(&tone(2800, 0.11), 22_050, "bell", Some((280, 2800))).unwrap();
+    let mut model = open(dir.path(), "a.vag", &file, Recorder::default());
+    model.selection = 0..28;
+    model.delete();
+    model.undo();
+    model.play(Mode::Encoded);
+    model.select_all();
+    model.trim();
+    assert!(model.is_vag() && !model.is_edited() && model.playing().is_some());
+    assert_eq!((model.undo_name(), model.redo_name()), (None, Some("Delete")));
+    assert_eq!(model.outputs().unwrap(), [dir.path().join("a.wav")]);
+    assert_eq!(model.loop_range(), Ok(Some((280, 2800))));
+}
+
+#[test]
 fn copied_samples_go_to_another_file() {
     let dir = tempfile::tempdir().unwrap();
     let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);

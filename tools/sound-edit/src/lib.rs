@@ -49,6 +49,8 @@ pub enum EditError {
     NothingLeft,
     /// The clip has another sample rate; it would play at the wrong pitch.
     OtherRate { clip: u32, sound: u32 },
+    /// The clip has no channel, or channels of different lengths.
+    BadClip,
     TooLong,
 }
 
@@ -58,6 +60,7 @@ impl fmt::Display for EditError {
             EditError::NothingSelected => write!(f, "nothing is selected"),
             EditError::NothingLeft => write!(f, "no samples would be left"),
             EditError::OtherRate { clip, sound } => write!(f, "the copied samples have {clip} Hz and the sound has {sound} Hz"),
+            EditError::BadClip => write!(f, "the channels of the copied samples do not fit together"),
             EditError::TooLong => write!(f, "the sound would be too long"),
         }
     }
@@ -88,6 +91,7 @@ pub struct Editor {
     undo: Vec<(&'static str, State)>,
     redo: Vec<(&'static str, State)>,
     limit: usize,
+    max_len: usize,
 }
 
 impl Editor {
@@ -95,12 +99,18 @@ impl Editor {
     /// When there is no channel or the channels differ in length.
     pub fn new(state: State) -> Editor {
         assert!(!state.channels.is_empty() && state.channels.iter().all(|c| c.len() == state.len()));
-        Editor { now: state, undo: Vec::new(), redo: Vec::new(), limit: UNDO_BYTES }
+        Editor { now: state, undo: Vec::new(), redo: Vec::new(), limit: UNDO_BYTES, max_len: MAX_LEN }
     }
 
     /// Keep fewer or more bytes of old states.
     pub fn with_undo_limit(mut self, bytes: usize) -> Editor {
         self.limit = bytes;
+        self
+    }
+
+    /// Allow fewer samples per channel than [`MAX_LEN`].
+    pub fn with_max_len(mut self, samples: usize) -> Editor {
+        self.max_len = samples.min(MAX_LEN);
         self
     }
 
@@ -172,9 +182,14 @@ impl Editor {
     /// goes to both sides of a stereo sound; stereo becomes the middle of both in
     /// a mono sound.
     pub fn paste(&mut self, clip: &Clip) -> Result<LoopChange, EditError> {
+        if clip.channels.is_empty() || clip.channels.iter().any(|c| c.len() != clip.channels[0].len()) {
+            return Err(EditError::BadClip);
+        }
         if clip.rate != self.now.rate {
             return Err(EditError::OtherRate { clip: clip.rate, sound: self.now.rate });
         }
+        // Before the clip is copied: it can be large.
+        self.check_len(self.now.selection.len(), clip.channels[0].len())?;
         let new = match (clip.channels.len(), self.now.channels.len()) {
             (a, b) if a == b => clip.channels.clone(),
             (1, b) => vec![clip.channels[0].clone(); b],
@@ -185,15 +200,17 @@ impl Editor {
 
     /// Put silence in the place of the selection, or at the cursor.
     pub fn insert_silence(&mut self, samples: usize) -> Result<LoopChange, EditError> {
-        if samples > MAX_LEN {
-            return Err(EditError::TooLong);
-        }
+        self.check_len(self.now.selection.len(), samples)?;
         self.replace("Insert silence", self.now.selection.clone(), vec![vec![0; samples]; self.now.channels.len()])
     }
 
-    /// Keep only the selection.
+    /// Keep only the selection.  With everything selected nothing changes, and
+    /// there is no step to undo.
     pub fn trim(&mut self) -> Result<LoopChange, EditError> {
         let part = self.selected()?;
+        if part == (0..self.now.len()) {
+            return Ok(LoopChange::Kept);
+        }
         let channels = self.now.channels.iter().map(|c| c[part.clone()].to_vec()).collect();
         let (loop_range, change) = match &self.now.loop_range {
             None => (None, LoopChange::Kept),
@@ -212,6 +229,16 @@ impl Editor {
         Ok(change)
     }
 
+    /// Whether the sound can have `added` samples in the place of `removed` ones.
+    /// Ask before the new samples are made.
+    fn check_len(&self, removed: usize, added: usize) -> Result<(), EditError> {
+        match (self.now.len() - removed).checked_add(added) {
+            Some(0) => Err(EditError::NothingLeft),
+            Some(len) if len <= self.max_len => Ok(()),
+            _ => Err(EditError::TooLong),
+        }
+    }
+
     fn selected(&self) -> Result<Range<usize>, EditError> {
         Some(self.now.selection.clone()).filter(|s| !s.is_empty()).ok_or(EditError::NothingSelected)
     }
@@ -224,13 +251,7 @@ impl Editor {
     /// Put `new`, one list per channel, in the place of `part` and select it.
     fn replace(&mut self, name: &'static str, part: Range<usize>, new: Vec<Vec<i16>>) -> Result<LoopChange, EditError> {
         let added = new[0].len();
-        let len = self.now.len() - part.len() + added;
-        if len == 0 {
-            return Err(EditError::NothingLeft);
-        }
-        if len > MAX_LEN {
-            return Err(EditError::TooLong);
-        }
+        self.check_len(part.len(), added)?;
         let channels = self.now.channels.iter().zip(&new).map(|(old, new)| [&old[..part.start], new, &old[part.end..]].concat()).collect();
         let (loop_range, change) = moved_loop(self.now.loop_range.as_ref(), &part, added);
         let selection = part.start..part.start + added;
