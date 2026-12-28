@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, ViewportCommand, ViewportEvent, ViewportId};
 use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
 use vag_gui::gui::App;
-use vag_gui::model::{Level, Model};
+use vag_gui::model::{Format, Level, Model};
 use vagconv::{decode_vag, encode_vag_channel, vag_info, write_wav};
 
 struct NoDevice;
@@ -626,7 +626,8 @@ fn an_edited_vag_warns_about_its_quality() {
     let mut w = Window::open(&path);
     // The badge, and the warning.
     let seen = |w: &Window| {
-        let badge = |text: &str| w.texts.iter().any(|(t, _)| t == text);
+        // Above the edit buttons: the export has buttons with the same texts.
+        let badge = |text: &str| w.texts.iter().any(|(t, at)| t == text && at.top() < w.at("Cut").y);
         (badge("VAG"), badge("WAV"), w.sees("almost no quality is lost"))
     };
     assert_eq!(seen(&w), (true, false, false));
@@ -1068,4 +1069,54 @@ fn typing_the_proposal_makes_the_name_automatic() {
     w.key(Key::Enter, Modifiers::NONE);
     w.app.model.undo();
     assert_eq!(w.app.model.stem(), "bell");
+}
+
+#[test]
+fn the_format_is_chosen_in_the_export_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    assert!(w.sees("bell_L.vag") && w.sees("Name in the file"));
+    w.app.model.loop_on = true;
+    w.frame(vec![]);
+    assert!(!w.sees("The loop is not written into a WAV") && w.sees("samples behind the end are not written"));
+    // The badge of the sound has the same text, further up.
+    let format = |w: &mut Window, name: &str| {
+        let pos = w.texts.iter().filter(|(t, _)| t == name).map(|t| t.1.center()).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        w.click(pos);
+    };
+    format(&mut w, "WAV");
+    w.frame(vec![]);
+    assert!(w.sees("bell_edited.wav") && !w.sees("bell_L.vag") && !w.sees("Name in the file"));
+    assert!(w.sees("The loop is not written into a WAV") && !w.sees("samples behind the end are not written"));
+    w.press("Export");
+    assert!(dir.path().join("bell_edited.wav").exists());
+    format(&mut w, "VAG");
+    w.frame(vec![]);
+    assert!(w.sees("bell_L.vag") && w.sees("bell_R.vag"));
+}
+
+#[test]
+fn a_wav_has_no_warning_about_quality() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    let seen = |w: &mut Window, format| {
+        w.app.model.set_format(format);
+        w.frame(vec![]);
+        w.frame(vec![]);
+        (w.sees("almost no quality is lost"), w.sees("compressed a second time"))
+    };
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(seen(&mut w, Format::Wav), (false, false));
+    assert_eq!(seen(&mut w, Format::Vag), (true, false));
+    w.app.model.set_whole_blocks(false);
+    w.app.model.selection = 0..5;
+    assert!(w.app.model.copy());
+    w.app.model.selection = 100..100;
+    w.app.model.paste();
+    // The status says the same for both, also when the format is chosen afterwards.
+    for (format, warned) in [(Format::Vag, true), (Format::Wav, false), (Format::Vag, true)] {
+        assert_eq!(seen(&mut w, format), (false, warned));
+        assert_eq!(w.app.model.status.1, "Pasted 5 samples");
+    }
 }

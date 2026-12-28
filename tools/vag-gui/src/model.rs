@@ -1,5 +1,6 @@
 //! Everything the window can do, without the window.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use ps3dk_ui::wave::{snap, LoopEdge, Play};
 use sound_edit::{Clip, EditError, Editor, LoopChange, Piece, State, MAX_LEN};
 
 use crate::audio::{Output, Playing, Source};
-use crate::export::{existing, output_paths, write_files, Existing};
+use crate::export::{check_wav, existing, output_paths, write_files, Existing};
 use crate::sound::{check_loop, check_name, encode, last_loop_end, LoopError, Sound, Vag};
 
 const BLOCK: u64 = SIZE as u64;
@@ -103,10 +104,21 @@ fn is_opened_end(pieces: &[Piece], place: usize, len: usize, opened: usize) -> b
 #[derive(Clone)]
 struct Compared {
     samples: Samples,
+    /// The last WAV holds all of them.
+    in_wav: bool,
     /// The export begins with them.
     begins: bool,
     /// Behind that they are not the untouched end of the opened file.
     rest: bool,
+}
+
+/// The kind of file that an export writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// One channel in a file, with the loop, and only up to its end.
+    Vag,
+    /// All samples as they are, without a loop.
+    Wav,
 }
 
 struct Preview {
@@ -129,6 +141,8 @@ pub struct Model {
     stem: String,
     /// `stem` is the user's, not the proposal.
     stem_typed: bool,
+    /// What the user has chosen for this file.
+    format: Option<Format>,
     pub status: (Level, String),
     /// The existing files that an export would replace; the window asks.
     pub confirm: Option<Vec<Existing>>,
@@ -143,7 +157,10 @@ pub struct Model {
     editor: Option<Editor>,
     /// The samples as they were opened, and the VAG file that holds them.
     original: Option<(Samples, Option<Vag>)>,
+    /// The last export as VAG.
     exported: Option<Exported>,
+    /// The samples and the rate of the last export as WAV.
+    wav: Option<(Samples, u32)>,
     compared: RefCell<Option<Compared>>,
     clip: Option<Clip>,
     output: Box<dyn Output>,
@@ -166,6 +183,7 @@ impl Model {
             folder: PathBuf::new(),
             stem: String::new(),
             stem_typed: false,
+            format: None,
             status: (Level::Info, "Open a WAV or VAG file".into()),
             confirm: None,
             export_errors: Vec::new(),
@@ -175,6 +193,7 @@ impl Model {
             editor: None,
             original: None,
             exported: None,
+            wav: None,
             compared: RefCell::new(None),
             clip: None,
             output,
@@ -200,6 +219,7 @@ impl Model {
         self.confirm = None;
         self.stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         self.stem_typed = false;
+        self.format = None;
         self.folder = path.parent().map(Path::to_owned).unwrap_or_default();
         let range = match &sound.vag {
             Some(vag) => vag.loop_range,
@@ -218,6 +238,7 @@ impl Model {
         self.opened += 1;
         self.original = Some((sound.channels.clone(), sound.vag.clone()));
         self.exported = None;
+        self.wav = None;
         self.compared = RefCell::new(None);
         self.whole_blocks = true;
         self.editor = Some(Editor::new(State::new(sound.channels.clone(), sound.rate, range.map(samples))));
@@ -228,6 +249,17 @@ impl Model {
 
     pub fn set_folder(&mut self, folder: PathBuf) {
         self.folder = folder;
+        self.propose_name();
+    }
+
+    /// The kind of file that is written: a WAV from an opened VAG, else a VAG,
+    /// until the user chooses.
+    pub fn format(&self) -> Format {
+        self.format.unwrap_or(if self.is_vag() { Format::Wav } else { Format::Vag })
+    }
+
+    pub fn set_format(&mut self, format: Format) {
+        self.format = Some(format);
         self.propose_name();
     }
 
@@ -283,7 +315,7 @@ impl Model {
     /// Move an end of the loop to the block border next to `to`.  The loop keeps
     /// at least one block.
     pub fn move_loop(&mut self, edge: LoopEdge, to: usize) {
-        let (Ok(Some((start, end))), false) = (self.loop_range(), self.is_vag()) else { return };
+        let Ok(Some((start, end))) = self.loop_range() else { return };
         let last = last_loop_end(self.sound.as_ref().map_or(0, Sound::len));
         let to = (to as u64 + BLOCK / 2) / BLOCK * BLOCK;
         match edge {
@@ -398,20 +430,22 @@ impl Model {
     /// with an edit is not named.
     pub fn unsaved(&self) -> Option<&'static str> {
         let (sound, editor, (original, vag)) = (self.sound.as_ref()?, self.editor.as_ref()?, self.original.as_ref()?);
-        // The loop of a VAG file cannot be changed before its samples are.
-        if sound.vag.is_some() {
-            return None;
-        }
         // What is typed and is no loop counts as a change.
         let range = self.typed_loop().ok();
         let opened = vag.as_ref().and_then(|vag| vag.loop_range).map(samples);
-        if Arc::ptr_eq(&sound.channels, original) && range == Some(opened) {
+        if Arc::ptr_eq(&sound.channels, original) && range.as_ref() == Some(&opened) {
             return None;
         }
-        let Compared { begins, rest, .. } = self.compare(sound, original, &editor.state().pieces);
+        let Compared { in_wav, begins, rest, .. } = self.compare(sound, original, &editor.state().pieces);
         let exported = self.exported.as_ref().filter(|_| begins);
-        let looped = range.as_ref() != Some(exported.map_or(&editor.state().saved_loop, |e| &e.loop_range));
-        let edits = !Arc::ptr_eq(&sound.channels, original) && exported.is_none();
+        // No work of the user: the loop of the opened file or of the last VAG, as it is
+        // in that file or as the edits have moved it.
+        let state = editor.state();
+        let last = self.exported.as_ref().map(|e| &e.loop_range);
+        let known = [Some(&opened), Some(&state.opened_loop), last, last.and(Some(&state.saved_loop))];
+        let looped = range.is_none() || !known.contains(&range.as_ref());
+        let rest = rest && !in_wav;
+        let edits = !Arc::ptr_eq(&sound.channels, original) && exported.is_none() && !in_wav;
         match (edits, rest, looped) {
             (true, _, true) => Some("the edits and the loop"),
             (true, _, false) => Some("the edits"),
@@ -433,7 +467,8 @@ impl Model {
             let (end, len) = (e.written(), sound.len());
             len > end && !(is_opened_end(pieces, end, len, original[0].len()) && first_opened(pieces, end) == e.next)
         });
-        last.insert(Compared { samples: sound.channels.clone(), begins: exported.is_some(), rest }).clone()
+        let in_wav = self.wav.as_ref().is_some_and(|(samples, rate)| *rate == sound.rate && *samples == sound.channels);
+        last.insert(Compared { samples: sound.channels.clone(), in_wav, begins: exported.is_some(), rest }).clone()
     }
 
     pub fn has_clip(&self) -> bool {
@@ -475,16 +510,9 @@ impl Model {
 
     pub fn paste(&mut self) {
         let Some(clip) = self.clip.take() else { return self.fail("nothing was copied yet".into()) };
-        let vag = self.from_vag();
         self.edit(|editor| {
-            let (count, old) = (clip.channels[0].len(), editor.state().selection.clone());
             let change = editor.paste(&clip)?;
-            let mut done = format!("Pasted {count} samples");
-            if vag && count.abs_diff(old.len()) % SIZE != 0 && editor.state().shifted_from(SIZE, old.start + count) {
-                let what = if count % SIZE != 0 { "That is" } else { "The length has changed by" };
-                done += &format!(". {what} no whole number of blocks ({SIZE} samples), so the sound after it is compressed again");
-            }
-            Ok((done, change))
+            Ok((format!("Pasted {} samples", clip.channels[0].len()), change))
         });
         self.clip = Some(clip);
     }
@@ -564,7 +592,7 @@ impl Model {
         self.sound.as_ref().is_some_and(|s| s.vag.is_some())
     }
 
-    /// The files that an export writes: VAG files from a WAV, a WAV from a VAG.
+    /// The files that an export writes.
     pub fn outputs(&self) -> Result<Vec<PathBuf>, String> {
         let paths = self.paths(&self.stem)?;
         match self.opened_file(&paths) {
@@ -575,8 +603,11 @@ impl Model {
 
     fn paths(&self, stem: &str) -> Result<Vec<PathBuf>, String> {
         let sound = self.sound.as_ref().ok_or("no sound is open")?;
-        let extension = if sound.vag.is_some() { "wav" } else { "vag" };
-        output_paths(&self.folder, stem, extension, sound.channels.len())
+        let (extension, files) = match self.format() {
+            Format::Vag => ("vag", sound.channels.len()),
+            Format::Wav => ("wav", 1),
+        };
+        output_paths(&self.folder, stem, extension, files)
     }
 
     /// The path that is the opened file.
@@ -589,6 +620,14 @@ impl Model {
         check_name(&self.name)?;
         let range = self.loop_range().map_err(|e| format!("loop: {}", e.message))?;
         Ok((self.name.clone(), range))
+    }
+
+    /// The key for listening.  The header name cannot be heard, so a wrong one does
+    /// not matter; a valid one lets the export use the same encoded sound.
+    fn preview_key(&self) -> Result<Key, String> {
+        let name = if check_name(&self.name).is_ok() { self.name.clone() } else { String::new() };
+        let range = self.loop_range().map_err(|e| format!("loop: {}", e.message))?;
+        Ok((name, range))
     }
 
     pub fn play(&mut self, mode: Mode) {
@@ -611,11 +650,12 @@ impl Model {
             let source = Source::pcm_part(sound.channels.clone(), part);
             return self.start(mode, source, None);
         }
-        if let Some(vag) = &sound.vag {
+        // With another loop it must be encoded: the loop is in the blocks.
+        if let Some(vag) = sound.vag.as_ref().filter(|vag| self.loop_range() == Ok(vag.loop_range)) {
             let (files, range) = (vec![vag.bytes.clone()], vag.loop_range);
             return self.play_encoded(mode, &files, range);
         }
-        match self.key() {
+        match self.preview_key() {
             Ok(key) => self.encode_then(key, Then::Play(mode)),
             Err(e) => self.fail(e),
         }
@@ -686,8 +726,12 @@ impl Model {
         if self.is_exporting() {
             return Some("an export is running".into());
         }
-        let key = if self.is_vag() { Ok(()) } else { self.key().map(drop) };
-        self.outputs().map(drop).and(key).err()
+        let settings = match (self.format(), &self.sound) {
+            // Before its bytes are put together: they can need as much memory again.
+            (Format::Wav, Some(sound)) => check_wav(sound.len() as u64, sound.channels.len() as u64, sound.rate),
+            _ => self.key().map(drop),
+        };
+        self.outputs().map(drop).and(settings).err()
     }
 
     /// Export, or ask first when a file is in the way.
@@ -726,13 +770,21 @@ impl Model {
 
     fn export_to(&mut self, paths: Vec<PathBuf>, replace: Vec<Existing>) {
         let Some(sound) = &self.sound else { return };
-        if sound.vag.is_some() {
-            let wav = vagconv::write_wav(&sound.channels[0], 1, sound.rate).map_err(|e| e.to_string());
-            return match wav {
+        if self.format() == Format::Wav {
+            let (channels, rate) = (sound.channels.clone(), sound.rate);
+            // Mono is written as it is; a long sound needs no second copy.
+            let samples = match &channels[..] {
+                [mono] => Cow::Borrowed(&mono[..]),
+                sides => Cow::Owned((0..sound.len()).flat_map(|i| sides.iter().map(move |side| side[i])).collect()),
+            };
+            return match vagconv::write_wav(&samples, channels.len() as u16, rate) {
                 Ok(wav) => {
-                    self.write(paths, vec![wav], replace);
+                    if self.write(paths, vec![wav], replace) {
+                        self.wav = Some((channels, rate));
+                        self.compared = RefCell::new(None);
+                    }
                 }
-                Err(e) => self.fail_export(e),
+                Err(e) => self.fail_export(e.to_string()),
             };
         }
         match self.key() {

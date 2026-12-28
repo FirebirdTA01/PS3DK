@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use ps3dk_ui::wave::LoopEdge;
 use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
 use vag_gui::audio::MAX_RATE;
-use vag_gui::export::{existing, output_paths, write_files, write_files_with, write_synced};
-use vag_gui::model::{Level, Mode, Model};
+use vag_gui::export::{check_wav, existing, output_paths, write_files, write_files_with, write_synced};
+use vag_gui::model::{Format, Level, Mode, Model};
 use vag_gui::sound::{check_loop, check_name, LoopField, Sound};
 use vagconv::{decode_vag, encode_vag_channel, vag_info, write_wav, VagPlayer};
 
@@ -332,11 +332,11 @@ fn a_dragged_loop_end_goes_to_the_next_block() {
     longer.loop_on = true;
     longer.move_loop(LoopEdge::End, 2820);
     assert_eq!(longer.loop_range().unwrap(), Some((0, 2800)));
-    // The loop of a VAG file belongs to the file.
+    // The loop of an unedited VAG file moves too.
     let file = encode_vag_channel(&tone(2810, 0.11), 22_050, "", Some((280, 2800))).unwrap();
     let mut model = open(dir.path(), "b.vag", &file, NoDevice);
     model.move_loop(LoopEdge::Start, 0);
-    assert_eq!(model.loop_range().unwrap(), Some((280, 2800)));
+    assert_eq!(model.loop_range().unwrap(), Some((0, 2800)));
 }
 
 #[test]
@@ -1307,7 +1307,7 @@ fn a_whole_block_cut_keeps_a_loud_high_sine() {
 }
 
 #[test]
-fn a_paste_that_shifts_the_blocks_is_named_and_not_changed() {
+fn a_paste_that_shifts_the_blocks_is_not_changed() {
     let dir = tempfile::tempdir().unwrap();
     let mut model = open_vag(dir.path(), &tone(2800, 0.11), None);
     let paste = |model: &mut Model, count: usize, to: std::ops::Range<usize>| {
@@ -1318,8 +1318,8 @@ fn a_paste_that_shifts_the_blocks_is_named_and_not_changed() {
         (model.status.1.clone(), model.is_shifted())
     };
     let old = model.sound.as_ref().unwrap().channels[0].clone();
-    let text = ". That is no whole number of blocks (28 samples), so the sound after it is compressed again";
-    assert_eq!(paste(&mut model, 275, 560..560), (format!("Pasted 275 samples{text}"), true));
+    // The window warns; the status only counts, whatever the export writes.
+    assert_eq!(paste(&mut model, 275, 560..560), ("Pasted 275 samples".into(), true));
     let new = &model.sound.as_ref().unwrap().channels[0];
     assert!(new.len() == 3075 && new[..560] == old[..560] && new[560..835] == old[..275] && new[835..] == old[560..]);
     assert_eq!(model.selection, 560..835, "what was pasted, also with whole blocks");
@@ -1337,8 +1337,7 @@ fn a_paste_that_shifts_the_blocks_is_named_and_not_changed() {
     model.undo();
     assert_eq!(paste(&mut model, 275, 2800..2800), ("Pasted 275 samples".into(), false), "nothing follows");
     model.undo();
-    let text = "Pasted 28 samples. The length has changed by no whole number of blocks (28 samples), so the sound after it is compressed again";
-    assert_eq!(paste(&mut model, 28, 560..570), (text.into(), true));
+    assert_eq!(paste(&mut model, 28, 560..570), ("Pasted 28 samples".into(), true));
     let end = model.sound.as_ref().unwrap().len();
     assert_eq!(paste(&mut model, 275, end..end), ("Pasted 275 samples".into(), true), "it was so before");
     model.undo();
@@ -1485,21 +1484,6 @@ fn the_end_behind_an_exported_loop_is_known_exactly() {
 }
 
 #[test]
-fn a_paste_is_named_only_when_it_shifts_what_follows() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut model = open_vag(dir.path(), &tone(2800, 0.11), None);
-    model.set_whole_blocks(false);
-    model.selection = 0..1;
-    assert!(model.copy());
-    model.selection = 28..29;
-    model.delete();
-    // From 560 on everything is at its old place again.
-    model.selection = 559..559;
-    model.paste();
-    assert_eq!((model.status.1.as_str(), model.is_shifted()), ("Pasted 1 samples", true));
-}
-
-#[test]
 fn an_edited_vag_is_exported_without_typing_a_name() {
     let dir = tempfile::tempdir().unwrap();
     let file = encode_vag_channel(&tone(2800, 0.11), 22_050, "bell", None).unwrap();
@@ -1611,4 +1595,280 @@ fn a_typed_name_never_changes_by_itself() {
     model.selection = 0..28;
     model.delete();
     assert_eq!(model.stem(), "a_edited");
+}
+
+#[test]
+fn a_wav_holds_all_samples() {
+    let dir = tempfile::tempdir().unwrap();
+    for channels in [1, 2] {
+        let mut model = open(dir.path(), "a.wav", &wav(channels), NoDevice);
+        (model.loop_on, model.loop_start, model.loop_end) = (true, "28".into(), "1400".into());
+        model.set_format(Format::Wav);
+        assert_eq!(model.outputs(), Ok(vec![dir.path().join("a_edited.wav")]), "one file, not the opened one");
+        model.selection = 0..5;
+        model.delete();
+        // A loop that is on no blocks does not matter to a WAV.
+        assert!(model.loop_range().is_err());
+        model.set_stem(format!("out{channels}"));
+        assert_eq!(model.export_blocked(), None);
+        model.export();
+        let sound = model.sound.as_ref().unwrap();
+        let written = Sound::open(&dir.path().join(format!("out{channels}.wav"))).unwrap();
+        assert_eq!((written.channels.len(), written.rate), (usize::from(channels), sound.rate));
+        assert_eq!(written.channels, sound.channels);
+    }
+}
+
+#[test]
+fn a_wav_saves_what_is_behind_the_loop_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(2), NoDevice);
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "28".into(), "1400".into());
+    let len = model.sound.as_ref().unwrap().len();
+    model.selection = 2000..2100;
+    model.delete();
+    model.set_stem("b".into());
+    model.export();
+    wait(&mut model);
+    assert_eq!(model.unsaved(), Some("the sound behind the loop end, which was not exported"));
+    model.set_format(Format::Wav);
+    model.export();
+    assert_eq!((model.sound.as_ref().unwrap().len(), model.unsaved()), (len - 100, None));
+    let written = Sound::open(&dir.path().join("b.wav")).unwrap();
+    assert_eq!(written.channels, model.sound.as_ref().unwrap().channels);
+    // The loop is only in the VAG.
+    model.loop_end = "1428".into();
+    assert_eq!(model.unsaved(), Some("the loop"));
+    model.loop_end = "1400".into();
+    // Another edit is in neither, and undo leads back to both.
+    model.selection = 2000..2028;
+    model.delete();
+    assert_eq!(model.unsaved(), Some("the sound behind the loop end, which was not exported"));
+    model.undo();
+    assert_eq!(model.unsaved(), None);
+}
+
+#[test]
+fn a_wav_alone_does_not_save_a_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    model.selection = 0..28;
+    model.delete();
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "28".into(), "1400".into());
+    model.set_format(Format::Wav);
+    assert_eq!(model.unsaved(), Some("the edits and the loop"));
+    model.export();
+    assert_eq!(model.unsaved(), Some("the loop"));
+    model.loop_on = false;
+    assert_eq!(model.unsaved(), None);
+    // A failed export saves nothing.
+    model.selection = 0..28;
+    model.delete();
+    model.set_folder(dir.path().join("none"));
+    model.export();
+    assert!(!model.export_errors.is_empty());
+    assert_eq!(model.unsaved(), Some("the edits"));
+}
+
+#[test]
+fn a_new_loop_for_a_vag_costs_no_quality() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = encode_vag_channel(&tone(2800, 0.11), 22_050, "bell", None).unwrap();
+    let mut model = open(dir.path(), "a.vag", &file, NoDevice);
+    assert_eq!((model.format(), model.stem()), (Format::Wav, "a"));
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "280".into(), "1400".into());
+    assert_eq!(model.unsaved(), Some("the loop"));
+    model.set_format(Format::Vag);
+    assert_eq!(model.stem(), "a_edited", "never over the opened file");
+    model.export();
+    wait(&mut model);
+    assert_eq!(model.unsaved(), None);
+    let new = fs::read(dir.path().join("a_edited.vag")).unwrap();
+    assert_eq!(vag_info(&new).unwrap().loop_range, Some((280, 1400)));
+    let (old, new) = (decode_vag(&file).unwrap().0, decode_vag(&new).unwrap().0);
+    assert_eq!(new, old[..1400]);
+    assert_eq!(fs::read(dir.path().join("a.vag")).unwrap(), file);
+    // The next file starts with the proposal again.
+    model.open(&dir.path().join("a_edited.vag"));
+    assert_eq!((model.format(), model.unsaved()), (Format::Wav, None));
+}
+
+#[test]
+fn the_loop_of_an_unedited_vag_can_be_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = encode_vag_channel(&tone(2800, 0.11), 22_050, "bell", Some((280, 2800))).unwrap();
+    let mut model = open(dir.path(), "a.vag", &file, NoDevice);
+    assert_eq!(model.unsaved(), None, "the loop of the file");
+    model.move_loop(LoopEdge::End, 1400);
+    assert_eq!((model.loop_range(), model.unsaved()), (Ok(Some((280, 1400))), Some("the loop")));
+    assert!(model.is_vag() && !model.is_edited());
+    model.loop_end = "2800".into();
+    assert_eq!(model.unsaved(), None, "set back");
+    model.loop_on = false;
+    assert_eq!(model.unsaved(), Some("the loop"));
+    model.loop_on = true;
+    assert_eq!(model.unsaved(), None);
+}
+
+#[test]
+fn a_vag_with_a_new_loop_is_played_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = encode_vag_channel(&tone(2800, 0.11), 22_050, "bell", Some((280, 2800))).unwrap();
+    let mut model = open(dir.path(), "a.vag", &file, Recorder::default());
+    model.play(Mode::Encoded);
+    assert!(!model.is_busy(), "the file itself");
+    assert!(model.status.1.contains("loop 280 to 2800"), "{}", model.status.1);
+    model.loop_end = "1400".into();
+    model.play(Mode::Encoded);
+    wait(&mut model);
+    assert!(model.status.1.contains("loop 280 to 1400"), "{}", model.status.1);
+}
+
+#[test]
+fn a_wav_has_a_largest_size() {
+    // 36 bytes and the samples in 32 bits.
+    for (channels, most) in [(1, 2_147_483_629), (2, 1_073_741_814)] {
+        assert_eq!(check_wav(most, channels, 48_000), Ok(()));
+        assert!(check_wav(most + 1, channels, 48_000).unwrap_err().contains("at most 4 GB"));
+    }
+    assert_eq!(check_wav(sound_edit::MAX_LEN as u64, 2, 48_000), Ok(()), "every edited sound fits");
+    assert!(check_wav(u64::MAX, 2, 48_000).is_err());
+    // The export asks for it before it does anything.
+    let dir = tempfile::tempdir().unwrap();
+    let file = encode_vag_channel(&tone(280, 0.11), 0x8000_0000, "", None).unwrap();
+    let mut model = open(dir.path(), "a.vag", &file, NoDevice);
+    assert!(model.export_blocked().unwrap().contains("cannot have the sample rate 2147483648 Hz"));
+    model.export();
+    assert!(model.export_errors.is_empty() && names(dir.path()) == ["a.vag"]);
+    model.set_format(Format::Vag);
+    assert_eq!(model.export_blocked(), None);
+}
+
+#[test]
+fn the_format_and_the_proposed_name_go_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = encode_vag_channel(&tone(2800, 0.11), 22_050, "bell", None).unwrap();
+    let mut model = open(dir.path(), "a.vag", &file, NoDevice);
+    for _ in 0..2 {
+        assert_eq!(model.outputs(), Ok(vec![dir.path().join("a.wav")]));
+        model.set_format(Format::Vag);
+        assert_eq!(model.outputs(), Ok(vec![dir.path().join("a_edited.vag")]));
+        model.set_format(Format::Wav);
+    }
+    model.set_stem("mine".into());
+    for format in [Format::Vag, Format::Wav] {
+        model.set_format(format);
+        assert_eq!((model.stem(), model.export_blocked()), ("mine", None));
+    }
+}
+
+#[test]
+fn a_wrong_header_name_can_be_heard() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = encode_vag_channel(&tone(2800, 0.11), 22_050, "bell", None).unwrap();
+    for (name, bytes) in [("a.wav", wav(1)), ("b.vag", file)] {
+        let mut model = open(dir.path(), name, &bytes, Recorder::default());
+        (model.loop_on, model.loop_start, model.loop_end) = (true, "280".into(), "1400".into());
+        model.name = "seventeen letters".into();
+        for (format, mode) in [(Format::Vag, Mode::Encoded), (Format::Wav, Mode::Loop)] {
+            model.set_format(format);
+            model.play(mode);
+            wait(&mut model);
+            assert!(model.playing().is_some_and(|(playing, _)| playing == mode), "{}", model.status.1);
+            assert!(model.status.1.contains("loop 280 to 1400"), "{}", model.status.1);
+        }
+        model.set_format(Format::Vag);
+        assert!(model.export_blocked().unwrap().contains("the header holds 16"));
+        // A wrong loop can still not be played.
+        model.loop_start = "5".into();
+        model.play(Mode::Encoded);
+        assert!(model.playing().is_none() && model.status.1.starts_with("loop: 5 is not a multiple"), "{}", model.status.1);
+    }
+}
+
+#[test]
+fn the_loop_of_the_opened_file_is_safe_after_an_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    // Silence for silence leaves the loop; a deletion moves it.
+    for (cut, own) in [(false, "280"), (true, "252")] {
+        let mut model = open_vag(dir.path(), &tone(2800, 0.11), Some((280, 2800)));
+        (model.selection, model.silence) = (0..28, 28);
+        if cut {
+            model.delete();
+        } else {
+            model.insert_silence();
+        }
+        assert_eq!((model.loop_start.as_str(), model.unsaved()), (own, Some("the edits")));
+        model.loop_start = "308".into();
+        assert_eq!(model.unsaved(), Some("the edits and the loop"));
+        exported(dir.path(), &mut model);
+        assert_eq!(model.unsaved(), None);
+        // Back to the loop of the opened file, and the samples in a WAV.
+        model.loop_start = own.into();
+        model.set_format(Format::Wav);
+        model.set_stem(format!("c{own}"));
+        model.export();
+        assert_eq!(model.unsaved(), None, "{own}");
+        model.loop_start = "308".into();
+        assert_eq!(model.unsaved(), None, "the loop of the VAG");
+        model.loop_start = "336".into();
+        assert_eq!(model.unsaved(), Some("the loop"), "in no file");
+        model.loop_on = false;
+        assert_eq!(model.unsaved(), Some("the loop"), "both files have one");
+    }
+}
+
+#[test]
+fn a_loop_that_moved_after_an_export_is_safe() {
+    let dir = tempfile::tempdir().unwrap();
+    // Silence in front of silence: the sound still begins like the exported VAG.
+    for (name, samples) in [("a.wav", vec![0; 2800]), ("b.wav", tone(2800, 0.11))] {
+        let mut model = open(dir.path(), name, &write_wav(&samples, 1, 22_050).unwrap(), NoDevice);
+        let lost = |model: &mut Model, start: &str| {
+            model.loop_start = start.into();
+            model.unsaved()
+        };
+        (model.loop_on, model.loop_start, model.loop_end) = (true, "280".into(), "1400".into());
+        model.export();
+        wait(&mut model);
+        assert_eq!(model.unsaved(), None);
+        (model.selection, model.silence) = (0..0, 28);
+        model.insert_silence();
+        assert_eq!(model.loop_range(), Ok(Some((308, 1428))));
+        model.set_format(Format::Wav);
+        model.set_stem(format!("{name} saved"));
+        model.export();
+        assert_eq!(model.unsaved(), None, "{name}: moved");
+        assert_eq!(lost(&mut model, "336"), Some("the loop"), "{name}: a third loop");
+        (model.loop_start, model.loop_end) = ("280".into(), "1400".into());
+        assert_eq!(model.unsaved(), None, "{name}: as it is in the VAG");
+        (model.loop_start, model.loop_end) = ("308".into(), "1428".into());
+        model.undo();
+        assert_eq!((model.loop_range(), model.unsaved()), (Ok(Some((280, 1400))), None), "{name}: undone");
+        assert_eq!(lost(&mut model, "336"), Some("the loop"), "{name}");
+        model.loop_start = "280".into();
+        model.redo();
+        assert_eq!((model.loop_range(), model.unsaved()), (Ok(Some((308, 1428))), None), "{name}: done again");
+    }
+}
+
+#[test]
+fn no_export_is_no_vag_without_a_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), Some((280, 2800)));
+    for edited in [false, true] {
+        if edited {
+            model.loop_on = true;
+            model.selection = 0..28;
+            model.delete();
+            model.set_format(Format::Wav);
+            model.export();
+            assert_eq!(model.unsaved(), None);
+            // The start of the opened file and the moved end: the loop of neither.
+            (model.loop_start, model.loop_end) = ("280".into(), "2772".into());
+            assert_eq!(model.unsaved(), Some("the loop"));
+        }
+        model.loop_on = false;
+        assert_eq!(model.unsaved(), Some("the loop"), "edited: {edited}");
+    }
 }
