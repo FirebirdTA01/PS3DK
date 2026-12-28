@@ -73,11 +73,13 @@ impl Exported {
         self.loop_range.as_ref().map_or(self.samples[0].len(), |range| range.end)
     }
 
-    /// Whether the files hold `samples` up to the end of what was written.
+    /// Whether `samples` begin with all that was written.  When they are longer
+    /// than the sound was then, some were added since and are in no file.
     fn begins(&self, samples: &Samples, rate: u32) -> bool {
         let end = self.written();
+        let fits = |len: usize| len >= end && len <= self.samples[0].len();
         Arc::ptr_eq(&self.samples, samples)
-            || (self.rate == rate && self.samples.len() == samples.len() && self.samples.iter().zip(samples.iter()).all(|(a, b)| b.len() >= end && a[..end] == b[..end]))
+            || (self.rate == rate && self.samples.len() == samples.len() && self.samples.iter().zip(samples.iter()).all(|(a, b)| fits(b.len()) && a[..end] == b[..end]))
     }
 }
 
@@ -321,10 +323,8 @@ impl Model {
         let Compared { begins, rest, .. } = self.compare(sound, original);
         let exported = self.exported.as_ref().filter(|_| begins);
         let looped = range.as_ref() != Some(exported.map_or(&editor.state().saved_loop, |e| &e.loop_range));
-        // Without a loop everything was written, so a rest is a later edit.
-        let behind = rest && exported.is_some_and(|e| e.loop_range.is_some());
-        let edits = !Arc::ptr_eq(&sound.channels, original) && (exported.is_none() || (rest && !behind));
-        match (edits, behind, looped) {
+        let edits = !Arc::ptr_eq(&sound.channels, original) && exported.is_none();
+        match (edits, rest, looped) {
             (true, _, true) => Some("the edits and the loop"),
             (true, _, false) => Some("the edits"),
             (false, true, true) => Some("the loop, and the sound behind the exported loop end"),

@@ -703,6 +703,37 @@ fn samples_behind_the_loop_end_are_not_exported() {
 }
 
 #[test]
+fn a_copy_of_the_end_after_an_export_is_in_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut silent = tone(2800, 0.11);
+    silent[2700..].fill(0);
+    let sounds = [tone(2800, 0.11), silent, vec![0; 2800]];
+    for (n, loop_on) in (0..6).map(|i| (i, i % 2 == 1)) {
+        let bytes = write_wav(&sounds[n / 2], 1, 22_050).unwrap();
+        let mut model = open(dir.path(), &format!("{n}.wav"), &bytes, NoDevice);
+        (model.loop_on, model.loop_start, model.loop_end) = (loop_on, "28".into(), "2800".into());
+        model.export();
+        wait(&mut model);
+        assert!(model.status.1.starts_with("Wrote"), "{}", model.status.1);
+        assert_eq!(model.unsaved(), None);
+        // The new end is the end of the opened file, but no file is that long.
+        model.selection = 2772..2800;
+        assert!(model.copy());
+        for step in [Model::paste, Model::insert_silence] as [fn(&mut Model); 2] {
+            model.silence = 28;
+            model.selection = 2800..2800;
+            step(&mut model);
+            assert!(model.sound.as_ref().unwrap().len() == 2828 && model.unsaved() == Some("the edits"));
+            model.undo();
+            assert_eq!(model.unsaved(), None);
+            model.redo();
+            assert_eq!(model.unsaved(), Some("the edits"));
+            model.undo();
+        }
+    }
+}
+
+#[test]
 fn an_end_that_the_opened_file_has_is_not_lost() {
     let dir = tempfile::tempdir().unwrap();
     let mut model = looped(dir.path(), "280", "1400");
