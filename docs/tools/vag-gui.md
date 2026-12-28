@@ -28,8 +28,8 @@ Use **Open...**, Ctrl+O, or drop a file on the window.  The content decides what
 it is, not the name:
 
 - **WAV**: PCM 16-bit, one or two channels.  It is encoded to VAG.
-- **VAG**: played, and exported as a WAV file.  It is not encoded again, so its
-  loop and name can be read but not changed, until you [edit](#edit) its samples.
+- **VAG**: played, and exported as a WAV file, or as a new VAG with another loop or
+  name.  Its samples can be [edited](#edit) too.
 
 The first card shows the channels, the sample rate, the length and the waveform
 of each channel.  When a file cannot be opened, the message
@@ -37,9 +37,9 @@ is in the status bar and the open sound stays.
 
 Before another file is opened or the window closes, `vag-gui` asks when changes would
 be lost, and names them: the edits, the loop, or both.  It asks when the samples or a
-loop that you have set are neither in the opened file nor in the last export.  A
-VAG with a loop ends at the loop end: new sound behind it is not in the export, and
-the question says so.  It does not ask for a changed name, or for a loop that has
+loop that you have set are neither in the opened file nor in the last VAG or the last
+WAV that you exported.  A VAG with a loop ends at the loop end: new sound behind it
+is not in that file, and the question says so.  A WAV holds it, but no loop.  It does not ask for a changed name, or for a loop that has
 only moved with an edit.
 
 ## Look at the waveform and select
@@ -97,7 +97,7 @@ an end before the start, must be corrected or switched off before the next edit.
 
 An edited VAG is encoded again from its decoded samples.  How much quality that
 costs depends on the [blocks](#whole-blocks-of-a-vag); the window says which it is.
-Its loop and name can then be changed, and the export writes a VAG.  The export
+The export then proposes a VAG.  It
 has another file name, because the opened file is never written.  Undo back to the
 opened samples gives the file as it was.
 
@@ -126,7 +126,7 @@ themselves, and the window does not notice that.
 Switch on **The sound repeats** and type the start and the end in samples.  Both
 must be multiples of 28, one block, as for `vagconv encode --loop`.  A wrong value
 is never rounded: the field turns red, and the valid values beside it are offered
-as buttons.  Sound behind the loop end is not written, and the window says how
+as buttons.  Sound behind the loop end is not written into a VAG, and the window says how
 many samples that is.
 
 The ends can also be dragged in the waveform.  They then go to the nearest block, and
@@ -162,9 +162,19 @@ already playing; press the button again.
 
 **Export** or Ctrl+S.  The last card lists the files before they are written:
 
-- a mono WAV gives `NAME.vag`;
-- a stereo WAV gives `NAME_L.vag` and `NAME_R.vag`, with the same loop and name;
-- a VAG gives `NAME.wav`, one pass of the sound; an edited one gives `NAME.vag`.
+| Format | Files |
+|---|---|
+| VAG, mono | `NAME.vag` |
+| VAG, stereo | `NAME_L.vag` and `NAME_R.vag`, with the same loop and name |
+| WAV | `NAME.wav`, also for stereo |
+
+A **VAG** is encoded, has the loop, and ends at the loop end.  A **WAV** holds all samples
+as they are, also those behind the loop end, but not the loop; the window says so.
+To keep a sound for later work, export it as both.  VAG is proposed, except for an
+unedited VAG, where it is WAV.  Your choice stays until the next file is opened.
+
+To change only the loop or the name of a VAG, open it, set them and choose VAG.  Its
+samples then stay exactly the same up to the end of the new file.
 
 `NAME` is proposed from the opened file.  When the export would write over that file, it
 is `NAME_edited`.  A name that you type stays.  While **Export** is grey, a hint on

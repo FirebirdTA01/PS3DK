@@ -626,7 +626,8 @@ fn an_edited_vag_warns_about_its_quality() {
     let mut w = Window::open(&path);
     // The badge, and the warning.
     let seen = |w: &Window| {
-        let badge = |text: &str| w.texts.iter().any(|(t, _)| t == text);
+        // Above the edit buttons: the export has buttons with the same texts.
+        let badge = |text: &str| w.texts.iter().any(|(t, at)| t == text && at.top() < w.at("Cut").y);
         (badge("VAG"), badge("WAV"), w.sees("almost no quality is lost"))
     };
     assert_eq!(seen(&w), (true, false, false));
@@ -1068,4 +1069,28 @@ fn typing_the_proposal_makes_the_name_automatic() {
     w.key(Key::Enter, Modifiers::NONE);
     w.app.model.undo();
     assert_eq!(w.app.model.stem(), "bell");
+}
+
+#[test]
+fn the_format_is_chosen_in_the_export_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    assert!(w.sees("bell_L.vag") && w.sees("Name in the file"));
+    w.app.model.loop_on = true;
+    w.frame(vec![]);
+    assert!(!w.sees("The loop is not written into a WAV") && w.sees("samples behind the end are not written"));
+    // The badge of the sound has the same text, further up.
+    let format = |w: &mut Window, name: &str| {
+        let pos = w.texts.iter().filter(|(t, _)| t == name).map(|t| t.1.center()).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        w.click(pos);
+    };
+    format(&mut w, "WAV");
+    w.frame(vec![]);
+    assert!(w.sees("bell_edited.wav") && !w.sees("bell_L.vag") && !w.sees("Name in the file"));
+    assert!(w.sees("The loop is not written into a WAV") && !w.sees("samples behind the end are not written"));
+    w.press("Export");
+    assert!(dir.path().join("bell_edited.wav").exists());
+    format(&mut w, "VAG");
+    w.frame(vec![]);
+    assert!(w.sees("bell_L.vag") && w.sees("bell_R.vag"));
 }
