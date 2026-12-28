@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use egui::{pos2, vec2, Context, Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect};
-use ps3dk_ui::wave::{LoopEdge, Marks, Peaks, Play, Ruler, WaveView};
+use ps3dk_ui::wave::{snap, LoopEdge, Marks, Peaks, Play, Ruler, WaveView};
 
 fn noise(len: usize) -> Vec<i16> {
     let mut x = 1u32;
@@ -392,4 +392,34 @@ fn the_scroll_bar_goes_from_end_to_end() {
     // A click beside the bar goes there.
     w.click_at(pos2(600.0, w.thumb.center().y));
     assert!((w.view.shown().start + w.view.shown().end - 57_600.0).abs() < 100.0, "{:?}", w.view.shown());
+}
+
+#[test]
+fn a_step_moves_the_selection_and_not_the_loop() {
+    assert_eq!([0, 13, 14, 28, 41, 42].map(|n| snap(n, 28, 2800)), [0, 0, 28, 28, 28, 56]);
+    // The end can be reached, also when it is no multiple.
+    assert_eq!([2790, 2804, 2805, 2810, 9999].map(|n| snap(n, 28, 2810)), [2800, 2800, 2810, 2810, 2810]);
+    assert_eq!([0, 1].map(|step| snap(285, step, 2810)), [285, 285]);
+    let mut w = Window::new(10_000);
+    w.marks.step = 28;
+    w.click(300.0);
+    assert_eq!(w.selection, 2996..2996);
+    w.drag(200.0, 450.0);
+    assert_eq!(w.selection, 1988..4508);
+    w.drag(450.0, 200.0);
+    assert_eq!(w.selection, 1988..4508);
+    w.drag(450.0, 999.9);
+    assert_eq!(w.selection, 4508..10_000);
+    // The end that stays goes there as well.
+    w.modifiers = Modifiers::SHIFT;
+    w.selection = 1000..5000;
+    w.click(450.0);
+    assert_eq!(w.selection, 1008..4508);
+    w.selection = 1000..5000;
+    w.drag(480.0, 450.0);
+    assert_eq!(w.selection, 1008..4508);
+    w.modifiers = Modifiers::NONE;
+    (w.marks.loop_range, w.marks.loop_movable) = (Some(2000..6000), true);
+    w.drag(602.0, 705.0);
+    assert_eq!((w.moved, w.selection.clone()), (Some((LoopEdge::End, 7050)), 1008..4508));
 }

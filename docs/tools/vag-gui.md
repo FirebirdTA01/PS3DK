@@ -95,11 +95,31 @@ as below, and until you choose one the waveform shows no loop and the export is
 off.  Further edits are possible meanwhile.  Only a loop that makes no sense, such as
 an end before the start, must be corrected or switched off before the next edit.
 
-An edited VAG is encoded again from its decoded samples, which costs some quality;
-the window says so.
+An edited VAG is encoded again from its decoded samples.  How much quality that
+costs depends on the [blocks](#whole-blocks-of-a-vag); the window says which it is.
 Its loop and name can then be changed, and the export writes a VAG.  The file name must
 be another one, because the opened file is never written.  Undo back to the
 opened samples gives the file as it was.
+
+### Whole blocks of a VAG
+
+A VAG file holds blocks of 28 samples.  As long as the sound stays on them, encoding
+it again loses almost nothing: what is before an edit stays the same, and what is
+after it can change very slightly, mostly right behind the edit.  An edit that
+moves the sound off its blocks compresses everything after it a second time.
+
+So with an opened VAG the switch **Whole blocks** is on.  The selection and the
+cursor go to multiples of 28 samples, with the mouse and with numbers, and so does
+the length of **Insert silence**, which is then at least 28.  The end of the sound
+can always be selected.  Leave it on unless you need an exact place, and switch it off
+for that.  It is on again for the next VAG.  A WAV has no such switch, because its
+samples are encoded for the first time.  The loop ends keep their own rule.
+
+What you paste is never made longer or shorter.  When it moves the sound off its
+blocks, the status bar says so, and the window warns until the blocks are right
+again: after undo, or after another edit that puts the sound back on them.  Samples
+that were copied from a VAG with the switch off are compressed a second time
+themselves, and the window does not notice that.
 
 ## Set a loop
 

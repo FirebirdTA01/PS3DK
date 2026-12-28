@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, RichText};
 use ps3dk_ui as ui;
-use ps3dk_ui::wave::{Marks, Peaks, WaveView};
+use ps3dk_ui::wave::{snap, Marks, Peaks, WaveView};
 
 use crate::audio::Device;
 use crate::export::exists;
@@ -277,7 +277,11 @@ impl App {
                     self.model.insert_silence();
                 }
                 let most = sound_edit::MAX_LEN;
-                ui.add(egui::DragValue::new(&mut self.model.silence).range(1..=most).update_while_editing(false).suffix(" samples"));
+                let (step, mut count) = (self.model.step(), self.model.silence_len());
+                let field = egui::DragValue::new(&mut count).range(step..=most).speed(step as f64);
+                if ui.add(field.update_while_editing(false).suffix(" samples")).changed() {
+                    self.model.silence = count;
+                }
             });
         });
     }
@@ -414,11 +418,13 @@ impl App {
             seconds(len)
         );
         let kind = if self.model.from_vag() { "VAG" } else { "WAV" };
+        let step = self.model.step();
         let marks = Marks {
             loop_range: self.model.loop_range().ok().flatten().map(|(start, end)| start as usize..end as usize),
             loop_movable: sound.vag.is_none(),
             play: self.model.play_mark(),
             rate,
+            step,
         };
         let opened = self.model.opened;
         if self.wave.as_ref().is_none_or(|wave| wave.opened != opened || !wave.peaks.is_of(&sound.channels)) {
@@ -468,16 +474,18 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label("From");
                 let (mut start, mut end) = (selection.start, selection.end);
+                // The other end too: an undo can have brought back an uneven one.
+                let snapped = |start, end| snap(start, step, len)..snap(end, step, len);
                 // Only a finished number counts, not each digit on the way to it.
-                fn field(value: &mut usize, len: usize) -> egui::DragValue<'_> {
-                    egui::DragValue::new(value).range(0..=len).update_while_editing(false)
+                fn field(value: &mut usize, len: usize, step: usize) -> egui::DragValue<'_> {
+                    egui::DragValue::new(value).range(0..=len).speed(step as f64).update_while_editing(false)
                 }
-                if ui.add(field(&mut start, len)).changed() {
-                    *selection = start..end.max(start);
+                if ui.add(field(&mut start, len, step)).changed() {
+                    *selection = snapped(start, end.max(start));
                 }
                 ui.label("to");
-                if ui.add(field(&mut end, len)).changed() {
-                    *selection = start.min(end)..end;
+                if ui.add(field(&mut end, len, step)).changed() {
+                    *selection = snapped(start.min(end), end);
                 }
                 let text = match selection.len() {
                     0 => format!("cursor at {:.4} s", seconds(selection.start)),
@@ -501,13 +509,24 @@ impl App {
     fn edit_card(&mut self, ui: &mut egui::Ui) {
         ui::card(ui, |ui| {
             self.edit_row(ui);
+            if self.model.from_vag() {
+                let mut on = self.model.whole_blocks();
+                let hint = "Selections and silence go to multiples of 28 samples, one block of the VAG";
+                if ui::toggle_row(ui, &mut on, "Whole blocks", |_| {}).on_hover_text(hint).changed() {
+                    self.model.set_whole_blocks(on);
+                }
+            }
             if self.model.is_edited() {
                 let text = "The opened file is not changed. Export writes the edited sound.";
                 ui::field_message(ui, ui::Tone::Neutral, text);
             }
             if self.model.from_vag() && !self.model.is_vag() {
-                let text = "This VAG is encoded again from its decoded samples, which costs some quality. Open the file again to get it as it was.";
-                ui::field_message(ui, ui::Tone::Warning, text);
+                let (tone, text) = if self.model.is_shifted() {
+                    (ui::Tone::Warning, "An edit has moved the sound off the blocks of the VAG file. Everything after it is compressed a second time and loses some quality. Undo it, or open the file again to get it as it was.")
+                } else {
+                    (ui::Tone::Neutral, "Whole blocks: almost no quality is lost. The sound after an edit can change very slightly, mostly right behind it.")
+                };
+                ui::field_message(ui, tone, text);
             }
         });
     }

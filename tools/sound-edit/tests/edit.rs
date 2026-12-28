@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use sound_edit::{Clip, EditError, Editor, LoopChange, State, MAX_LEN};
+use sound_edit::{Clip, EditError, Editor, LoopChange, Piece, State, MAX_LEN};
 
 fn ramp(len: usize, channels: usize) -> Vec<Vec<i16>> {
     (0..channels).map(|c| (0..len).map(|i| (i + c * 10_000) as i16).collect()).collect()
@@ -252,4 +252,92 @@ fn the_opened_and_the_saved_loop_move_like_the_loop() {
     assert_eq!((same(&e), e.state().loop_range.clone()), ((false, false), Some(10..40)));
     e.redo();
     assert_eq!(same(&e), (false, true));
+}
+
+#[test]
+fn the_pieces_are_the_samples_of_the_opened_sound() {
+    let mut e = Editor::new(State::new(Arc::new(vec![(1..=5000).collect()]), 44_100, None));
+    let mut x = 1u32;
+    let mut random = |below: usize| {
+        x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (x >> 16) as usize % below
+    };
+    for n in 0..300 {
+        let (a, b) = (random(e.state().len() + 1), random(60));
+        e.select(a..a + b);
+        // What cannot be done changes nothing.
+        let _ = match n % 7 {
+            0 | 1 => e.delete(),
+            2..=4 => e.insert_silence(random(50)),
+            5 => {
+                e.undo();
+                continue;
+            }
+            _ => {
+                let len = e.state().len();
+                e.select(random(5)..len - random(5));
+                e.trim()
+            }
+        };
+        // Silence is 0 and no sample of the opened sound is.
+        let mut expected: Vec<Piece> = vec![];
+        for (at, &sample) in e.state().channels[0].iter().enumerate().filter(|(_, s)| **s != 0) {
+            let from = sample as usize - 1;
+            match expected.last_mut() {
+                Some(p) if p.at + p.len == at && p.from + p.len == from => p.len += 1,
+                _ => expected.push(Piece { at, from, len: 1 }),
+            }
+        }
+        assert_eq!(e.state().pieces, expected, "step {n}");
+    }
+    assert!(e.state().pieces.len() > 5);
+    // What has split a piece is taken out again.
+    let mut e = editor(2800, 1, None);
+    e.select(100..100);
+    e.insert_silence(5).unwrap();
+    assert_eq!(e.state().pieces.len(), 2);
+    e.delete().unwrap();
+    assert_eq!(e.state().pieces, [Piece { at: 0, from: 0, len: 2800 }]);
+}
+
+#[test]
+fn blocks_are_shifted_only_when_samples_leave_their_grid() {
+    let mut e = editor(2800, 1, None);
+    let mut step = |range: Range<usize>, act: &dyn Fn(&mut Editor)| {
+        e.select(range);
+        act(&mut e);
+        e.state().shifted(28)
+    };
+    let delete = |e: &mut Editor| { e.delete().unwrap(); };
+    let undo = |e: &mut Editor| { e.undo().unwrap(); };
+    let silence = |n| move |e: &mut Editor| { e.insert_silence(n).unwrap(); };
+    assert!(!step(0..0, &|_| ()));
+    assert!(!step(280..560, &delete));
+    assert!(step(280..565, &delete));
+    assert!(!step(0..0, &undo));
+    assert!(step(0..0, &|e| { e.redo().unwrap(); }));
+    // Put right by hand: 285 samples are missing, 5 of them to the next block.
+    assert!(!step(280..280, &silence(5)));
+    assert!(step(28..28, &silence(1)));
+    step(0..0, &undo);
+    // Nothing of a whole block follows, or the cut is inside one block.
+    assert!(!step(2200..2235, &delete));
+    step(0..0, &undo);
+    assert!(!step(2230..2235, &delete));
+    step(0..0, &undo);
+    assert!(!step(57..60, &silence(3)));
+    assert!(step(5..2000, &|e| { e.trim().unwrap(); }));
+    step(0..0, &undo);
+    assert!(!step(28..2005, &|e| { e.trim().unwrap(); }));
+}
+
+#[test]
+fn a_shift_can_end_before_a_place() {
+    let mut e = editor(2800, 1, None);
+    e.select(28..29);
+    e.delete().unwrap();
+    e.select(559..559);
+    e.insert_silence(1).unwrap();
+    assert!(e.state().shifted(28) && e.state().shifted_from(28, 500));
+    assert!(!e.state().shifted_from(28, 560) && !e.state().shifted_from(28, 2800));
 }
