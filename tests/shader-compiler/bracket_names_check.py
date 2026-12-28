@@ -34,7 +34,7 @@ def main(compiler):
                 r = struct.unpack_from('>12I', blob, offset + 48*j)
                 if r[0] != 1066:  # not a 2D sampler
                     continue
-                sem_offset = r[4]
+                sem_offset = r[7]
                 if sem_offset == 0:
                     continue
                 semantic = blob[sem_offset:].split(b'\0', 1)[0].decode()

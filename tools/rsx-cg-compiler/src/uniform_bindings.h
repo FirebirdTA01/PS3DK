@@ -16,6 +16,8 @@ struct ExplicitUniformBinding {
     // One base per array element, or one for an ordinary scalar/vector/matrix.
     // Unreferenced elements have no register. Matrix rows follow their base.
     std::vector<int> registers;
+    // Which of them the program uses, also when no register is recorded.
+    std::vector<bool> used;
 };
 
 struct ExplicitUniformBindings {
@@ -78,16 +80,35 @@ inline ExplicitUniformBindings resolveExplicitUniformBindings(
                                             ? binding.semantic.size() : binding.semantic.find('['));
             binding.semantic = baseName + "[" + std::to_string(index) + "]";
         }
-        // Bracketed C[n] on FP records no register (cb8, ffffffff), not shared.
-        // Bracketed C[n] on VP records register n, not shared.
-        // C1[n] (digits before bracket) records shared (flags 11) in both stages.
-        const bool bracketedConstant = !explicitBank && uniform.semanticName == "C" &&
-                                       !uniform.bracketText.empty();
-        const bool digitBracket = !explicitBank && uniform.bracketText.empty() &&
-                                  uniform.rawSemanticName.size() >= 2 &&
-                                  std::isdigit(static_cast<unsigned char>(uniform.rawSemanticName[0])) &&
-                                  uniform.rawSemanticName.find('[') > 0;
+        // Name shape, read from the card (claude_PS3DK, 2026-12-28):
+        //   C<n>   (C5, C009, c9): names register n; shared=1.
+        //   C[n]   (C[5], C[010]): VP names register n; FP names nothing
+        //           (cb8,ffffffff); shared=0.
+        //   C1[n]  (C1[5]): names no register (next free, like no semantic);
+        //           shared=1; FP resource 882 with index ffffffff.
+        //   other   (FOO1[2], TEXCOORD12): cb8,ffffffff; shared=0.
+        // The "digits outside the bracket" test separates C5/C009/C1[5]
+        // (shared=1) from C[5] (shared=0).
+        const bool cFamily = !explicitBank &&
+            (uniform.semanticName == "C" || uniform.semanticName == "c");
+        // Digits in the written name OUTSIDE any bracket: C5, C009, C1[5] yes;
+        // C[5], C[010] no (the only characters are C and the bracket).
+        std::string writtenName;
+        if (!uniform.rawSemanticName.empty())
+            writtenName = uniform.rawSemanticName;
+        else
+            writtenName = uniform.semanticName;
+        bool digitsOutsideBracket = false;
+        {
+            const size_t bracket = writtenName.find('[');
+            const std::string head = bracket == std::string::npos
+                ? writtenName : writtenName.substr(0, bracket);
+            for (char c : head)
+                if (std::isdigit(static_cast<unsigned char>(c))) { digitsOutsideBracket = true; break; }
+        }
+        const bool bracketedConstant = cFamily && !uniform.bracketText.empty();
         binding.registers.assign(static_cast<size_t>(std::max(0, count)), -1);
+        binding.used.assign(binding.registers.size(), false);
         bool ordinaryUsed = false;
         ArrayUniformUse arrayUse;
         for (const auto& block : entry.blocks) {
@@ -112,32 +133,34 @@ inline ExplicitUniformBindings resolveExplicitUniformBindings(
                     arrayUse.dynamic = true;
             }
         }
+        // FP limit 1024, VP limit 256 (measured, claude_PS3DK 2026-12-28):
+        // a USED C<n>/C[n] is refused from register 256 (VP) / 1024 (FP) on.
+        // C1[n] names no register, so it is never refused.  Unused never refused.
+        const int64_t limit = vertexRegisters ? 256 : 1024;
         for (int element = 0; element < count; ++element) {
             const bool used = uniform.type.isArray()
                 ? arrayUse.dynamic || arrayUse.constantElements.count(element)
                 : ordinaryUsed;
             if (!used) continue;
-            // FP bracketed C[n] (name C, bracket present) records NO register
-            // (cb8, ffffffff): the bracket form is reflection-only on FP.
-            // VP keeps the register.  Measured.
-            if (!vertexRegisters && bracketedConstant) continue;
+            binding.used[static_cast<size_t>(element)] = true;
+            // C1[n] (digits outside the bracket) names no register: leave -1,
+            // the container's auto path gives it the next free one.  Never refused.
+            if (bracketedConstant && digitsOutsideBracket) continue;
             const int64_t first = static_cast<int64_t>(base) +
                                   static_cast<int64_t>(element) * rows;
-            // FP C<N> describes reflection, not a physical VP register.
-            // PS3_475 accepts FP C256 and matrix rows above it. Only the
-            // representation's integer limit applies on the FP side.
-            const int64_t limit = vertexRegisters ? 256 :
-                static_cast<int64_t>(std::numeric_limits<int>::max()) + 1;
+            // A USED C<n>/C[n] is refused from register 256 (VP) / 1024 (FP) on
+            // (measured, claude_PS3DK 2026-12-28).  Unused is never refused.
             if (rows <= 0 || first < 0 || first + rows > limit) {
                 result.diagnostics.push_back(
                     std::string(vertexRegisters ? "nv40-general-vp: " : "cg-container-fp: ") +
                     "explicit constant binding " + binding.semantic +
-                    " for '" + uniform.name + (vertexRegisters
-                        ? "' exceeds c0..c255 for referenced element "
-                        : "' exceeds representable binding indices for referenced element ") +
+                    " for '" + uniform.name + "' exceeds the usable constant range for referenced element " +
                     std::to_string(element) + "; refusing");
                 continue;
             }
+            // FP bracketed C[n] (no digits outside) names nothing: the record
+            // carries cb8,ffffffff.  VP keeps the register.
+            if (!vertexRegisters && bracketedConstant && !digitsOutsideBracket) continue;
             binding.registers[static_cast<size_t>(element)] = static_cast<int>(first);
         }
         result.uniforms.emplace(uniform.valueId, std::move(binding));
