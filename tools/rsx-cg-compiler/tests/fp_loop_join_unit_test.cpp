@@ -111,10 +111,10 @@ Program inLoop(bool between, int test, bool half = false)
 Program around(char which, bool between)
 {
     Program p;
-    p.add(MOV, 3, X, B, in("w"));                                   // 0  R3.x = b.w
+    if (which != 'f') p.add(MOV, 3, X, B, in("w"));                 // 0  R3.x = b.w (the forward reads R0 instead)
     p.add(MOV, 1, X, B, in("w"));                                   // 1  R1.x = b.w
     p.add(MOV, 0, X | Y | Z | W, B, in("w"));                       // 2  R0 = b.w
-    p.loop((between ? 7 : 6) + (which == 'b' ? 1 : 0));             // 3
+    p.loop((between ? 7 : 6) + (which == 'b' ? 1 : 0) - (which == 'f' ? 1 : 0));   // 3
     const int written = which == 'f' ? 0 : 3;                       // the forward reads the colour's own lane
     if (which == 'f') p.add(MOV, 2, X, 0, r(0, "x"));               // 4  R2.x = R0.x
     if (which == 's') p.add(MUL, 2, X, A, in("x"), r(3, "x"));      // 4  R2.x = a.x * R3.x
