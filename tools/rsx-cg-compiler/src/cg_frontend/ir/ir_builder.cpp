@@ -172,6 +172,49 @@ static bool isSmallInteger(BaseType type)
     return type == BaseType::Short || type == BaseType::UShort || type == BaseType::Char || type == BaseType::UChar;
 }
 
+static bool isSmallInteger(const ExprNode* e)
+{
+    return e && e->resolvedType && isSmallInteger(e->resolvedType->baseType);
+}
+
+static bool isUnsignedSmall(BaseType type)
+{
+    return type == BaseType::UShort || type == BaseType::UChar;
+}
+
+// The type in which two operands of small types meet, for + - * / % and the
+// comparisons: the wider one, or the unsigned one of two with the same width.
+// (short)-9 / (unsigned short)2 is 65527 / 2.  None when one is no small type: an
+// unsigned short or char counts as an int next to an int.
+static std::optional<BaseType> commonSmallType(const ExprNode* left, const ExprNode* right)
+{
+    if (!isSmallInteger(left) || !isSmallInteger(right)) return std::nullopt;
+    const BaseType a = left->resolvedType->baseType, b = right->resolvedType->baseType;
+    const auto isShort = [](BaseType t) { return t == BaseType::Short || t == BaseType::UShort; };
+    if (isShort(a) != isShort(b)) return isShort(a) ? a : b;
+    return isUnsignedSmall(b) ? b : a;
+}
+
+// Next to an unsigned right side the left one is converted, unless the right side
+// is small and the left one is wider.
+static bool comparesUnsigned(const BinaryExpr* e)
+{
+    if (const auto common = commonSmallType(e->left.get(), e->right.get())) return isUnsignedSmall(*common);
+    return !isSmallInteger(e->right.get());
+}
+
+static int64_t cutToSmall(BaseType type, int64_t value)
+{
+    switch (type)
+    {
+    case BaseType::Short:  return static_cast<int16_t>(value);
+    case BaseType::UShort: return static_cast<uint16_t>(value);
+    case BaseType::Char:   return static_cast<int8_t>(value);
+    case BaseType::UChar:  return static_cast<uint8_t>(value);
+    default:               return value;
+    }
+}
+
 // min and max of constants.  Of two equal zeros min gives the second and max the
 // first (measured); fmin and fmax leave that sign to the C library.
 static float constantMin(float a, float b)
@@ -1020,8 +1063,16 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
                     convertScalar(ConstEvalScalar(number), side->resolvedType->baseType, number))
                     number = ConstEvalScalar::fromInt(number.asInt64());
             };
-            promote(b->left.get(), a);
-            promote(b->right.get(), c);
+            const bool shifts = b->op == BinaryOp::ShiftLeft || b->op == BinaryOp::ShiftRight;
+            if (const auto common = shifts ? std::nullopt : commonSmallType(b->left.get(), b->right.get()))
+            {
+                if (!convertScalar(ConstEvalScalar(a), *common, a) || !convertScalar(ConstEvalScalar(c), *common, c)) return false;
+            }
+            else
+            {
+                promote(b->left.get(), a);
+                promote(b->right.get(), c);
+            }
             const bool narrow = isNarrowExpr(e);
             const BaseType type = narrow ? e->resolvedType->baseType : BaseType::Fixed;
             if ((narrow || comparesAsFixed(b)) && !(convertScalar(ConstEvalScalar(a), type, a) &&
@@ -1047,7 +1098,14 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
         if (!evaluateConstValueImpl(t->thenExpr.get(), a, as, module, context)) return false;
         if (!evaluateConstValueImpl(t->elseExpr.get(), c, bs, module, context)) return false;
         if (a.empty() || c.empty() || !combineShapes(as, bs, shape)) return false;
-        const BaseType common = commonBaseType(a[0], c[0]);
+        // An unsigned short or char is an int next to an int, and two arms of one
+        // small type keep it: (true ? -8 : (unsigned short)0) / 2 is -4.
+        const auto small = [](const ExprNode* x) { return x->resolvedType && isSmallInteger(x->resolvedType->baseType); };
+        const auto promoted = [&](const ExprNode* arm, const ConstEvalScalar& number) {
+            return small(arm) ? ConstEvalScalar::fromInt(number.asInt64()) : number;
+        };
+        const BaseType common = small(e) ? e->resolvedType->baseType
+            : commonBaseType(promoted(t->thenExpr.get(), a[0]), promoted(t->elseExpr.get(), c[0]));
         const ConstLanes& chosen = cond[0].isTruthy() ? a : c;
         const size_t n = static_cast<size_t>(shape.laneCount());
         for (size_t i = 0; i < n; ++i)
@@ -4958,13 +5016,14 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
         if (e->kind == ExprKind::Unary) {
             auto* u = static_cast<UnaryExpr*>(e);
             // Unsigned support is deliberately non-negating and non-wrapping.
-            if (unsignedInduction || scalarType.baseType == IRType::UInt32) return false;
+            if (unsignedInduction || (scalarType.baseType == IRType::UInt32 && !isSmallInteger(e))) return false;
             if (u->op != UnaryOp::Negate) return false;
             if (!constant(u->operand.get(), value)) return false;
             // Integer simulation cannot retain a floating negative-zero sign.
             // It is observable in the body (e.g. division by the induction value).
             if (value == 0 && scalarType.baseType == IRType::Float32) return false;
             if (u->op == UnaryOp::Negate) value = -value;
+            if (isSmallInteger(e)) value = cutToSmall(e->resolvedType->baseType, value);
             // `-(-2147483647 - 1)` is no value of int.
             if (scalarType.baseType == IRType::Int32 && (value < INT32_MIN || value > INT32_MAX)) return false;
             return true;
@@ -4980,6 +5039,8 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
             if (b->op != BinaryOp::Add && b->op != BinaryOp::Sub && b->op != BinaryOp::Mul) return false;
             int64_t l, r;
             if (!constant(b->left.get(), l) || !constant(b->right.get(), r)) return false;
+            const auto common = commonSmallType(b->left.get(), b->right.get());
+            if (common) { l = cutToSmall(*common, l); r = cutToSmall(*common, r); }
             // A literal may be any 64-bit number: keep both operands where no
             // sum, difference or product of them can leave int64_t.
             const int64_t lim = int64_t(UINT32_MAX);
@@ -4994,6 +5055,7 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
             } else {
                 result = b->op == BinaryOp::Add ? l + r : l - r;
             }
+            if (common) result = cutToSmall(*common, result);
             // First a value of the expression's own type (`2147483647 + 1` is
             // none of int, whatever the induction variable is), then one of
             // the induction variable's.
@@ -5098,7 +5160,10 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
     if (!induction || !type.isScalar() ||
         (type.baseType != IRType::Int32 && type.baseType != IRType::Float32 &&
          type.baseType != IRType::UInt32)) return false;
-    unsignedInduction = type.baseType == IRType::UInt32;
+    const BaseType declared = declares ? static_cast<VarDecl*>(induction)->type->baseType
+        : static_cast<BinaryExpr*>(chosenInit)->left->resolvedType->baseType;
+    // An unsigned short or char counts as an int next to an int.
+    unsignedInduction = type.baseType == IRType::UInt32 && !isSmallInteger(declared);
     const bool floating = type.baseType == IRType::Float32;
     auto isInduction = [&](ExprNode* e) {
         return e && e->kind == ExprKind::Identifier &&
@@ -5107,8 +5172,6 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
     int64_t first, bound, step;
     if (!constant(initial, first)) return false;
     // for (char i = 257; ...) starts at 1.
-    const BaseType declared = declares ? static_cast<VarDecl*>(induction)->type->baseType
-        : static_cast<BinaryExpr*>(chosenInit)->left->resolvedType->baseType;
     const auto asDeclared = [&](int64_t value, bool fromFloat = false) -> int64_t {
         ConstEvalScalar cut;
         const ConstEvalScalar number = fromFloat ? ConstEvalScalar::fromFloat(static_cast<double>(value))
@@ -5232,9 +5295,11 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
     if (!exact(first) || !exact(bound) || (floating && !exact(step))) return false;
     // An int below zero is a large number next to an unsigned bound.
     const bool unsignedComparison = unsignedInduction || (!floatComparison &&
-        getExprType(cond->right.get()).baseType == IRType::UInt32);
+        getExprType(cond->right.get()).baseType == IRType::UInt32 && !isSmallInteger(cond->right.get()));
+    const auto common = commonSmallType(cond->left.get(), cond->right.get());
+    if (common) bound = cutToSmall(*common, bound);
     auto test = [&](int64_t value) {
-        value = unsignedComparison ? wrapInteger(value, true) : value;
+        value = common ? cutToSmall(*common, value) : unsignedComparison ? wrapInteger(value, true) : value;
         switch (cmp) {
         case BinaryOp::Less: return value < bound;
         case BinaryOp::LessEqual: return value <= bound;
@@ -5313,7 +5378,7 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
     buildStmt(stmt->init.get());
     auto bind = [&](int64_t value) {
         nameToValue_[varName] = floating ? createConstant(static_cast<float>(value))
-            : unsignedInduction ? createConstant(static_cast<uint32_t>(value))
+            : type.baseType == IRType::UInt32 ? createConstant(static_cast<uint32_t>(value))
                                 : createConstant(static_cast<int32_t>(value));
     };
     LoopContext exits{nullptr, nullptr};
@@ -5528,7 +5593,7 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
     // a loop is worked out round by round.
     if (auto* cond = static_cast<BinaryExpr*>(stmt->condition.get());
         !plan && getExprType(cond->left.get()).baseType == IRType::Int32 &&
-        getExprType(cond->right.get()).baseType == IRType::UInt32)
+        getExprType(cond->right.get()).baseType == IRType::UInt32 && comparesUnsigned(cond))
     {
         const auto start = nameToValue_.find(varName);
         const auto* first = start == nameToValue_.end() ? nullptr
@@ -6070,7 +6135,7 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
         if (auto* source = static_cast<BinaryExpr*>(stmt->condition.get());
             startKind == Kind::Constant && start < 0 && boundKind == Kind::Constant &&
             getExprType(source->left.get()).baseType == IRType::Int32 &&
-            getExprType(source->right.get()).baseType == IRType::UInt32) {
+            getExprType(source->right.get()).baseType == IRType::UInt32 && comparesUnsigned(source)) {
             blockDeclared_.pop_back();
             return refuse("an int below zero next to an unsigned bound");
         }
@@ -6111,6 +6176,15 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
                 default: return x >= bound;
                 }
             };
+            // A vertex loop that counts away from its bound would never end.  Below zero
+            // next to an unsigned bound it goes on with the signed number, as the
+            // established compiler does (for (i = 5; i >= 0u; --i) runs 6 rounds).
+            const bool below = cmp->op == IROp::CmpLt || cmp->op == IROp::CmpLe;
+            if (startKind == Kind::Constant && boundKind == Kind::Constant && holds(start) &&
+                (below ? step <= 0 : step >= 0) && !stmtContainsBreakOrContinue(stmt->body.get())) {
+                blockDeclared_.pop_back();
+                return refuse("a loop that counts away from its bound");
+            }
             double v = floating ? static_cast<float>(start) : start;
             int trips = 0;
             while (!vertexLoop && trips <= 255 && holds(v)) {
@@ -6360,8 +6434,13 @@ bool IRBuilder::tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprN
             // whole number in a float is exact, 16777217 is not 16777216.
             const IRType lt = getExprType(b->left.get()).baseType, rt = getExprType(b->right.get()).baseType;
             const auto isFloat = [](IRType t) { return t == IRType::Float32 || t == IRType::Float16; };
-            if (!lf && !rf && !isFloat(lt) && !isFloat(rt) &&
-                (lt == IRType::UInt32 || rt == IRType::UInt32))
+            const auto natural = [](IRType t, const std::unique_ptr<ExprNode>& side) { return t == IRType::UInt32 && !isSmallInteger(side.get()); };
+            if (const auto common = commonSmallType(b->left.get(), b->right.get()); common && !lf && !rf)
+            {
+                l = static_cast<double>(cutToSmall(*common, static_cast<int64_t>(l)));
+                r = static_cast<double>(cutToSmall(*common, static_cast<int64_t>(r)));
+            }
+            else if (!lf && !rf && !isFloat(lt) && !isFloat(rt) && (natural(lt, b->left) || natural(rt, b->right)))
             {
                 l = static_cast<uint32_t>(static_cast<int64_t>(l));
                 r = static_cast<uint32_t>(static_cast<int64_t>(r));
@@ -8699,13 +8778,27 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
             // int k = -7; k /= 2u; divides as unsigned int and stores an int.
             // A scalar takes the first number of a vector.
             if (const IRTypeInfo right = getExprType(expr->right.get()); !narrowedCompound && !bits && !holdsFloats(right))
-                if (const IRValueID known = foldIntegerNumbers(op, getExprType(expr->left.get()), lhsValue, rhsValue,
-                        (right.isVector() ? right.elementType : right.baseType) == IRType::UInt32);
-                    known != InvalidIRValue)
+            {
+                // A small type divides in the common type, next to an int as an int.
+                IRTypeInfo operation = getExprType(expr->left.get());
+                IRValueID left = lhsValue, number = rhsValue;
+                const bool natural = (right.isVector() ? right.elementType : right.baseType) == IRType::UInt32 &&
+                                     !isSmallInteger(expr->right.get());
+                const auto common = commonSmallType(expr->left.get(), expr->right.get());
+                if (common)
+                {
+                    left = constantAsSmall(expr->left.get(), *common, left);
+                    number = constantAsSmall(expr->right.get(), *common, number);
+                }
+                if (isSmallInteger(expr->left.get()))
+                    (operation.isVector() ? operation.elementType : operation.baseType) =
+                        natural || (common && isUnsignedSmall(*common)) ? IRType::UInt32 : IRType::Int32;
+                if (const IRValueID known = foldIntegerNumbers(op, operation, left, number, natural); known != InvalidIRValue)
                 {
                     rhsValue = known;
                     narrowedCompound = true;
                 }
+            }
             if (!narrowedCompound)
             {
                 const IRTypeInfo leftType = getExprType(expr->left.get());
@@ -8833,7 +8926,26 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
         op == IROp::CmpGt || op == IROp::CmpGe)
     {
         const auto element = [](const IRTypeInfo& t) { return t.isVector() ? t.elementType : t.baseType; };
-        const IRType l = element(getExprType(expr->left.get())), r = element(getExprType(expr->right.get()));
+        IRType l = element(getExprType(expr->left.get())), r = element(getExprType(expr->right.get()));
+        // An unsigned short or char is compared as an int: -8 < (unsigned short)1.
+        const auto promote = [&](const ExprNode* side, IRType& type, IRValueID& value) {
+            if (!side->resolvedType || !isSmallInteger(side->resolvedType->baseType)) return;
+            type = IRType::Int32;
+            const auto* number = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value));
+            if (number && std::holds_alternative<uint32_t>(number->value))
+                value = createConstant(static_cast<int32_t>(std::get<uint32_t>(number->value)));
+        };
+        if (const auto common = commonSmallType(expr->left.get(), expr->right.get()))
+        {
+            leftValue = constantAsSmall(expr->left.get(), *common, leftValue);
+            rightValue = constantAsSmall(expr->right.get(), *common, rightValue);
+            l = r = isUnsignedSmall(*common) ? IRType::UInt32 : IRType::Int32;
+        }
+        else
+        {
+            promote(expr->left.get(), l, leftValue);
+            promote(expr->right.get(), r, rightValue);
+        }
         // Two constants are compared here, as whole numbers: 4294967295 and
         // 4294967294 are the same float.
         if (const IRValueID known = compareIntegerConstants(op, resultType, l, r, leftValue, rightValue);
@@ -8853,9 +8965,20 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
         if (const IRValueID folded = foldBitOperation(op, expr->resolvedType.get(), expr, leftValue, rightValue);
             folded != InvalidIRValue)
             return folded;
+    // Two shorts give a short: (short)16384 + (short)16384 is -32768.
+    const bool arithmetic = op == IROp::Add || op == IROp::Sub || op == IROp::Mul || op == IROp::Div || op == IROp::Mod;
+    if (const auto common = arithmetic ? commonSmallType(expr->left.get(), expr->right.get()) : std::nullopt)
+    {
+        leftValue = constantAsSmall(expr->left.get(), *common, leftValue);
+        rightValue = constantAsSmall(expr->right.get(), *common, rightValue);
+    }
+    const auto cutSmall = [&](IRValueID number) {
+        return arithmetic && expr->resolvedType && isSmallInteger(expr->resolvedType->baseType)
+            ? smallIntegerConstant(expr->resolvedType.get(), number, false) : number;
+    };
     if (const IRValueID folded = foldIntegerNumbers(op, resultType, leftValue, rightValue);
         folded != InvalidIRValue)
-        return folded;
+        return cutSmall(folded);
     if ((resultType.isVector() ? resultType.elementType : resultType.baseType) == IRType::UInt32)
     {
         // k / -1 divides by 4294967295.  k + -1 stays k - 1, which is what
@@ -8889,7 +9012,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
     if (IRValueID folded = tryFoldBinaryOp(op, resultType, leftValue, rightValue);
         folded != InvalidIRValue)
     {
-        return folded;
+        return cutSmall(folded);
     }
 
     return emitBinaryOp(op, resultType, leftValue, rightValue, expr->loc);
@@ -8985,6 +9108,9 @@ IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
     if (folded == InvalidIRValue) folded = tryFoldUnaryOp(op, resultType, operandValue);
     if (folded != InvalidIRValue)
     {
+        // -(unsigned short)5 stays one: 65531.
+        if (op != IROp::LogicalNot && expr->resolvedType && isSmallInteger(expr->resolvedType->baseType))
+            return smallIntegerConstant(expr->resolvedType.get(), folded, false);
         return op == IROp::Neg ? foldNarrowConstantConversion(expr->resolvedType.get(), folded) : folded;
     }
 
@@ -12898,7 +13024,8 @@ IndexEval evaluateIntegralIndex(const ExprNode* e, int64_t& out, std::string& wh
         int64_t v = 0;
         const IndexEval r = evaluateIntegralIndex(u->operand.get(), v, why);
         if (r != IndexEval::Constant) return r;
-        out = isInteger(e) ? wrapInteger(-v, isInteger(e, true)) : -v;
+        out = isInteger(e) ? wrapInteger(-v, isInteger(e, true))
+            : isSmallInteger(e) ? cutToSmall(e->resolvedType->baseType, -v) : -v;
         return IndexEval::Constant;
     }
     case ExprKind::Binary:
@@ -12915,11 +13042,13 @@ IndexEval evaluateIntegralIndex(const ExprNode* e, int64_t& out, std::string& wh
         if (rr == IndexEval::Invalid) return rr;
         if (lr == IndexEval::Runtime || rr == IndexEval::Runtime)
             return IndexEval::Runtime;
-        if (isInteger(e))
+        const auto common = commonSmallType(b->left.get(), b->right.get());
+        if (common) { l = cutToSmall(*common, l); r = cutToSmall(*common, r); }
+        if (isInteger(e) || common)
         {
             const auto value = foldIntegers(b->op, l, r, isInteger(e, true));
             if (!value) { why = "array index constant divides by zero"; return IndexEval::Invalid; }
-            out = *value;
+            out = common ? cutToSmall(*common, *value) : *value;
             return IndexEval::Constant;
         }
         int64_t v = 0;
@@ -14476,13 +14605,34 @@ IRValueID IRBuilder::buildTernaryExpr(TernaryExpr* expr)
     IRValueID elseValue = buildExpr(expr->elseExpr.get());
 
     IRTypeInfo resultType = getExprType(expr);
-    if ((resultType.isVector() ? resultType.elementType : resultType.baseType) == IRType::UInt32)
+    if (isSmallInteger(expr))
+    {
+        // true ? (short)-1 : (unsigned short)0 is 65535.
+        thenValue = smallIntegerConstant(expr->resolvedType.get(), thenValue, false);
+        elseValue = smallIntegerConstant(expr->resolvedType.get(), elseValue, false);
+    }
+    else if ((resultType.isVector() ? resultType.elementType : resultType.baseType) == IRType::UInt32)
     {
         // The constant -1 is 4294967295 next to an unsigned int; a run-time
         // int keeps its number (measured).
         thenValue = constantToUnsigned(thenValue);
         elseValue = constantToUnsigned(elseValue);
     }
+    // With a known condition and a known whole number the result is that number.
+    if (resultType.isScalar() && resultType.arraySize == 0 &&
+        (resultType.baseType == IRType::Int32 || resultType.baseType == IRType::UInt32))
+        if (std::vector<double> condition; numberLanes(condValue, condition) && condition.size() == 1)
+        {
+            const IRValueID chosen = condition[0] != 0 ? thenValue : elseValue;
+            const auto* number = dynamic_cast<const IRConstant*>(currentFunction_->getValue(chosen));
+            // The number gets the type of the result: (true ? (unsigned short)5 : 0) is an int.
+            if (number && std::holds_alternative<uint32_t>(number->value))
+                return resultType.baseType == IRType::Int32
+                    ? createConstant(static_cast<int32_t>(std::get<uint32_t>(number->value))) : chosen;
+            if (number && std::holds_alternative<int32_t>(number->value))
+                return resultType.baseType == IRType::UInt32
+                    ? createConstant(static_cast<uint32_t>(std::get<int32_t>(number->value))) : chosen;
+        }
     // c ? 1x : int2(3, -3) and c ? h : int2(2049, 2051) keep their numbers (measured).
     const auto scalarHalf = [](const ExprNode* arm) { return isNarrowExpr(arm) && !arm->resolvedType->isVector(); };
     if (armsAreFixed(expr) || (isNarrowExpr(expr) && !isFixedExpr(expr) &&
@@ -15130,6 +15280,13 @@ IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
 
     if (const IRValueID number = wholeNumberInFloat(sourceType, targetType, operandValue); number != InvalidIRValue)
         return number;
+
+    // (int)(1 < 2) is 1.
+    if (sourceType.isScalar() && targetType.isScalar() && sourceType.arraySize == 0 && targetType.arraySize == 0 &&
+        srcElem == IRType::Bool && (dstElem == IRType::Int32 || dstElem == IRType::UInt32))
+        if (std::vector<double> truth; numberLanes(operandValue, truth) && truth.size() == 1)
+            return dstElem == IRType::UInt32 ? createConstant(static_cast<uint32_t>(truth[0] != 0))
+                                             : createConstant(static_cast<int32_t>(truth[0] != 0));
 
     if (IRValueID folded = tryFoldUnaryOp(op, targetType, operandValue);
         folded != InvalidIRValue)
@@ -17157,10 +17314,6 @@ IRValueID IRBuilder::compareIntegerConstants(IROp op, const IRTypeInfo& resultTy
     if (b.size() == 1) b.resize(width, b[0]);
     if (a.size() < width || b.size() < width) return InvalidIRValue;
     const bool isUnsigned = leftType == IRType::UInt32 || rightType == IRType::UInt32;
-    // Two small ints are exact as floats; their code stays as it is.
-    if (!isUnsigned && std::none_of(a.begin(), a.end(), isLargeInteger) &&
-        std::none_of(b.begin(), b.end(), isLargeInteger))
-        return InvalidIRValue;
     std::vector<float> result(width);
     for (size_t k = 0; k < width; ++k)
     {
@@ -17470,6 +17623,15 @@ IRValueID IRBuilder::foldSmallIntegers(IROp op, const IRTypeInfo& type, IRValueI
     IRTypeInfo whole = type;
     whole.elementType = IRType::Int32;
     return tryFoldVecConstruct(whole, numbers, BaseType::Int);
+}
+
+// A known operand in the small type both operands meet in, with its own width.
+IRValueID IRBuilder::constantAsSmall(const ExprNode* side, BaseType common, IRValueID value)
+{
+    TypeNode type;
+    type.baseType = common;
+    type.vectorSize = side->resolvedType->vectorSize;
+    return smallIntegerConstant(&type, value, false);
 }
 
 // A value whose numbers are all known here as a short, a char or an unsigned one,
