@@ -561,6 +561,7 @@ private:
                                    IRValueID right, bool narrowOperands = true);
     IRValueID foldIntegerNumbers(IROp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right,
                                  bool unsignedOperand = false);
+    IRValueID foldBitOperation(IROp op, TypeNode* result, BinaryExpr* expr, IRValueID left, IRValueID right);
     IRValueID compareIntegerConstants(IROp op, const IRTypeInfo& resultType, IRType leftType, IRType rightType,
                                       IRValueID left, IRValueID right);
     // A negative constant int as the unsigned int it converts to.

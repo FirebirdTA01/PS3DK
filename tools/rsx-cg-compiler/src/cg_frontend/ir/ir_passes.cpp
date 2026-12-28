@@ -426,9 +426,10 @@ IRConstant* ConstantFolding::foldBinaryOp(IRFunction& func, IROp op,
     const bool rhsUInt = std::holds_alternative<uint32_t>(rhs->value);
     if ((lhsInt || lhsUInt) && (rhsInt || rhsUInt))
     {
-        const bool isUnsigned = lhsUInt || rhsUInt ||
-                                lhs->type.baseType == IRType::UInt32 ||
-                                rhs->type.baseType == IRType::UInt32;
+        // A shift has the type of its left side: -8 >> 1u is -4.
+        const bool shift = op == IROp::Shl || op == IROp::Shr;
+        const bool isUnsigned = lhsUInt || lhs->type.baseType == IRType::UInt32 ||
+                                (!shift && (rhsUInt || rhs->type.baseType == IRType::UInt32));
         if (isUnsigned)
         {
             const uint32_t a = lhsUInt ? std::get<uint32_t>(lhs->value)
@@ -466,7 +467,8 @@ IRConstant* ConstantFolding::foldBinaryOp(IRFunction& func, IROp op,
         else
         {
             const int32_t a = std::get<int32_t>(lhs->value);
-            const int32_t b = std::get<int32_t>(rhs->value);
+            const int32_t b = rhsUInt ? static_cast<int32_t>(std::get<uint32_t>(rhs->value))
+                                      : std::get<int32_t>(rhs->value);
             int32_t result = 0;
             switch (op)
             {
