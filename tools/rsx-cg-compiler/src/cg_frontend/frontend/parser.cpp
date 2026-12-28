@@ -1349,8 +1349,10 @@ Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out, bool& 
         if (lr != ConstEval::Ok) return lr;
         const ConstEval rr = evalConstInt(b->right.get(), r, rightUnsigned);
         if (rr != ConstEval::Ok) return rr;
-        isUnsigned = leftUnsigned || rightUnsigned;
-        const auto value = foldIntegers(b->op, l, r, isUnsigned);
+        const bool shift = b->op == BinaryOp::ShiftLeft || b->op == BinaryOp::ShiftRight;
+        isUnsigned = leftUnsigned || (rightUnsigned && !shift);
+        auto value = foldBits(b->op, l, r, isUnsigned);
+        if (!value) value = foldIntegers(b->op, l, r, isUnsigned);
         if (!value) return ConstEval::NotConstant;
         out = *value;
         return ConstEval::Ok;
@@ -2950,7 +2952,9 @@ std::unique_ptr<ExprNode> Parser::parseAssignmentExpression()
     auto left = parseTernaryExpression();
 
     if (match({TokenType::OP_ASSIGN, TokenType::OP_PLUS_ASSIGN, TokenType::OP_MINUS_ASSIGN,
-               TokenType::OP_MULTIPLY_ASSIGN, TokenType::OP_DIVIDE_ASSIGN, TokenType::OP_MODULO_ASSIGN}))
+               TokenType::OP_MULTIPLY_ASSIGN, TokenType::OP_DIVIDE_ASSIGN, TokenType::OP_MODULO_ASSIGN,
+               TokenType::OP_AND_ASSIGN, TokenType::OP_OR_ASSIGN, TokenType::OP_XOR_ASSIGN,
+               TokenType::OP_SHIFT_LEFT_ASSIGN, TokenType::OP_SHIFT_RIGHT_ASSIGN}))
     {
         Token op = previous();
         SourceLocation loc = tokenLocation(op);
@@ -2975,6 +2979,21 @@ std::unique_ptr<ExprNode> Parser::parseAssignmentExpression()
             break;
         case TokenType::OP_MODULO_ASSIGN:
             binOp = BinaryOp::ModAssign;
+            break;
+        case TokenType::OP_AND_ASSIGN:
+            binOp = BinaryOp::AndAssign;
+            break;
+        case TokenType::OP_OR_ASSIGN:
+            binOp = BinaryOp::OrAssign;
+            break;
+        case TokenType::OP_XOR_ASSIGN:
+            binOp = BinaryOp::XorAssign;
+            break;
+        case TokenType::OP_SHIFT_LEFT_ASSIGN:
+            binOp = BinaryOp::ShiftLeftAssign;
+            break;
+        case TokenType::OP_SHIFT_RIGHT_ASSIGN:
+            binOp = BinaryOp::ShiftRightAssign;
             break;
         default:
             binOp = BinaryOp::Assign;
@@ -3880,6 +3899,16 @@ std::string binaryOpToString(BinaryOp op)
         return "/=";
     case BinaryOp::ModAssign:
         return "%=";
+    case BinaryOp::AndAssign:
+        return "&=";
+    case BinaryOp::OrAssign:
+        return "|=";
+    case BinaryOp::XorAssign:
+        return "^=";
+    case BinaryOp::ShiftLeftAssign:
+        return "<<=";
+    case BinaryOp::ShiftRightAssign:
+        return ">>=";
     case BinaryOp::Comma:
         return ",";
     default:
