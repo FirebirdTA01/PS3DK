@@ -65,10 +65,18 @@ inline ExplicitUniformBindings resolveExplicitUniformBindings(
                            binding.semantic.begin(), [](unsigned char c) {
                                return static_cast<char>(std::toupper(c));
                            });
-        } else if (!explicitBank && !uniform.bracketText.empty()) {
-            // Bracketed C[n] records as C[n] with the bracket preserved.
-            const int index = std::stoi(uniform.bracketText, nullptr, 0);
-            binding.semantic = "C[" + std::to_string(index) + "]";
+        }
+        // A bracketed C[n] records the bracket with the index parsed as a
+        // number: C[5] -> C[5], C[010] -> C[8].  The bracket is appended to
+        // whatever name the spelling gave (C, C1).
+        if (!explicitBank && !uniform.bracketText.empty()) {
+            const long long index = std::stoll(uniform.bracketText, nullptr, 0);
+            // Strip a trailing bracket-less "C" name and re-add with bracket.
+            const std::string baseName = binding.semantic.empty()
+                ? std::string("C")
+                : binding.semantic.substr(0, binding.semantic.find('[') == std::string::npos
+                                            ? binding.semantic.size() : binding.semantic.find('['));
+            binding.semantic = baseName + "[" + std::to_string(index) + "]";
         }
         // Bracketed C[n] on FP records no register (cb8, ffffffff), not shared.
         // Bracketed C[n] on VP records register n, not shared.
@@ -109,6 +117,10 @@ inline ExplicitUniformBindings resolveExplicitUniformBindings(
                 ? arrayUse.dynamic || arrayUse.constantElements.count(element)
                 : ordinaryUsed;
             if (!used) continue;
+            // FP bracketed C[n] (name C, bracket present) records NO register
+            // (cb8, ffffffff): the bracket form is reflection-only on FP.
+            // VP keeps the register.  Measured.
+            if (!vertexRegisters && bracketedConstant) continue;
             const int64_t first = static_cast<int64_t>(base) +
                                   static_cast<int64_t>(element) * rows;
             // FP C<N> describes reflection, not a physical VP register.

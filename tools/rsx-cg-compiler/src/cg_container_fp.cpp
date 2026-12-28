@@ -1307,21 +1307,24 @@ ContainerResult emitFragmentContainerImpl(
         result.diagnostics = bindings.diagnostics;
         return result;
     }
-    struct BoundRecord { std::string semantic; int reg; bool matrixParent; };
+    struct BoundRecord { std::string semantic; int reg; bool matrixParent; bool shared; };
     std::map<std::pair<std::string, uint32_t>, BoundRecord> boundRecords;
     const auto addBinding = [&](const auto& uniform, uint32_t paramno) {
         const auto* binding = bindings.find(uniform.valueId);
         if (!binding) return;
+        // The shared flag follows the C-digits-name rule (fp_sampler_bindings.h):
+        // set for a used C-family record whose written name is C + digits.
+        const bool sharedName = rsx_cg::samplerRecordSharedName(uniform);
         for (size_t element = 0; element < binding->registers.size(); ++element) {
             const int base = binding->registers[element];
             const std::string name = uniform.type.isArray()
                 ? rsx_cg::arrayElementName(uniform.name, static_cast<int>(element), uniform.type)
                 : uniform.name;
-            boundRecords[{name, paramno}] = {binding->semantic, base, uniform.type.isMatrix()};
+            boundRecords[{name, paramno}] = {binding->semantic, base, uniform.type.isMatrix(), sharedName};
             if (uniform.type.isMatrix())
                 for (int row = 0; row < uniform.type.matrixRows; ++row)
                     boundRecords[{name + "[" + std::to_string(row) + "]", paramno}] =
-                        {binding->semantic, base >= 0 ? base + row : -1, false};
+                        {binding->semantic, base >= 0 ? base + row : -1, false, sharedName};
         }
     };
     for (size_t i = 0; i < entry->parameters.size(); ++i)
@@ -1338,8 +1341,10 @@ ContainerResult emitFragmentContainerImpl(
         param.resIndex = used && !bound.matrixParent
             ? static_cast<uint32_t>(bound.reg) : kInvalidIndex;
         // These coincide only for explicit bindings: referenced means used,
-        // shared means bound AND used, not a general identity between flags.
-        param.isReferenced = param.isShared = used ? 1u : 0u;
+        // shared means bound AND used AND a C-digits name, not a general
+        // identity between flags.
+        param.isReferenced = used ? 1u : 0u;
+        param.isShared = (used && bound.shared) ? 1u : 0u;
     }
 
     if (compactCgb)

@@ -77,35 +77,68 @@ inline int explicitFpSamplerUnit(const Declaration& declaration) {
     return samplerSemanticUpper(declaration.semanticName) == "TEXUNIT" ? declaration.semanticIndex : -1;
 }
 
-// The semantic string of a sampler's record: TEXUNIT<n> for a unit named
-// through TEXUNIT or S, the register in capitals for C (`c9` is C9, `C009`
-// stays C009), empty for a unit the allocator picked (measured).
+// The semantic string of a sampler's record.  The general rule (measured):
+// the recorded string is the written spelling, uppercased, with the bracket
+// appended when present -- TEXUNIT2, TEXUNIT[2], TEXUNIT01, C2, C[2], C1[2],
+// C009, C[8] (from C[010]), FOO1[2], TEXCOORD1[2], TEXCOORD12.  The
+// exceptions are register(S2) -> TEXUNIT2 and register(C2) -> C2, which the
+// explicitRegisterBank branch handles, and the TEXUNIT<n> family where the
+// allocator picked a unit (no semantic written).
 template<class Declaration>
 inline std::string samplerRecordSemantic(const Declaration& declaration) {
-    bool isC = samplerNamesConstantRegister(declaration);
-    std::cerr << "DEBUG samplerRecordSemantic: semanticName='" << declaration.semanticName 
-              << "' rawSemanticName='" << declaration.rawSemanticName 
-              << "' bracketText='" << declaration.bracketText 
-              << "' isC=" << isC << std::endl;
-    if (isC) {
-        if (declaration.explicitRegisterBank)
-            return "C" + std::to_string(declaration.explicitRegisterIndex);
-        // Bracketed C[n] records as C[n] (with the bracket); C010 as C[8].
-        if (!declaration.bracketText.empty()) {
-            const int index = std::stoi(declaration.bracketText, nullptr, 0);
-            return "C[" + std::to_string(index) + "]";
-        }
-        return samplerSemanticUpper(declaration.rawSemanticName);
+    if (declaration.explicitRegisterBank)
+        return declaration.explicitRegisterBank == 'C'
+            ? "C" + std::to_string(declaration.explicitRegisterIndex)
+            : "TEXUNIT" + std::to_string(declaration.explicitRegisterIndex);
+    // The written spelling: rawSemanticName when the parser kept it, else
+    // semanticName.  The bracket is appended when present; its content is
+    // parsed as a number and re-printed: C[010] records C[8] (measured).
+    std::string out;
+    if (!declaration.rawSemanticName.empty())
+        out = samplerSemanticUpper(declaration.rawSemanticName);
+    else if (!declaration.semanticName.empty())
+        out = samplerSemanticUpper(declaration.semanticName);
+    if (!out.empty() && !declaration.bracketText.empty()) {
+        const long long index = std::stoll(declaration.bracketText, nullptr, 0);
+        out += "[" + std::to_string(index) + "]";
     }
+    if (!out.empty()) return out;
+    // No semantic written: the allocator picked a unit for a TEXUNIT sampler.
     const int unit = explicitFpSamplerUnit(declaration);
     if (unit >= 0) return "TEXUNIT" + std::to_string(unit);
-    return samplerSemanticUpper(declaration.semanticName) == "C" ? "C" : std::string{};
+    return std::string{};
 }
 
-// A used sampler on a C register is a shared record (measured).
+// A used sampler on a C register is a shared record (measured) -- but only
+// when the name has no bracket: C2, C009, register(C2) are shared (11);
+// bracketed C[2], C[010] are not (10).
+// The shared flag (f[11]) is set for a used C-family record whose written
+// name is C followed by one or more digits: C2, C009, C1[5] (name C1), c9
+// (C9), register(C2).  It is clear for C[5] (name C, no digit), C[010], and
+// every non-C name (FOO1[2], TEXCOORD1[2], TEXUNIT*).  Measured on the
+// established compiler for both samplers and uniforms.
+template<class Declaration>
+inline bool samplerRecordSharedName(const Declaration& declaration) {
+    // An explicit register(C<N>) binding is a C-family name by definition.
+    if (declaration.explicitRegisterBank == 'C') return true;
+    std::string name;
+    if (!declaration.rawSemanticName.empty())
+        name = samplerSemanticUpper(declaration.rawSemanticName);
+    else
+        name = samplerSemanticUpper(declaration.semanticName);
+    // The written name before any bracket: for a bracketed spelling the parser
+    // keeps the bare name in rawSemanticName/semanticName, so the name above is
+    // already the pre-bracket name.  Match C[0-9]+.
+    if (name.size() < 2 || name[0] != 'C') return false;
+    for (size_t i = 1; i < name.size(); ++i)
+        if (!std::isdigit(static_cast<unsigned char>(name[i]))) return false;
+    return true;
+}
+
 template<class Declaration>
 inline unsigned samplerRecordShared(const Declaration& declaration, bool used) {
-    return used && samplerNamesConstantRegister(declaration) ? 1u : 0u;
+    if (!used) return 0u;
+    return samplerRecordSharedName(declaration) ? 1u : 0u;
 }
 
 // Array loads identify an element by declaration ID and constant index. Keep
