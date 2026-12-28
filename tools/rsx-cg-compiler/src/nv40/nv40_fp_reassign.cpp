@@ -1026,7 +1026,30 @@ private:
     // ---- Equal operations ------------------------------------------------
     // `ADD R0.x, R0.x, c; ADD R0.y, R0.y, c` is one ADD with the mask xy.  The
     // later one joins the earlier one when its operands are the same there and
-    // the lanes it writes are free from there on.
+    // the lanes it writes are free from there on.  `MUL R1.x, a, R2; MUL R1.y,
+    // R2, a` joins too: the two factors of MUL and MAD and the operands of ADD,
+    // SEQ and SNE give the same result either way round, so the later one is
+    // read with them exchanged when it fits the earlier one only so.  Never MIN
+    // and MAX, whose result with a NaN on one side depends on the order.  The
+    // order of the operands is no part of any test below: they ask which
+    // registers are read and written, not in which operand.
+    // For the tests: RSX_FP_JOIN_SWAP=0 leaves the exchange out.
+    static bool eitherWayRound(uint32_t op)
+    {
+        return op == 0x02 || op == 0x03 || op == 0x04 || op == 0x0E || op == 0x0F;   // MUL ADD MAD SNE SEQ
+    }
+    // The first two source words with the operands exchanged.  What belongs to
+    // the operand goes with it (register, lanes, sign, and the absolute value,
+    // which has another bit in each word); the test in the first word and the
+    // scale in the second stay.
+    static void exchangeOperands(std::array<uint32_t, 3>& w)
+    {
+        constexpr uint32_t operand = (1u << 18) - 1;      // type, register, half, lanes, sign
+        const uint32_t first = (w[1] & operand) | ((w[1] & NVFX_FP_OP_SRC1_ABS) ? static_cast<uint32_t>(NVFX_FP_OP_SRC0_ABS) : 0u);
+        const uint32_t second = (w[0] & operand) | ((w[0] & NVFX_FP_OP_SRC0_ABS) ? static_cast<uint32_t>(NVFX_FP_OP_SRC1_ABS) : 0u);
+        w[0] = (w[0] & ~(operand | static_cast<uint32_t>(NVFX_FP_OP_SRC0_ABS))) | first;
+        w[1] = (w[1] & ~(operand | static_cast<uint32_t>(NVFX_FP_OP_SRC1_ABS))) | second;
+    }
     int joinRound()
     {
         const int n = static_cast<int>(code_.size());
@@ -1044,6 +1067,8 @@ private:
                 if (inside >= 0) r.push_back(inside);
             return r;
         };
+        const char* swapSetting = std::getenv("RSX_FP_JOIN_SWAP");
+        const bool swap = !(swapSetting && swapSetting[0] == '0');
         int removed = 0;
         for (int a = 0; a < n; ++a) {
             const Instr& A = code_[a];
@@ -1066,8 +1091,17 @@ private:
                 if (changed[b] || !B.writes || B.op != A.op || B.reg != A.reg || B.half != A.half || (B.mask & mask)) continue;
                 const uint32_t* bw = &words_[B.word];
                 if ((aw[0] ^ bw[0]) & ~(maskBits | NVFX_FP_OP_PROGRAM_END)) continue;
-                if ((aw[1] ^ bw[1]) & ~(free[0] | testSwizzles)) continue;
-                if (((aw[2] ^ bw[2]) & ~free[1]) | ((aw[3] ^ bw[3]) & ~free[2])) continue;
+                // The sources of the later one, as they are or exchanged.
+                std::array<uint32_t, 3> bs{{bw[1], bw[2], bw[3]}};
+                const auto alike = [&] {
+                    return !((aw[1] ^ bs[0]) & ~(free[0] | testSwizzles)) &&
+                           !(((aw[2] ^ bs[1]) & ~free[1]) | ((aw[3] ^ bs[2]) & ~free[2]));
+                };
+                if (!alike()) {
+                    if (!swap || !eitherWayRound(static_cast<uint32_t>(A.op))) continue;
+                    exchangeOperands(bs);
+                    if (!alike()) continue;
+                }
                 if (hasBlock(A) && uniformOf(B) != uniform) continue;
                 bool ok = true;
                 for (int s = 0; s < B.info.arity && ok; ++s)
@@ -1102,12 +1136,12 @@ private:
                 Block both;
                 for (int s = 0; s < B.info.arity && ok; ++s) {
                     const uint32_t signs = NVFX_FP_REG_NEGATE | kAbsBit[static_cast<size_t>(s)];
-                    const bool fixed = isConstant(bw[s + 1]) && uniform < 0;
+                    const bool fixed = isConstant(bs[static_cast<size_t>(s)]) && uniform < 0;
                     int first = -1;
                     for (int l = 0; l < 4 && ok; ++l) {
                         if (!((mask | B.mask) & (1 << l))) continue;
                         const Instr& I = (B.mask & (1 << l)) ? B : A;
-                        const uint32_t from_ = words_[I.word + 1 + static_cast<size_t>(s)];
+                        const uint32_t from_ = &I == &B ? bs[static_cast<size_t>(s)] : words_[I.word + 1 + static_cast<size_t>(s)];
                         int lane = swizzleOf(from_, l);
                         if (fixed) {
                             uint32_t v = words_[I.word + 4 + static_cast<size_t>(lane)];
