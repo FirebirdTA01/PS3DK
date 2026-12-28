@@ -162,8 +162,8 @@ pub struct Model {
     pub peak: f64,
     /// An effect may cut off what gets too loud.
     pub allow_clipping: bool,
-    /// The samples of a crossfade at the loop join.
-    pub crossfade: usize,
+    /// The samples of a crossfade at the loop join, when the user has set them.
+    crossfade: Option<usize>,
     /// The rate that a click on "Change sample rate" gives the sound.
     pub new_rate: u32,
     /// How many files were opened.
@@ -172,6 +172,7 @@ pub struct Model {
     editor: Option<Editor>,
     /// The samples as they were opened, and the VAG file that holds them.
     original: Option<(Samples, Option<Vag>)>,
+    opened_rate: u32,
     /// The last export as VAG.
     exported: Option<Exported>,
     /// The samples and the rate of the last export as WAV.
@@ -208,12 +209,13 @@ impl Model {
             volume: 0.0,
             peak: PEAK,
             allow_clipping: false,
-            crossfade: 1,
+            crossfade: None,
             new_rate: 1,
             opened: 0,
             whole_blocks: true,
             editor: None,
             original: None,
+            opened_rate: 0,
             exported: None,
             wav: None,
             compared: RefCell::new(None),
@@ -265,7 +267,7 @@ impl Model {
         self.compared = RefCell::new(None);
         self.whole_blocks = true;
         (self.volume, self.peak, self.allow_clipping) = (0.0, PEAK, false);
-        (self.crossfade, self.new_rate) = (ten_ms(sound.rate), sound.rate);
+        (self.crossfade, self.new_rate, self.opened_rate) = (None, sound.rate, sound.rate);
         self.editor = Some(Editor::new(State::new(sound.channels.clone(), sound.rate, range.map(samples))));
         self.status = (Level::Good, format!("Opened {}", path.display()));
         self.sound = Some(sound);
@@ -340,6 +342,10 @@ impl Model {
     /// Move an end of the loop to the block border next to `to`.  The loop keeps
     /// at least one block.
     pub fn move_loop(&mut self, edge: LoopEdge, to: usize) {
+        // The loop that was shown before the click is the one that comes out.
+        if self.is_converting() {
+            return;
+        }
         let Ok(Some((start, end))) = self.loop_range() else { return };
         let last = last_loop_end(self.sound.as_ref().map_or(0, Sound::len));
         let to = (to as u64 + BLOCK / 2) / BLOCK * BLOCK;
@@ -378,8 +384,14 @@ impl Model {
             Err(e) => return self.fail(e),
         };
         let Some(editor) = &mut self.editor else { return };
-        editor.select(self.selection.clone());
         editor.set_loop(range);
+        self.act(act);
+    }
+
+    /// [`Self::edit_or_not`] with the loop that the editor has.
+    fn act(&mut self, act: impl FnOnce(&mut Editor) -> Result<Option<(String, LoopChange)>, EditError>) {
+        let Some(editor) = &mut self.editor else { return };
+        editor.select(self.selection.clone());
         match act(editor) {
             Ok(None) => self.status = (Level::Info, "Nothing changed".into()),
             Ok(Some((done, change))) => {
@@ -403,13 +415,8 @@ impl Model {
         // must be encoded.
         sound.vag = self.original.as_ref().filter(|(old, _)| Arc::ptr_eq(old, &state.channels)).and_then(|(_, vag)| vag.clone());
         sound.channels = state.channels;
-        let old = std::mem::replace(&mut sound.rate, state.rate);
-        if old != state.rate {
+        if std::mem::replace(&mut sound.rate, state.rate) != state.rate {
             self.new_rate = state.rate;
-            // A number that the user has set stays.
-            if self.crossfade == ten_ms(old) {
-                self.crossfade = ten_ms(state.rate);
-            }
         }
         self.selection = state.selection;
         self.loop_on = state.loop_range.is_some();
@@ -485,7 +492,14 @@ impl Model {
         // in that file or as the edits have moved it.
         let state = editor.state();
         let last = self.exported.as_ref().map(|e| &e.loop_range);
-        let known = [Some(&opened), Some(&state.opened_loop), last, last.and(Some(&state.saved_loop))];
+        // The numbers in a file are places only at the rate of that file.  The moved ones
+        // are right at every rate; when the file has no loop, there is none in them.
+        let known = [
+            Some(&opened).filter(|_| self.opened_rate == sound.rate),
+            Some(&state.opened_loop),
+            last.filter(|_| self.exported.as_ref().is_some_and(|e| e.rate == sound.rate)),
+            last.and(Some(&state.saved_loop)),
+        ];
         let looped = range.is_none() || !known.contains(&range.as_ref());
         let rest = rest && !in_wav;
         let edits = !Arc::ptr_eq(&sound.channels, original) && exported.is_none() && !in_wav;
@@ -606,10 +620,16 @@ impl Model {
         if let Some(what) = self.working() {
             return self.fail(format!("still {what}; change the sound when that is done"));
         }
-        if let Err(e) = self.typed_loop() {
-            return self.fail(e);
+        // It would write the sound as it was before.
+        if self.confirm.is_some() {
+            return self.fail("first answer the question about the old files".into());
         }
-        let Some(editor) = &self.editor else { return };
+        let range = match self.typed_loop() {
+            Ok(range) => range,
+            Err(e) => return self.fail(e),
+        };
+        let Some(editor) = &mut self.editor else { return };
+        editor.set_loop(range);
         match editor.start_rate(self.new_rate) {
             Ok(None) => self.status = (Level::Info, "Nothing changed".into()),
             Ok(Some(rating)) => {
@@ -626,18 +646,23 @@ impl Model {
     }
 
     fn finish_rate(&mut self, rated: Rated, may_clip: bool) {
-        self.edit_or_not(|editor| {
+        self.act(|editor| {
             let (old, old_len, old_rate) = (editor.state().loop_range.clone(), editor.state().len(), editor.state().rate);
             let Some(done) = editor.put_rated(rated, SIZE, may_clip)? else { return Ok(None) };
             let (rate, len) = (editor.state().rate, editor.state().len());
             let moved = old.map_or(String::new(), |old| {
                 let new = sound_edit::rated_loop(&old, old_len, old_rate, rate, SIZE);
                 let click = if new.exact { "" } else { ", the nearest blocks, so its join can click" };
-                new.range.map_or(String::new(), |r| format!(". The loop {} to {} became {} to {}{click}", old.start, old.end, r.start, r.end))
+                new.range.map_or(format!(". Both ends of the loop {} to {} would be the same block", old.start, old.end), |r| format!(". The loop {} to {} became {} to {}{click}", old.start, old.end, r.start, r.end))
             });
             let cut = if done.clipped > 0 { format!(". {} samples were too loud and are cut off", done.clipped) } else { String::new() };
             Ok(Some((format!("Sample rate {rate} Hz, {len} samples{cut}{moved}"), done.change)))
         });
+    }
+
+    /// Why the sound cannot have the rate `new_rate`.
+    pub fn rate_blocked(&self) -> Option<String> {
+        self.editor.as_ref()?.start_rate(self.new_rate).err().map(|e| e.to_string())
     }
 
     /// The loop, and what `new_rate` would do to it.
@@ -653,8 +678,23 @@ impl Model {
         Some(sound_edit::longest_crossfade(&samples(self.loop_range().ok()??)))
     }
 
+    /// The samples of a crossfade: what the user has set, else 10 ms at the rate of the
+    /// sound.
+    pub fn crossfade(&self) -> usize {
+        self.crossfade.unwrap_or(self.proposed_crossfade())
+    }
+
+    /// The user has set another number.  The proposed one makes it a proposal again.
+    pub fn set_crossfade(&mut self, count: usize) {
+        self.crossfade = Some(count).filter(|&count| count != self.proposed_crossfade());
+    }
+
+    fn proposed_crossfade(&self) -> usize {
+        self.sound.as_ref().map_or(1, |sound| ten_ms(sound.rate))
+    }
+
     pub fn crossfade_loop(&mut self) {
-        let count = self.crossfade;
+        let count = self.crossfade();
         self.edit_or_not(|editor| Ok(editor.crossfade_loop(count)?.map(|change| (format!("Crossfade of {count} samples at the join"), change))));
     }
 
@@ -908,6 +948,9 @@ impl Model {
         if !replace {
             self.status = (Level::Info, "Nothing was written".into());
             return;
+        }
+        if let Some(what) = self.working() {
+            return self.fail(format!("still {what}; nothing was written"));
         }
         match self.outputs() {
             Ok(paths) => self.export_to(paths, old),

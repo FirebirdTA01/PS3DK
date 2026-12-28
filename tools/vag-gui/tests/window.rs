@@ -1243,7 +1243,7 @@ fn the_crossfade_says_why_it_is_off() {
     w.frame(vec![]);
     w.frame(vec![]);
     assert!(w.sees("at most 28 samples"));
-    w.app.model.crossfade = 28;
+    w.app.model.set_crossfade(28);
     w.frame(vec![]);
     w.frame(vec![]);
     assert!(!w.sees("at most 28 samples"));
@@ -1307,7 +1307,7 @@ fn another_rate_warns_about_the_loop_before_the_click() {
     (w.app.model.loop_start, w.app.model.loop_end) = ("280".into(), "308".into());
     w.frame(vec![]);
     w.frame(vec![]);
-    assert!(w.sees("The loop 280 to 308 would be shorter than one block, so it goes off"));
+    assert!(w.sees("The loop 280 to 308 goes off: both ends would land on the same block"));
 }
 
 #[test]
@@ -1345,4 +1345,23 @@ fn closing_while_the_rate_changes() {
     assert!(!w.close() && w.sees("Close the window?"));
     w.wait();
     assert!(w.sees("Close the window?") && !w.commands.contains(&ViewportCommand::Close));
+}
+
+#[test]
+fn a_rate_that_is_too_far_away_is_refused_before_the_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("slow.wav");
+    fs::write(&path, write_wav(&[5; 100], 1, 1).unwrap()).unwrap();
+    let mut w = Window::open(&path);
+    assert_eq!(w.app.model.new_rate, 1, "the field does not change it");
+    assert!(!w.sees("Not possible"));
+    w.app.model.new_rate = 1000;
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.sees("Not possible: 1 Hz and 1000 Hz are too far apart; one can be at most 400 times the other."));
+    let status = w.app.model.status.clone();
+    w.press("Change sample rate");
+    assert!(w.app.model.status == status && !w.app.model.is_converting());
+    w.app.model.change_rate();
+    assert!(w.app.model.status.0 == Level::Bad && !w.app.model.is_converting());
 }

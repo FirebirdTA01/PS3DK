@@ -105,15 +105,25 @@ fn only_what_was_opened_is_marked() {
     e.select(500..500);
     e.insert_silence(100).unwrap();
     e.change_rate(22_050, 1, true).unwrap();
-    assert_eq!(e.state().treated, [0..250, 300..550]);
+    // The filter reaches over all of the silence, from both sides.
+    e.select(250..300);
+    e.trim().unwrap();
+    assert!(e.state().channels[0].iter().any(|&s| s != 0));
+    assert_eq!(e.state().treated, [0..50]);
+    // The middle of a longer one is made of silence alone.
+    let mut e = editor(vec![vec![500; 1000]], 44_100, None);
+    e.select(500..500);
+    e.insert_silence(1000).unwrap();
+    e.change_rate(22_050, 1, true).unwrap();
+    assert_eq!(e.state().treated, [0..310, 690..1000]);
+    let new = &e.state().channels[0];
+    assert!(new[310..690].iter().all(|&s| s == 0) && new[251] != 0 && new[748] != 0);
 }
 
 #[test]
 fn nothing_and_too_much() {
     let mut e = editor(vec![vec![5; 1000]], 44_100, None).with_max_len(1500);
-    for rate in [0, 44_100] {
-        assert_eq!(e.change_rate(rate, 1, false), Ok(None));
-    }
+    assert_eq!(e.change_rate(44_100, 1, false), Ok(None));
     assert_eq!(e.change_rate(88_200, 1, false), Err(EditError::TooLong));
     assert_eq!((e.undo_name(), e.state().rate), (None, 44_100));
     assert_eq!(editor(vec![vec![]], 44_100, None).change_rate(8000, 1, false), Ok(None));
@@ -135,6 +145,8 @@ fn a_loop_goes_to_whole_blocks() {
     // Exactly between two blocks is not exact.
     assert_eq!(to(0..2828, 2828, 44_100, 22_050), RatedLoop { range: Some(0..1400), exact: false });
     assert_eq!(to(280..308, 2800, 48_000, 8000), RatedLoop { range: None, exact: false });
+    // 70 to 105 is longer than a block, but the only one near both is 84.
+    assert_eq!(to(56..84, 84, 8000, 10_000), RatedLoop { range: None, exact: false });
     let mut e = editor(vec![vec![5; 2800]], 44_100, Some(280..2800));
     e.change_rate(48_000, 28, false).unwrap();
     assert_eq!([&e.state().loop_range, &e.state().opened_loop, &e.state().saved_loop], [&Some(308..3024); 3]);
@@ -192,4 +204,33 @@ fn a_rate_for_other_samples_is_thrown_away() {
     e.select(100..200);
     assert!(e.put_rated(new, 28, false).unwrap().is_some());
     assert_eq!((e.state().rate, &e.state().selection), (22_050, &(50..100)));
+}
+
+#[test]
+fn rates_that_are_too_far_apart_are_refused_first() {
+    let start = |from: u32, to: u32| editor(vec![vec![5; 100]], from, None).start_rate(to).map(|r| r.is_some());
+    for (from, to) in [(u32::MAX, 1000), (1000, u32::MAX), (1, 1000), (1000, 1), (0, 1000), (1000, 0), (1000, 400_001), (400_001, 1000)] {
+        assert_eq!(start(from, to), Err(EditError::RateFactor { from, to }));
+    }
+    assert_eq!((start(384_000, 1000), start(1000, 400_000), start(400_000, 1000)), (Ok(true), Ok(true), Ok(true)));
+    assert_eq!((start(0, 0), start(1, 1)), (Ok(false), Ok(false)));
+    // Near enough, but 800 million samples.
+    assert_eq!(editor(vec![vec![0; 2_000_000]], 480, None).start_rate(192_000).err(), Some(EditError::TooLong));
+}
+
+#[test]
+fn bad_numbers_are_no_panic() {
+    for (old, rate, block) in [(0, 8000, 28), (8000, 0, 28), (8000, 16_000, 0)] {
+        assert_eq!(rated_loop(&(0..28), 100, old, rate, block), RatedLoop { range: None, exact: false });
+    }
+    let mut e = editor(vec![vec![5; 100]], 22_050, Some(0..28));
+    let rated = |e: &Editor| e.start_rate(44_100).unwrap().unwrap().run();
+    assert_eq!(e.change_rate(44_100, 0, false), Err(EditError::NoBlock));
+    let new = rated(&e);
+    assert_eq!(e.put_rated(new, 0, false), Err(EditError::NoBlock));
+    // The limit is set after the start.
+    let new = rated(&e);
+    let mut e = e.with_max_len(150);
+    assert_eq!(e.put_rated(new, 28, false), Err(EditError::TooLong));
+    assert_eq!((e.undo_name(), e.state().rate, e.state().len()), (None, 22_050, 100));
 }

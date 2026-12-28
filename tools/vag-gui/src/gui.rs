@@ -429,7 +429,7 @@ impl App {
         let step = self.model.step();
         let marks = Marks {
             loop_range: self.model.loop_range().ok().flatten().map(|(start, end)| start as usize..end as usize),
-            loop_movable: true,
+            loop_movable: !self.model.is_converting(),
             play: self.model.play_mark(),
             rate,
             step,
@@ -558,24 +558,28 @@ impl App {
                     });
                 }
                 let rate = self.model.sound.as_ref().map_or(0, |sound| sound.rate);
+                let blocked = self.model.rate_blocked();
                 ui.horizontal_wrapped(|ui| {
-                    let button = ui.add_enabled(self.model.new_rate != rate, egui::Button::new("Change sample rate"));
+                    let button = ui.add_enabled(self.model.new_rate != rate && blocked.is_none(), egui::Button::new("Change sample rate"));
                     if button.on_hover_text("The same sound with more or fewer samples").clicked() {
                         self.model.change_rate();
                     }
-                    let field = egui::DragValue::new(&mut self.model.new_rate).range(1000..=192_000).speed(10.0).suffix(" Hz");
+                    let field = egui::DragValue::new(&mut self.model.new_rate).range(1000..=192_000).clamp_existing_to_range(false).speed(10.0).suffix(" Hz");
                     ui.add(field.update_while_editing(false));
                     ui.label("The whole sound, whatever is selected");
                 });
-                if let Some((old, moved)) = self.model.rated_loop().filter(|_| self.model.new_rate != rate) {
+                if let Some(why) = &blocked {
+                    ui::field_message(ui, ui::Tone::Danger, &format!("Not possible: {why}."));
+                }
+                if let Some((old, moved)) = self.model.rated_loop().filter(|_| self.model.new_rate != rate && blocked.is_none()) {
                     let (tone, text) = match moved.range {
-                        None => (ui::Tone::Warning, format!("The loop {} to {} would be shorter than one block, so it goes off.", old.start, old.end)),
+                        None => (ui::Tone::Warning, format!("The loop {} to {} goes off: both ends would land on the same block.", old.start, old.end)),
                         Some(r) if moved.exact => (ui::Tone::Neutral, format!("The loop {} to {} becomes {} to {}, exactly the same place.", old.start, old.end, r.start, r.end)),
                         Some(r) => (ui::Tone::Warning, format!("The loop {} to {} becomes {} to {}, the nearest blocks. It no longer fits its wave exactly, so the join can click.", old.start, old.end, r.start, r.end)),
                     };
                     ui::field_message(ui, tone, &text);
                 }
-                if self.model.new_rate < rate {
+                if self.model.new_rate < rate && blocked.is_none() {
                     let text = format!("Tones above {} Hz get lost.", self.model.new_rate / 2);
                     ui::field_message(ui, ui::Tone::Neutral, &text);
                 }
@@ -656,7 +660,7 @@ impl App {
         let len = self.model.sound.as_ref().map_or(0, |s| s.len());
         let wav = self.model.format() == Format::Wav;
         ui::card(ui, |ui| {
-            // A half typed loop would throw the new sound away.
+            // The loop that was shown before the click is the one that comes out.
             if self.model.is_converting() {
                 ui.disable();
             }
@@ -688,15 +692,18 @@ impl App {
             }
             let Some(most) = self.model.longest_crossfade() else { return };
             ui.horizontal_wrapped(|ui| {
-                let ready = !self.model.is_working() && self.model.crossfade <= most;
+                let ready = !self.model.is_working() && self.model.crossfade() <= most;
                 let button = ui.add_enabled(ready, egui::Button::new("Crossfade the join"));
                 if button.on_hover_text("Mixes the last samples of the loop with as many before its start. The start and end numbers of the loop stay").clicked() {
                     self.model.crossfade_loop();
                 }
-                let field = egui::DragValue::new(&mut self.model.crossfade).range(1..=sound_edit::MAX_LEN).suffix(" samples");
-                ui.add(field.update_while_editing(false));
+                let mut count = self.model.crossfade();
+                let field = egui::DragValue::new(&mut count).range(1..=sound_edit::MAX_LEN).suffix(" samples");
+                if ui.add(field.update_while_editing(false)).changed() {
+                    self.model.set_crossfade(count);
+                }
             });
-            if self.model.crossfade > most {
+            if self.model.crossfade() > most {
                 let text = match most {
                     0 => "A crossfade needs samples before the loop start.".to_owned(),
                     _ => format!("This loop can have a crossfade of at most {most} samples: they must be there before its start and inside of it."),

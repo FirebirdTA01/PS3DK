@@ -164,10 +164,13 @@ what would clip is refused unless **Allow clipping** is on.  The sound still beg
 its first sample, and a part of a sample at the end becomes a whole one.  A long sound
 takes a while; until it is done, the sound cannot be edited, played or exported.
 
+One of the two rates can be at most 400 times the other.
+
 The loop ends go to the nearest multiples of 28.  The window says before the click where
-that is, and whether it is exactly the same place.  If not, the loop no longer fits its
-wave exactly, and the join can click; **Crossfade the join** can help.  An opened VAG is
-compressed a second time as a whole.
+that is, and whether it is exactly the same place.  When both ends would land on the same
+block, the loop goes off.  If they are not exactly the same place, the loop no longer
+fits its wave exactly, and the join can click; **Crossfade the join** can help.  An
+opened VAG is compressed a second time as a whole.
 
 ## Set a loop
 

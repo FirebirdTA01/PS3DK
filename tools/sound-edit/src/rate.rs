@@ -16,6 +16,8 @@ const STEPS: usize = 512;
 const EDGE: f64 = 0.95;
 /// The shape of the Kaiser window: about 88 dB, more would make the edge wider.
 const SHAPE: f64 = 9.0;
+/// How many times as high the higher of the two rates can be.  The filter grows with it.
+pub const MAX_RATE_FACTOR: u32 = 400;
 /// Weights that are kept: 8 MB.
 const MOST_KNOWN: u64 = 1 << 20;
 
@@ -66,6 +68,11 @@ fn ratio(new: u32, old: u32) -> (u64, u64) {
     (u64::from(new) / a, u64::from(old) / a)
 }
 
+/// How many old samples count on each side of a new one.
+fn reach((new, old): (u64, u64)) -> usize {
+    (SIDE as u64 * old.max(new)).div_ceil(new) as usize
+}
+
 /// The weights of the old samples from `reach` before a place on, when the new
 /// sample is `part` of a sample behind it.  Their sum is 1.
 fn weights(filter: &Filter, part: f64, reach: usize, narrow: f64) -> Vec<f64> {
@@ -91,12 +98,13 @@ fn dot(weights: &[f64], samples: &[i16]) -> f64 {
 fn convert(channels: &[Vec<i16>], (new, old): (u64, u64), len: usize) -> (Vec<Vec<i16>>, usize) {
     let filter = Filter::new();
     let narrow = (new as f64 / old as f64).min(1.0);
-    let reach = (SIDE as f64 / narrow).ceil() as usize;
+    let reach = reach((new, old));
     let count = 2 * reach + 2;
     let at = |part: u64| weights(&filter, part as f64 / new as f64, reach, narrow);
     // The same few places between two samples come again and again.
     let known: Vec<Vec<f64>> = if new * count as u64 <= MOST_KNOWN { (0..new).map(at).collect() } else { Vec::new() };
-    let mut out = vec![Vec::with_capacity(len); channels.len()];
+    // Not `vec![...; n]`: a copy of an empty one has no room.
+    let mut out: Vec<Vec<i16>> = channels.iter().map(|_| Vec::with_capacity(len)).collect();
     let mut edge = vec![0; count];
     let mut clipped = 0;
     for i in 0..len as u64 {
@@ -133,15 +141,19 @@ fn convert(channels: &[Vec<i16>], (new, old): (u64, u64), len: usize) -> (Vec<Ve
 /// Where a loop is at another rate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RatedLoop {
-    /// `None` when nothing of it is left.
+    /// `None` when both ends would be the same block.
     pub range: Option<Range<usize>>,
     /// Both ends are at exactly the same time as before.
     pub exact: bool,
 }
 
 /// Both ends of a loop in a sound of `len` samples go to the nearest multiple of
-/// `block` that the new sound has.
+/// `block` that the new sound has.  Nothing is left when both are the same one, and for
+/// a rate or a block of 0.
 pub fn rated_loop(range: &Range<usize>, len: usize, old: u32, rate: u32, block: usize) -> RatedLoop {
+    if old == 0 || rate == 0 || block == 0 {
+        return RatedLoop { range: None, exact: false };
+    }
     let (new, old) = ratio(rate, old);
     let (step, last) = (old * block as u64, rated_len(len, (new, old)) / block);
     let place = |place: usize| ((2 * place as u64 * new + step) / (2 * step)).min(last as u64) as usize * block;
@@ -178,12 +190,17 @@ impl Rating {
 }
 
 impl Editor {
-    /// Prepare another rate for the whole sound.  Gives `None` when it has this rate,
-    /// and for the rate 0.
+    /// Prepare another rate for the whole sound.  Gives `None` when it has this rate.
+    /// Nothing is reserved yet when it is refused.
     pub fn start_rate(&self, rate: u32) -> Result<Option<Rating>, EditError> {
         let now = self.state();
-        if rate == 0 || rate == now.rate || now.is_empty() {
+        if rate == now.rate || now.is_empty() {
             return Ok(None);
+        }
+        let (low, high) = (rate.min(now.rate), rate.max(now.rate));
+        // This holds also for a rate of 0.
+        if high > low.saturating_mul(MAX_RATE_FACTOR) {
+            return Err(EditError::RateFactor { from: now.rate, to: rate });
         }
         let len = rated_len(now.len(), ratio(rate, now.rate));
         if len > self.max_len {
@@ -194,6 +211,9 @@ impl Editor {
 
     /// [`Self::start_rate`] and [`Self::put_rated`] in one go.
     pub fn change_rate(&mut self, rate: u32, block: usize, may_clip: bool) -> Result<Option<Done>, EditError> {
+        if block == 0 {
+            return Err(EditError::NoBlock);
+        }
         match self.start_rate(rate)? {
             Some(rating) => self.put_rated(rating.run(), block, may_clip),
             None => Ok(None),
@@ -210,6 +230,13 @@ impl Editor {
         if !Arc::ptr_eq(&from, &now.channels) || old_rate != now.rate {
             return Ok(None);
         }
+        if block == 0 {
+            return Err(EditError::NoBlock);
+        }
+        // The limit can be another one since the start.
+        if len > self.max_len {
+            return Err(EditError::TooLong);
+        }
         if clipped > 0 && !may_clip {
             return Err(EditError::TooLoud(clipped));
         }
@@ -219,9 +246,11 @@ impl Editor {
         let moved = |range: &Option<Range<usize>>| range.as_ref().and_then(|r| rated_loop(r, now.len(), now.rate, rate, block).range);
         let loop_range = moved(&now.loop_range);
         let change = if now.loop_range.is_some() && loop_range.is_none() { LoopChange::Removed } else { LoopChange::Kept };
-        // Every sample is new, and made of samples of the opened sound where it had some.
+        // Every sample is new, and made of samples of the opened sound as far as the
+        // filter reaches them.
+        let reach = reach((new, old));
         let treated = opened(now, &(0..now.len())).into_iter().map(|r| {
-            let (start, end) = (r.start as u64 * new / old, (r.end as u64 * new).div_ceil(old));
+            let (start, end) = (r.start.saturating_sub(reach) as u64 * new / old, ((r.end + reach) as u64 * new).div_ceil(old));
             start as usize..(end as usize).min(len)
         });
         let state = State {
