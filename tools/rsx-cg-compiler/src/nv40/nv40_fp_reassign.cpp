@@ -67,10 +67,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <initializer_list>
 #include <map>
 #include <numeric>
@@ -2203,8 +2203,8 @@ std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>&
     const char* moveSetting = std::getenv("RSX_FP_JOIN_MOVE");
     const bool move = !(moveSetting && moveSetting[0] == '0');
     const bool report = std::getenv("RSX_FP_JOIN_MOVE_REPORT") != nullptr;
-    const auto start = std::chrono::steady_clock::now();
-    const auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
+    const std::clock_t start = std::clock();
+    const auto seconds = [&] { return static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC; };
     Reassign withMove(diskWords, attrs);
     auto moved = withMove.removeCopies(keepUnreadFetches, steps, move);
     if (!move || withMove.lanesMoved() == 0) {
