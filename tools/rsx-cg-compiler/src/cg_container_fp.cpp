@@ -18,7 +18,6 @@
  * Strings are NOT deduplicated — the established compiler emits a fresh
  * copy of each semantic + name per parameter, even when two parameters
  * share the same semantic ("COLOR" appears twice in identity_f.fpo).
-#include <iostream>
  *
  * Resource codes (CGresource enum, from cg_bindlocations.h):
  *   - FP COLOR / COLOR0 → CG_COLOR0  = 2757 = 0x0ac5
@@ -1034,7 +1033,6 @@ ContainerResult emitFragmentContainerImpl(
                 d.res = unit < 0 ? kCgUndefined : kCgTexUnit0 + unit;
                 d.isReferenced = samplerLayout.used.count(g.valueId) ? 1u : 0u;
                 d.semantic  = rsx_cg::samplerRecordSemantic(g);
-                std::cerr << "DEBUG after samplerRecordSemantic: semantic='" << d.semantic << "'" << std::endl;
                 d.isShared  = rsx_cg::samplerRecordShared(g, d.isReferenced != 0);
                 d.var       = kCgUniform;
                 d.direction = kCgIn;
@@ -1588,7 +1586,6 @@ ContainerResult emitFragmentContainerImpl(
     // before the param's own embedded-constant record and name.
     for (size_t i = 0; i < params.size(); ++i)
     {
-        std::cerr << "DEBUG before strings: params[" << i << "].semantic='" << params[i].semantic << "' name='" << params[i].name << "'" << std::endl;
         if (!params[i].semantic.empty())
         {
             slots[i].semanticOffset =

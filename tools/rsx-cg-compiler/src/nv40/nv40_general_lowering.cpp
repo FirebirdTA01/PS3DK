@@ -10373,7 +10373,7 @@ private:
                    " does not name a known sampler");
             return;
         }
-        if (unitIt->second < 0) {
+        if (unitIt->second < 0 || unitIt->second > 3) {
             refuse("surviving vertex fetch has no valid texture unit");
             return;
         }
