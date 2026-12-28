@@ -44,10 +44,9 @@
  #   single_struct_return            VALUE: a helper that returns EXACTLY ONE
  #                                   struct local compiles and copies the tracked
  #                                   storage (mirror[0]=mirror[1]=t.zw here).
-  #   compute_wrap_refuse             REFUSAL: a helper whose ARGUMENT is itself a
-  #                                   struct-returning call (Plan q = wrap(compute()))
-  #                                   must refuse — the argument-inliner must not claim
-  #                                   the caller's destination.
+#   compute_wrap                    VALUE: a helper whose ARGUMENT is itself a
+#                                   struct-returning call (Plan q = wrap(compute())):
+#                                   compute's result goes to wrap's parameter, not to q.
   #   pick_with_call_arm_refuse       REFUSAL: a helper whose arm returns a CALL
   #                                   (`if (c) return mk(a); return r;`) is a non-local
   #                                   return; the frame has one base-name (r) AND a
@@ -228,10 +227,12 @@ value_rows single_struct_return "single return" 0,1,2,3 \
     "TEX0=0.75,0.25,1,-1 => 1,-1,1,-1"
 echo "  value ok: single-return helper's tracked storage is copied (mirror[0]=mirror[1]=t.zw)"
 
-# (c) the argument to wrap is itself a struct-returning call: the argument
-#     inliner must not claim the caller's `q`; the copy is refused.
-refuse_row compute_wrap_refuse \
-        "wrap(compute(...)) with compute returning a struct is refused (argument inliner must not claim the caller's destination)"
+# (c) the argument to wrap is itself a struct-returning call: its result goes
+#     to wrap's parameter and must not claim the caller's `q`.
+accept compute_wrap "wrap(compute(...)) with compute returning a struct"
+value_rows compute_wrap "wrap(compute(...))" 0,1,2,3 \
+    "TEX0=0.25,0.75,-0.5,0.125 => -0.5,0.125,0.25,0.75" \
+    "TEX0=0.75,0.25,1,-1 => 1,-1,0.75,0.25"
 
 # (d) a struct return that NAMES A CALL: `if (c) return mk(a); return r;`.
 #     The frame built one base-name return (r) AND one non-local (the mk(a)

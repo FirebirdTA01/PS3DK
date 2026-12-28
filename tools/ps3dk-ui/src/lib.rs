@@ -8,6 +8,7 @@
 use egui::epaint::Shadow;
 use egui::{Color32, Context, FontFamily, FontId, Margin, Rounding, Stroke, Style, TextStyle, Ui};
 
+pub mod wave;
 pub mod widgets;
 
 pub use widgets::*;

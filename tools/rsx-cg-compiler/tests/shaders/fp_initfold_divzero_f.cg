@@ -1,0 +1,3 @@
+// file-scope-initializer-fold: 1.0f / 0.0f is infinity (measured).
+static const float K = 1.0f / 0.0f;
+float4 main(float2 t : TEXCOORD0) : COLOR { return float4(t * K, 0, 1); }

@@ -3020,6 +3020,8 @@ jobs:
         run: bash tests/shader-compiler/parser-progress-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test an unknown local type is reported once, at the type
         run: bash tests/shader-compiler/local-declaration-error-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test an unknown semantic on the entry function is refused
+        run: bash tests/shader-compiler/entry-unknown-semantic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test every declarator in one declaration is declared
         run: bash tests/shader-compiler/multi-declarator-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test struct-return .rgb/.a swizzles emit their store like .xyz/.w
@@ -3073,6 +3075,11 @@ jobs:
         run: |
           cmake --build tools/rsx-cg-compiler/build --target source-encoder-refusal-test --parallel 2
           tools/rsx-cg-compiler/build/source-encoder-refusal-test
+      - name: Fragment loops with a write under a test, hand cases and six programs by value
+        run: |
+          cmake --build tools/rsx-cg-compiler/build --target fp-loop-join-unit-test --parallel 2
+          tools/rsx-cg-compiler/build/fp-loop-join-unit-test
+          bash tests/shader-compiler/fp-loop-values-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Registers assigned again over a finished fragment program
         run: bash tests/shader-compiler/fp-register-assignment-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Another order for fragment programs above 17 registers
@@ -3185,6 +3192,30 @@ jobs:
         run: bash tests/shader-compiler/preprocessor-integer-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A product that several adds read becomes part of them
         run: bash tests/shader-compiler/split-product-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "File and line after #line and other lines with #"
+        run: bash tests/shader-compiler/line-directive-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Qualifiers in any order, and struct S as a type
+        run: bash tests/shader-compiler/declaration-qualifier-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Functions that return a struct, their parameter or another result
+        run: bash tests/shader-compiler/struct-result-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Structs that have a value at file scope
+        run: bash tests/shader-compiler/file-scope-struct-value-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Writes to file-scope variables that a caller hides
+        run: bash tests/shader-compiler/hidden-global-write-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Array members of the struct that a function returns
+        run: bash tests/shader-compiler/call-result-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Arrays of structs with values at file scope
+        run: bash tests/shader-compiler/file-scope-struct-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Start values of structs and values taken from them
+        run: bash tests/shader-compiler/struct-start-value-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Constants of the short and char types
+        run: bash tests/shader-compiler/small-integer-constant-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Whole numbers beyond 2^24
+        run: bash tests/shader-compiler/large-integer-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Bit operators and their assignments on known whole numbers
+        run: bash tests/shader-compiler/bit-assignment-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Struct definitions where a type stands
+        run: bash tests/shader-compiler/struct-definition-place-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Compact containers list arrays and structs as trees
         run: bash tests/shader-compiler/compact-parameter-tree-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test dead texture removal preserves live fetches and discard

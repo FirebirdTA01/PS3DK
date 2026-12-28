@@ -180,9 +180,21 @@ std::string Preprocessor::process(const std::string& source, const std::string& 
 			processDirective(trimmedLine, output, logicalFile, logicalLine);
 			if (isMarker && active)
 			{
-				logicalLine = markerLine;
+				// A marker WITH a file name names the line of the text that
+				// follows it (the C rule).  A marker WITHOUT one names the line
+				// of the directive itself on the established compiler, so the
+				// next line is one less than the marker says - `#line 7` gives
+				// __LINE__ 6 on the next line.  Match it.
+				// Anything after the number counts like a file name there.
+				const size_t digits = trimmedLine.find_first_of("0123456789");
+				const bool bare = trimmedLine.find_first_not_of("0123456789", digits) == std::string::npos;
+				logicalLine = bare ? markerLine - 1 : markerLine;
 				if (!markerFile.empty())
 					logicalFile = markerFile;
+				// The marker itself is in the output too, and its reader takes
+				// the number as it stands.
+				nextEmittedLine = markerLine;
+				nextEmittedFile = logicalFile;
 				splicedIndex++;
 				lineNum++;
 				continue;
@@ -402,10 +414,6 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 	else
 	{
 		iss >> cmd;
-		if(cmd.empty())
-		{
-			throw std::runtime_error("Invalid preprocessor directive: " + directive);
-		}
 	}
 
 	// THE DIRECTIVE NAME ENDS AT THE FIRST NON-IDENTIFIER CHARACTER, not at
@@ -429,6 +437,15 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 	// `(N)` is not one.  Splitting the name off here reproduces both: the
 	// expression directives get their `(`, and processIfdef's own regex
 	// still refuses `(N)` by name.
+	//
+	// A `#` without a name takes the path of `#line`: `# 30` and `# 30 "file"`
+	// are line markers, and the established compiler ignores `#` alone and
+	// `# !!`.
+	if(cmd.empty() || (!std::isalpha(static_cast<unsigned char>(cmd[0])) && cmd[0] != '_'))
+	{
+		cmd = "line";
+	}
+	else
 	{
 		size_t n = 0;
 		while (n < cmd.size() &&
@@ -490,7 +507,12 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 	{
 		if (conditionalStack.empty() || conditionalStack.top().active)
 		{
-			output += directive + "\n"; // Just pass it through
+			// A marker is passed through; any other line that starts with # and
+			// no name says nothing, as on the established compiler.
+			int markerLine = 0;
+			std::string markerFile;
+			if (Lexer::parseLineMarker(directive, markerLine, markerFile))
+				output += directive + "\n";
 		}
 	}
 	else if (cmd == "error")
@@ -531,8 +553,9 @@ void Preprocessor::processInclude(const std::string& directive, std::string& out
 		bool isSystem = (match[1] == "<");
 		std::string filename = match[2];
 
-		// Locate the file
-		std::string filepath = findIncludeFile(filename, isSystem, currentFile);
+		// Locate the file: next to the file that is really read.  currentFile
+		// is the name for messages, which a #line can change.
+		std::string filepath = findIncludeFile(filename, isSystem, currentProcessingFile);
 		if (filepath.empty())
 		{
 			throw std::runtime_error(currentFile + ":" + std::to_string(lineNum) + ": Cannot find include file: " + filename);
@@ -544,6 +567,7 @@ void Preprocessor::processInclude(const std::string& directive, std::string& out
 			return;
 		}
 
+		const std::string savedFile = currentProcessingFile;
 		currentProcessingFile = filepath;
 
 		std::string fileContent = readFile(filepath);
@@ -571,7 +595,6 @@ void Preprocessor::processInclude(const std::string& directive, std::string& out
 		// text after the #include is the includer's again, whatever the
 		// header said its name was.  __LINE__ needs nothing: it is rebound
 		// on every line.
-		const std::string savedFile = currentProcessingFile;
 		const MacroDefinition savedFileMacro = macros["__FILE__"];
 		includeDepth++;
 		std::string processedContent;

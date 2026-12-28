@@ -1,0 +1,11 @@
+[package]
+name = "sound-edit"
+description = "Cut, copy, paste and undo for 16-bit sounds, shared by the PS3DK sound tools"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]

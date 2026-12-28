@@ -154,6 +154,7 @@ private:
 
     // Current context during analysis
     FunctionDecl* currentFunction_ = nullptr;
+    bool uniformDefault_ = false;   // in the default of a uniform
 
     // EVERY function declaration seen, in source order - prototypes INCLUDED.
     // The symbol table does not expose a name->FunctionDecl list and could not
@@ -202,6 +203,7 @@ private:
 
     // Declaration analysis
     void collectStructDecl(StructDecl* decl);
+    bool refuseRecursiveStructs(const TranslationUnit& unit);
     void collectFunctionDecl(FunctionDecl* decl);
     void collectVarDecl(VarDecl* decl);
     // Validates the SHAPE of a uniform entry parameter's default value
@@ -334,6 +336,7 @@ private:
     void validateVertexShader();
     void validateFragmentShader();
     void collectShaderIO(FunctionDecl* entryPoint);
+    void checkEntrySemantics(FunctionDecl* entryPoint);
 };
 
 // ============================================================================

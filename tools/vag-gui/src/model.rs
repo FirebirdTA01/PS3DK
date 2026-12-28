@@ -1,0 +1,837 @@
+//! Everything the window can do, without the window.
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ps3dk_ui::wave::{snap, LoopEdge, Play};
+use sound_edit::{Clip, EditError, Editor, LoopChange, Piece, State, MAX_LEN};
+
+use crate::audio::{Output, Playing, Source};
+use crate::export::{existing, output_paths, write_files, Existing};
+use crate::sound::{check_loop, check_name, encode, last_loop_end, LoopError, Sound, Vag};
+
+const BLOCK: u64 = SIZE as u64;
+const SIZE: usize = vagconv::VAG_SAMPLES_PER_BLOCK;
+/// The device still plays its last buffers when the source has ended.
+const TAIL: Duration = Duration::from_millis(400);
+
+fn samples((start, end): (u64, u64)) -> Range<usize> {
+    start as usize..end as usize
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The opened WAV file.
+    Source,
+    /// The selected samples as they are, or everything from the cursor on.
+    Selection,
+    /// The encoded sound from its start, on through the loop.
+    Encoded,
+    /// The encoded sound from one second before the loop end, on through the
+    /// loop.
+    Loop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Info,
+    Good,
+    Bad,
+}
+
+/// The settings that an encoded sound was made with.
+type Key = (String, Option<(u64, u64)>);
+type Encoded = Arc<Vec<Vec<u8>>>;
+type Samples = Arc<Vec<Vec<i16>>>;
+
+/// What to do when the encoder is done.
+#[derive(Debug, Clone)]
+enum Then {
+    Play(Mode),
+    Export { paths: Vec<PathBuf>, replace: Vec<Existing> },
+}
+
+struct Job {
+    key: Key,
+    then: Then,
+    result: Receiver<Result<Encoded, String>>,
+}
+
+/// What the last export has put into its files.
+struct Exported {
+    samples: Samples,
+    rate: u32,
+    loop_range: Option<Range<usize>>,
+    /// The place in the opened sound that came next behind what was written, also
+    /// when new samples stood in between.
+    next: Option<usize>,
+}
+
+impl Exported {
+    /// A VAG ends with its loop; what is behind the loop end is not written.
+    fn written(&self) -> usize {
+        self.loop_range.as_ref().map_or(self.samples[0].len(), |range| range.end)
+    }
+
+    /// Whether `samples` begin with all that was written.  Without a loop that was
+    /// everything, so longer ones are an edit.
+    fn begins(&self, samples: &Samples, rate: u32) -> bool {
+        let end = self.written();
+        let fits = |len: usize| len == end || (len > end && self.loop_range.is_some());
+        Arc::ptr_eq(&self.samples, samples)
+            || (self.rate == rate && self.samples.len() == samples.len() && self.samples.iter().zip(samples.iter()).all(|(a, b)| fits(b.len()) && a[..end] == b[..end]))
+    }
+}
+
+/// Where the first sample at `place` or behind it that is left of the opened
+/// sound was there.
+fn first_opened(pieces: &[Piece], place: usize) -> Option<usize> {
+    pieces.iter().find(|p| p.at + p.len > place).map(|p| p.from + place.saturating_sub(p.at))
+}
+
+/// Whether all of the `len` samples from `place` on are one piece of the opened
+/// sound that reaches to its end.
+fn is_opened_end(pieces: &[Piece], place: usize, len: usize, opened: usize) -> bool {
+    pieces.last().is_some_and(|p| p.at <= place && p.at + p.len == len && p.from + p.len == opened)
+}
+
+/// How samples compare with the last export.  Long sounds are compared only once.
+#[derive(Clone)]
+struct Compared {
+    samples: Samples,
+    /// The export begins with them.
+    begins: bool,
+    /// Behind that they are not the untouched end of the opened file.
+    rest: bool,
+}
+
+struct Preview {
+    mode: Mode,
+    playing: Playing,
+    /// The status that its start has set.
+    note: String,
+    ended: Option<Instant>,
+}
+
+pub struct Model {
+    pub sound: Option<Sound>,
+    pub name: String,
+    pub loop_on: bool,
+    pub loop_start: String,
+    pub loop_end: String,
+    /// The selected samples.  An empty range is the cursor.
+    pub selection: Range<usize>,
+    pub folder: PathBuf,
+    stem: String,
+    /// `stem` is the user's, not the proposal.
+    stem_typed: bool,
+    pub status: (Level, String),
+    /// The existing files that an export would replace; the window asks.
+    pub confirm: Option<Vec<Existing>>,
+    /// Exports that failed.  They stay until the user dismisses them, because
+    /// they can name the only copy of an old file.
+    pub export_errors: Vec<String>,
+    /// The samples that a click on "Insert silence" puts in.
+    pub silence: usize,
+    /// How many files were opened.
+    pub opened: u64,
+    whole_blocks: bool,
+    editor: Option<Editor>,
+    /// The samples as they were opened, and the VAG file that holds them.
+    original: Option<(Samples, Option<Vag>)>,
+    exported: Option<Exported>,
+    compared: RefCell<Option<Compared>>,
+    clip: Option<Clip>,
+    output: Box<dyn Output>,
+    preview: Option<Preview>,
+    /// How many previews were started.
+    runs: u64,
+    encoded: Option<(Key, Encoded)>,
+    job: Option<Job>,
+}
+
+impl Model {
+    pub fn new(output: Box<dyn Output>) -> Model {
+        Model {
+            sound: None,
+            name: String::new(),
+            loop_on: false,
+            loop_start: String::new(),
+            loop_end: String::new(),
+            selection: 0..0,
+            folder: PathBuf::new(),
+            stem: String::new(),
+            stem_typed: false,
+            status: (Level::Info, "Open a WAV or VAG file".into()),
+            confirm: None,
+            export_errors: Vec::new(),
+            silence: 1000,
+            opened: 0,
+            whole_blocks: true,
+            editor: None,
+            original: None,
+            exported: None,
+            compared: RefCell::new(None),
+            clip: None,
+            output,
+            preview: None,
+            runs: 0,
+            encoded: None,
+            job: None,
+        }
+    }
+
+    /// Open a file.  When it cannot be read, the sound that is open stays.
+    pub fn open(&mut self, path: &Path) {
+        if self.is_exporting() {
+            return self.fail("still exporting; open the file when that is done".into());
+        }
+        let sound = match Sound::open(path) {
+            Ok(sound) => sound,
+            Err(e) => return self.fail(e),
+        };
+        self.preview = None;
+        self.encoded = None;
+        self.job = None;
+        self.confirm = None;
+        self.stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        self.stem_typed = false;
+        self.folder = path.parent().map(Path::to_owned).unwrap_or_default();
+        let range = match &sound.vag {
+            Some(vag) => vag.loop_range,
+            None => None,
+        };
+        self.name = match &sound.vag {
+            Some(vag) => vag.name.clone(),
+            // A name that does not fit is left to the user, not cut.
+            None if check_name(&self.stem).is_ok() => self.stem.clone(),
+            None => String::new(),
+        };
+        self.loop_on = range.is_some();
+        let (start, end) = range.unwrap_or((0, last_loop_end(sound.len())));
+        (self.loop_start, self.loop_end) = (start.to_string(), end.to_string());
+        self.selection = 0..0;
+        self.opened += 1;
+        self.original = Some((sound.channels.clone(), sound.vag.clone()));
+        self.exported = None;
+        self.compared = RefCell::new(None);
+        self.whole_blocks = true;
+        self.editor = Some(Editor::new(State::new(sound.channels.clone(), sound.rate, range.map(samples))));
+        self.status = (Level::Good, format!("Opened {}", path.display()));
+        self.sound = Some(sound);
+        self.propose_name();
+    }
+
+    pub fn set_folder(&mut self, folder: PathBuf) {
+        self.folder = folder;
+        self.propose_name();
+    }
+
+    /// The file name of the export without its extension.
+    pub fn stem(&self) -> &str {
+        &self.stem
+    }
+
+    /// The user has edited the file name.  Only here is decided whose name it is:
+    /// the one that is proposed now stays automatic, every other one is the user's
+    /// and never changes by itself.
+    pub fn set_stem(&mut self, stem: String) {
+        self.stem = stem;
+        self.stem_typed = self.stem != self.proposal();
+    }
+
+    /// The name of the opened file, or another one when the export would write over
+    /// that file.
+    fn proposal(&self) -> String {
+        let Some(sound) = &self.sound else { return String::new() };
+        let name = sound.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let taken = self.paths(&name).is_ok_and(|paths| self.opened_file(&paths).is_some());
+        if taken { name + "_edited" } else { name }
+    }
+
+    /// The file name, and whether it is the user's.
+    pub fn stem_state(&self) -> (String, bool) {
+        (self.stem.clone(), self.stem_typed)
+    }
+
+    /// Go back to an earlier [`Model::stem_state`], when the user gives up typing.
+    pub fn restore_stem(&mut self, (stem, typed): (String, bool)) {
+        (self.stem, self.stem_typed) = (stem, typed);
+        self.propose_name();
+    }
+
+    fn propose_name(&mut self) {
+        if !self.stem_typed {
+            self.stem = self.proposal();
+        }
+    }
+
+    fn fail(&mut self, message: String) {
+        self.status = (Level::Bad, message);
+    }
+
+    /// The loop as typed, `None` when it is off.
+    pub fn loop_range(&self) -> Result<Option<(u64, u64)>, LoopError> {
+        let Some(sound) = self.sound.as_ref().filter(|_| self.loop_on) else { return Ok(None) };
+        check_loop(&self.loop_start, &self.loop_end, sound.len()).map(Some)
+    }
+
+    /// Move an end of the loop to the block border next to `to`.  The loop keeps
+    /// at least one block.
+    pub fn move_loop(&mut self, edge: LoopEdge, to: usize) {
+        let (Ok(Some((start, end))), false) = (self.loop_range(), self.is_vag()) else { return };
+        let last = last_loop_end(self.sound.as_ref().map_or(0, Sound::len));
+        let to = (to as u64 + BLOCK / 2) / BLOCK * BLOCK;
+        match edge {
+            LoopEdge::Start => self.loop_start = to.min(end - BLOCK).to_string(),
+            LoopEdge::End => self.loop_end = to.clamp(start + BLOCK, last).to_string(),
+        }
+    }
+
+    /// The loop for an edit.  It need not be on whole blocks: an edit before it
+    /// can have moved it, and the user corrects that before the export.
+    fn typed_loop(&self) -> Result<Option<Range<usize>>, String> {
+        if !self.loop_on {
+            return Ok(None);
+        }
+        let len = self.sound.as_ref().map_or(0, Sound::len);
+        let read = |text: &str| text.trim().parse::<usize>().ok();
+        match (read(&self.loop_start), read(&self.loop_end)) {
+            (Some(start), Some(end)) if start < end && end <= len => Ok(Some(start..end)),
+            _ => Err("correct the loop first, or switch it off".into()),
+        }
+    }
+
+    /// Make a change to the samples.  `act` gives what the status says.
+    fn edit(&mut self, act: impl FnOnce(&mut Editor) -> Result<(String, LoopChange), EditError>) {
+        if self.is_exporting() {
+            return self.fail("still exporting; change the sound when that is done".into());
+        }
+        let range = match self.typed_loop() {
+            Ok(range) => range,
+            Err(e) => return self.fail(e),
+        };
+        let Some(editor) = &mut self.editor else { return };
+        editor.select(self.selection.clone());
+        editor.set_loop(range);
+        match act(editor) {
+            Ok((done, change)) => {
+                self.take_state();
+                let end = match change {
+                    LoopChange::Kept => "",
+                    LoopChange::Changed => ". The loop has changed with it",
+                    LoopChange::Removed => ". Nothing of the loop is left, so it is off",
+                };
+                self.status = (Level::Good, format!("{done}{end}"));
+            }
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    /// Show the state of the editor.
+    fn take_state(&mut self) {
+        let (Some(editor), Some(sound)) = (&self.editor, &mut self.sound) else { return };
+        let state = editor.state().clone();
+        // The samples of the opened file are those of its VAG blocks; all others
+        // must be encoded.
+        sound.vag = self.original.as_ref().filter(|(old, _)| Arc::ptr_eq(old, &state.channels)).and_then(|(_, vag)| vag.clone());
+        sound.channels = state.channels;
+        sound.rate = state.rate;
+        self.selection = state.selection;
+        self.loop_on = state.loop_range.is_some();
+        let range = state.loop_range.unwrap_or(0..last_loop_end(sound.len()) as usize);
+        (self.loop_start, self.loop_end) = (range.start.to_string(), range.end.to_string());
+        // They belong to the old samples.
+        self.preview = None;
+        self.job = None;
+        self.encoded = None;
+        self.propose_name();
+    }
+
+    /// Whether the samples differ from the opened file.
+    pub fn is_edited(&self) -> bool {
+        match (&self.sound, &self.original) {
+            (Some(sound), Some((old, _))) => !Arc::ptr_eq(&sound.channels, old),
+            _ => false,
+        }
+    }
+
+    /// Whether the opened file is a VAG, also when its samples were edited since.
+    pub fn from_vag(&self) -> bool {
+        self.original.as_ref().is_some_and(|(_, vag)| vag.is_some())
+    }
+
+    /// Whether an edit has moved samples of an opened VAG off its blocks, so that
+    /// they are compressed a second time.
+    pub fn is_shifted(&self) -> bool {
+        self.from_vag() && self.editor.as_ref().is_some_and(|editor| editor.state().shifted(SIZE))
+    }
+
+    /// The switch for an opened VAG.
+    pub fn whole_blocks(&self) -> bool {
+        self.whole_blocks
+    }
+
+    pub fn set_whole_blocks(&mut self, on: bool) {
+        self.whole_blocks = on;
+        let (step, len) = (self.step(), self.sound.as_ref().map_or(0, Sound::len));
+        self.selection = snap(self.selection.start, step, len)..snap(self.selection.end, step, len);
+    }
+
+    /// Selections are whole multiples of this.  The loop has its own rule.
+    pub fn step(&self) -> usize {
+        if self.whole_blocks && self.from_vag() { SIZE } else { 1 }
+    }
+
+    /// The samples that "Insert silence" puts in: `silence`, in whole steps.
+    pub fn silence_len(&self) -> usize {
+        let step = self.step();
+        snap(self.silence, step, MAX_LEN / step * step).max(step)
+    }
+
+    /// What would be lost with this sound: samples or a loop that are neither in
+    /// the opened file nor in those of the last export.  A loop that has only moved
+    /// with an edit is not named.
+    pub fn unsaved(&self) -> Option<&'static str> {
+        let (sound, editor, (original, vag)) = (self.sound.as_ref()?, self.editor.as_ref()?, self.original.as_ref()?);
+        // The loop of a VAG file cannot be changed before its samples are.
+        if sound.vag.is_some() {
+            return None;
+        }
+        // What is typed and is no loop counts as a change.
+        let range = self.typed_loop().ok();
+        let opened = vag.as_ref().and_then(|vag| vag.loop_range).map(samples);
+        if Arc::ptr_eq(&sound.channels, original) && range == Some(opened) {
+            return None;
+        }
+        let Compared { begins, rest, .. } = self.compare(sound, original, &editor.state().pieces);
+        let exported = self.exported.as_ref().filter(|_| begins);
+        let looped = range.as_ref() != Some(exported.map_or(&editor.state().saved_loop, |e| &e.loop_range));
+        let edits = !Arc::ptr_eq(&sound.channels, original) && exported.is_none();
+        match (edits, rest, looped) {
+            (true, _, true) => Some("the edits and the loop"),
+            (true, _, false) => Some("the edits"),
+            (false, true, true) => Some("the loop, and the sound behind the exported loop end"),
+            (false, true, false) => Some("the sound behind the loop end, which was not exported"),
+            (false, false, true) => Some("the loop"),
+            (false, false, false) => None,
+        }
+    }
+
+    fn compare(&self, sound: &Sound, original: &Samples, pieces: &[Piece]) -> Compared {
+        let mut last = self.compared.borrow_mut();
+        if let Some(known) = last.as_ref().filter(|known| Arc::ptr_eq(&known.samples, &sound.channels)) {
+            return known.clone();
+        }
+        let exported = self.exported.as_ref().filter(|e| e.begins(&sound.channels, sound.rate));
+        // The samples of the opened file are safe whatever was exported.
+        let rest = exported.filter(|_| !Arc::ptr_eq(&sound.channels, original)).is_some_and(|e| {
+            let (end, len) = (e.written(), sound.len());
+            len > end && !(is_opened_end(pieces, end, len, original[0].len()) && first_opened(pieces, end) == e.next)
+        });
+        last.insert(Compared { samples: sound.channels.clone(), begins: exported.is_some(), rest }).clone()
+    }
+
+    pub fn has_clip(&self) -> bool {
+        self.clip.is_some()
+    }
+
+    /// Gives whether something was copied.
+    pub fn copy(&mut self) -> bool {
+        let Some(editor) = &mut self.editor else { return false };
+        editor.select(self.selection.clone());
+        match editor.copy() {
+            Ok(clip) => {
+                self.status = (Level::Good, format!("Copied {} samples", clip.channels[0].len()));
+                self.clip = Some(clip);
+                true
+            }
+            Err(e) => {
+                self.fail(e.to_string());
+                false
+            }
+        }
+    }
+
+    /// Gives whether something was cut.
+    pub fn cut(&mut self) -> bool {
+        let mut cut = None;
+        self.edit(|editor| {
+            let (clip, change) = editor.cut()?;
+            let done = format!("Cut {} samples", clip.channels[0].len());
+            cut = Some(clip);
+            Ok((done, change))
+        });
+        let done = cut.is_some();
+        if done {
+            self.clip = cut;
+        }
+        done
+    }
+
+    pub fn paste(&mut self) {
+        let Some(clip) = self.clip.take() else { return self.fail("nothing was copied yet".into()) };
+        let vag = self.from_vag();
+        self.edit(|editor| {
+            let (count, old) = (clip.channels[0].len(), editor.state().selection.clone());
+            let change = editor.paste(&clip)?;
+            let mut done = format!("Pasted {count} samples");
+            if vag && count.abs_diff(old.len()) % SIZE != 0 && editor.state().shifted_from(SIZE, old.start + count) {
+                let what = if count % SIZE != 0 { "That is" } else { "The length has changed by" };
+                done += &format!(". {what} no whole number of blocks ({SIZE} samples), so the sound after it is compressed again");
+            }
+            Ok((done, change))
+        });
+        self.clip = Some(clip);
+    }
+
+    pub fn delete(&mut self) {
+        let count = self.selection.len();
+        self.edit(|editor| Ok((format!("Deleted {count} samples"), editor.delete()?)));
+    }
+
+    /// Keep only the selection.
+    pub fn trim(&mut self) {
+        let count = self.selection.len();
+        if count > 0 && self.sound.as_ref().is_some_and(|sound| self.selection == (0..sound.len())) {
+            // No edit: a VAG stays the file it is, and what plays goes on.
+            self.status = (Level::Info, "The whole sound is selected, nothing to trim".into());
+            return;
+        }
+        self.edit(|editor| Ok((format!("Kept {count} samples"), editor.trim()?)));
+    }
+
+    pub fn insert_silence(&mut self) {
+        let count = self.silence_len();
+        self.edit(|editor| Ok((format!("Inserted {count} samples of silence"), editor.insert_silence(count)?)));
+    }
+
+    /// The step that [`Model::undo`] takes back.
+    pub fn undo_name(&self) -> Option<&'static str> {
+        self.editor.as_ref()?.undo_name()
+    }
+
+    pub fn redo_name(&self) -> Option<&'static str> {
+        self.editor.as_ref()?.redo_name()
+    }
+
+    pub fn undo(&mut self) {
+        self.go("Undone", Editor::undo);
+    }
+
+    pub fn redo(&mut self) {
+        self.go("Done again", Editor::redo);
+    }
+
+    fn go(&mut self, what: &str, step: fn(&mut Editor) -> Option<&'static str>) {
+        if self.is_exporting() {
+            return self.fail("still exporting; change the sound when that is done".into());
+        }
+        let range = self.typed_loop();
+        let Some(editor) = &mut self.editor else { return };
+        // The way back must lead to what the user sees now.
+        editor.select(self.selection.clone());
+        if let Ok(range) = range {
+            editor.set_loop(range);
+        }
+        if let Some(name) = step(editor) {
+            self.take_state();
+            self.status = (Level::Info, format!("{what}: {name}"));
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        self.selection = 0..self.sound.as_ref().map_or(0, Sound::len);
+    }
+
+    /// Start with the selection or at the cursor, or stop what plays.
+    pub fn play_or_stop(&mut self) {
+        if self.is_exporting() {
+            return;
+        }
+        if self.preview.is_some() || self.is_busy() {
+            self.stop();
+        } else {
+            self.play(Mode::Selection);
+        }
+    }
+
+    pub fn is_vag(&self) -> bool {
+        self.sound.as_ref().is_some_and(|s| s.vag.is_some())
+    }
+
+    /// The files that an export writes: VAG files from a WAV, a WAV from a VAG.
+    pub fn outputs(&self) -> Result<Vec<PathBuf>, String> {
+        let paths = self.paths(&self.stem)?;
+        match self.opened_file(&paths) {
+            Some(p) => Err(format!("{} is the opened file itself", p.display())),
+            None => Ok(paths),
+        }
+    }
+
+    fn paths(&self, stem: &str) -> Result<Vec<PathBuf>, String> {
+        let sound = self.sound.as_ref().ok_or("no sound is open")?;
+        let extension = if sound.vag.is_some() { "wav" } else { "vag" };
+        output_paths(&self.folder, stem, extension, sound.channels.len())
+    }
+
+    /// The path that is the opened file.
+    fn opened_file<'a>(&self, paths: &'a [PathBuf]) -> Option<&'a PathBuf> {
+        let sound = self.sound.as_ref()?;
+        paths.iter().find(|p| same_file::is_same_file(p, &sound.path).unwrap_or(false))
+    }
+
+    fn key(&self) -> Result<Key, String> {
+        check_name(&self.name)?;
+        let range = self.loop_range().map_err(|e| format!("loop: {}", e.message))?;
+        Ok((self.name.clone(), range))
+    }
+
+    pub fn play(&mut self, mode: Mode) {
+        if self.is_exporting() {
+            return;
+        }
+        // A new request takes the place of one that still waits for the encoder.
+        self.preview = None;
+        self.job = None;
+        let Some(sound) = &self.sound else { return };
+        if mode == Mode::Source && sound.vag.is_none() {
+            let source = Source::pcm(sound.channels.clone());
+            return self.start(mode, source, None);
+        }
+        if mode == Mode::Selection {
+            let part = if self.selection.is_empty() { self.selection.start..sound.len() } else { self.selection.clone() };
+            if part.is_empty() {
+                return self.fail("the cursor is at the end of the sound".into());
+            }
+            let source = Source::pcm_part(sound.channels.clone(), part);
+            return self.start(mode, source, None);
+        }
+        if let Some(vag) = &sound.vag {
+            let (files, range) = (vec![vag.bytes.clone()], vag.loop_range);
+            return self.play_encoded(mode, &files, range);
+        }
+        match self.key() {
+            Ok(key) => self.encode_then(key, Then::Play(mode)),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn play_encoded(&mut self, mode: Mode, files: &[Vec<u8>], range: Option<(u64, u64)>) {
+        let rate = self.sound.as_ref().map_or(1, |s| s.rate) as usize;
+        let from = match (mode, range) {
+            (Mode::Loop, Some((_, end))) => (end as usize).saturating_sub(rate),
+            (Mode::Loop, None) => return self.fail("the sound has no loop".into()),
+            _ => 0,
+        };
+        match Source::vag(files, from) {
+            Ok(source) => self.start(mode, source, range),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn start(&mut self, mode: Mode, source: Source, range: Option<(u64, u64)>) {
+        let rate = self.sound.as_ref().map_or(1, |s| s.rate);
+        match self.output.start(source, rate) {
+            Ok(playing) => {
+                let what = match (mode, range) {
+                    (Mode::Source, _) => "the source".into(),
+                    (Mode::Selection, _) if self.selection.is_empty() => format!("from sample {}", self.selection.start),
+                    (Mode::Selection, _) => format!("samples {} to {}", self.selection.start, self.selection.end),
+                    (_, Some((start, end))) => format!("the encoded sound, loop {start} to {end}"),
+                    (_, None) => "the encoded sound".to_string(),
+                };
+                let note = format!("Playing {what}");
+                self.runs += 1;
+                self.preview = Some(Preview { mode, playing, note: note.clone(), ended: None });
+                self.status = (Level::Info, note);
+            }
+            Err(e) => self.fail(format!("cannot play: {e}. Editing and export work without it.")),
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.preview = None;
+        if let Some(Job { then: Then::Play(_), .. }) = self.job {
+            self.job = None;
+        }
+        self.status = (Level::Info, "Stopped".into());
+    }
+
+    /// What is playing, and the sample it is at.
+    pub fn playing(&self) -> Option<(Mode, usize)> {
+        self.preview.as_ref().map(|p| (p.mode, p.playing.progress.position()))
+    }
+
+    /// The same for the waveform.
+    pub fn play_mark(&self) -> Option<Play> {
+        let progress = &self.preview.as_ref()?.playing.progress;
+        Some(Play { run: self.runs, start: progress.start(), at: progress.position() })
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub fn is_exporting(&self) -> bool {
+        matches!(self.job, Some(Job { then: Then::Export { .. }, .. }))
+    }
+
+    /// Why nothing can be exported now.
+    pub fn export_blocked(&self) -> Option<String> {
+        if self.is_exporting() {
+            return Some("an export is running".into());
+        }
+        let key = if self.is_vag() { Ok(()) } else { self.key().map(drop) };
+        self.outputs().map(drop).and(key).err()
+    }
+
+    /// Export, or ask first when a file is in the way.
+    pub fn export(&mut self) {
+        if self.is_exporting() {
+            return;
+        }
+        // Before the question about old files: nothing would be written.
+        if let Some(why) = self.export_blocked() {
+            return self.fail(format!("Not possible now: {why}"));
+        }
+        let paths = match self.outputs() {
+            Ok(paths) => paths,
+            Err(e) => return self.fail(e),
+        };
+        match existing(&paths) {
+            Ok(old) if old.is_empty() => self.export_to(paths, old),
+            Ok(old) => self.confirm = Some(old),
+            Err(e) => self.fail_export(e),
+        }
+    }
+
+    /// The answer to [`Model::confirm`].  Only the files that were named are
+    /// replaced.
+    pub fn answer(&mut self, replace: bool) {
+        let Some(old) = self.confirm.take() else { return };
+        if !replace {
+            self.status = (Level::Info, "Nothing was written".into());
+            return;
+        }
+        match self.outputs() {
+            Ok(paths) => self.export_to(paths, old),
+            Err(e) => self.fail_export(e),
+        }
+    }
+
+    fn export_to(&mut self, paths: Vec<PathBuf>, replace: Vec<Existing>) {
+        let Some(sound) = &self.sound else { return };
+        if sound.vag.is_some() {
+            let wav = vagconv::write_wav(&sound.channels[0], 1, sound.rate).map_err(|e| e.to_string());
+            return match wav {
+                Ok(wav) => {
+                    self.write(paths, vec![wav], replace);
+                }
+                Err(e) => self.fail_export(e),
+            };
+        }
+        match self.key() {
+            Ok(key) => self.encode_then(key, Then::Export { paths, replace }),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    /// Gives whether the files were written.
+    fn write(&mut self, paths: Vec<PathBuf>, contents: Vec<Vec<u8>>, replace: Vec<Existing>) -> bool {
+        let names = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" and ");
+        let files: Vec<_> = paths.into_iter().zip(contents).collect();
+        match write_files(&files, &replace) {
+            Ok(()) => {
+                self.status = (Level::Good, format!("Wrote {names}"));
+                true
+            }
+            Err(e) => {
+                self.fail_export(e);
+                false
+            }
+        }
+    }
+
+    fn fail_export(&mut self, message: String) {
+        if self.export_errors.last() != Some(&message) {
+            self.export_errors.push(message.clone());
+        }
+        self.fail(format!("The export failed: {message}"));
+    }
+
+    /// Encode in the background, unless the sound is there already.
+    fn encode_then(&mut self, key: Key, then: Then) {
+        if let Some((_, encoded)) = self.encoded.as_ref().filter(|(k, _)| *k == key) {
+            let encoded = encoded.clone();
+            self.job = None;
+            return self.finish(&key, &encoded, then);
+        }
+        let Some(sound) = &self.sound else { return };
+        let (channels, rate, (name, range)) = (sound.channels.clone(), sound.rate, key.clone());
+        let (send, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            // Nobody listens any more when another file was opened.
+            let _ = send.send(encode(&channels, rate, &name, range).map(Arc::new));
+        });
+        self.status = (Level::Info, "Encoding...".into());
+        self.job = Some(Job { key, then, result });
+    }
+
+    fn finish(&mut self, key: &Key, encoded: &Encoded, then: Then) {
+        match then {
+            Then::Play(mode) => self.play_encoded(mode, encoded, key.1),
+            Then::Export { paths, replace } => {
+                if !self.write(paths, encoded.to_vec(), replace) {
+                    return;
+                }
+                // Not the loop as it is typed now: that can have changed since.
+                let range = key.1.map(samples);
+                if let (Some(sound), Some(editor)) = (&self.sound, &mut self.editor) {
+                    editor.mark_saved(range.clone());
+                    let written = range.as_ref().map_or(sound.len(), |range| range.end);
+                    let next = first_opened(&editor.state().pieces, written);
+                    self.exported = Some(Exported { samples: sound.channels.clone(), rate: sound.rate, loop_range: range, next });
+                    self.compared = RefCell::new(None);
+                }
+            }
+        }
+    }
+
+    /// Take what the encoder and the sound device have done.  Call it for every
+    /// frame of the window.
+    pub fn poll(&mut self) {
+        if let Some(job) = &self.job {
+            let result = match job.result.try_recv() {
+                Err(TryRecvError::Empty) => None,
+                Ok(result) => Some(result),
+                Err(TryRecvError::Disconnected) => Some(Err("the encoder stopped".into())),
+            };
+            if let Some((result, job)) = result.and_then(|r| Some((r, self.job.take()?))) {
+                match result {
+                    Ok(encoded) => {
+                        self.encoded = Some((job.key.clone(), encoded.clone()));
+                        self.finish(&job.key, &encoded, job.then);
+                    }
+                    Err(e) if matches!(job.then, Then::Export { .. }) => self.fail_export(e),
+                    Err(e) => self.fail(e),
+                }
+            }
+        }
+        let Some(preview) = &mut self.preview else { return };
+        if preview.playing.progress.has_failed() {
+            self.preview = None;
+            self.fail("the sound device stopped".into());
+        } else if preview.playing.progress.is_finished() && preview.ended.get_or_insert_with(Instant::now).elapsed() > TAIL {
+            // What an export has said in the meantime stays.
+            if self.status.1 == preview.note {
+                self.status = (Level::Info, "Played to the end".into());
+            }
+            self.preview = None;
+        }
+    }
+}
