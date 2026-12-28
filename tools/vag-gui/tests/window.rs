@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, ViewportCommand, ViewportEvent, ViewportId};
 use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
 use vag_gui::gui::App;
-use vag_gui::model::{Level, Model};
+use vag_gui::model::{Format, Level, Model};
 use vagconv::{decode_vag, encode_vag_channel, vag_info, write_wav};
 
 struct NoDevice;
@@ -1093,4 +1093,25 @@ fn the_format_is_chosen_in_the_export_card() {
     format(&mut w, "VAG");
     w.frame(vec![]);
     assert!(w.sees("bell_L.vag") && w.sees("bell_R.vag"));
+}
+
+#[test]
+fn a_wav_has_no_warning_about_quality() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    let seen = |w: &mut Window, format| {
+        w.app.model.set_format(format);
+        w.frame(vec![]);
+        w.frame(vec![]);
+        (w.sees("almost no quality is lost"), w.sees("compressed a second time"))
+    };
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(seen(&mut w, Format::Wav), (false, false));
+    assert_eq!(seen(&mut w, Format::Vag), (true, false));
+    w.app.model.set_whole_blocks(false);
+    w.app.model.selection = 0..1;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(seen(&mut w, Format::Wav), (false, false));
+    assert_eq!(seen(&mut w, Format::Vag), (false, true));
 }

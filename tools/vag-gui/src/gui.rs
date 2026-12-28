@@ -526,7 +526,8 @@ impl App {
                 let text = "The opened file is not changed. Export writes the edited sound.";
                 ui::field_message(ui, ui::Tone::Neutral, text);
             }
-            if self.model.from_vag() && !self.model.is_vag() {
+            // A WAV is not encoded, so it loses nothing.
+            if self.model.from_vag() && !self.model.is_vag() && self.model.format() == Format::Vag {
                 let (tone, text) = if self.model.is_shifted() {
                     (ui::Tone::Warning, "An edit has moved the sound off the blocks of the VAG file. Everything after it is compressed a second time and loses some quality. Undo it, or open the file again to get it as it was.")
                 } else {

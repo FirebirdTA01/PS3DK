@@ -91,8 +91,8 @@ The loop moves with its samples.  What is pasted exactly at one of its ends is
 outside of it.  The status bar says when samples inside the loop have changed, or
 when nothing of it is left and it was switched off.  After an edit the ends are often
 no multiples of 28 any more.  They are not rounded: the fields show the valid values
-as below, and until you choose one the waveform shows no loop and the export is
-off.  Further edits are possible meanwhile.  Only a loop that makes no sense, such as
+as below, and until you choose one the waveform shows no loop and the export as VAG
+is off.  Further edits are possible meanwhile.  Only a loop that makes no sense, such as
 an end before the start, must be corrected or switched off before the next edit.
 
 An edited VAG is encoded again from its decoded samples.  How much quality that
@@ -116,10 +116,11 @@ for that.  It is on again for the next VAG.  A WAV has no such switch, because i
 samples are encoded for the first time.  The loop ends keep their own rule.
 
 What you paste is never made longer or shorter.  When it moves the sound off its
-blocks, the status bar says so, and the window warns until the blocks are right
-again: after undo, or after another edit that puts the sound back on them.  Samples
-that were copied from a VAG with the switch off are compressed a second time
-themselves, and the window does not notice that.
+blocks and the export is a VAG, the status bar says so, and the window warns until
+the blocks are right again: after undo, or after another edit that puts the sound
+back on them.  Samples that were copied from a VAG with the switch off are compressed a second time
+themselves, and the window does not notice that.  With **WAV** chosen for the export there
+is no such text, because nothing is encoded.
 
 ## Set a loop
 

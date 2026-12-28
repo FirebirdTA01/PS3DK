@@ -1,5 +1,6 @@
 //! Everything the window can do, without the window.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -437,7 +438,10 @@ impl Model {
         }
         let Compared { in_wav, begins, rest, .. } = self.compare(sound, original, &editor.state().pieces);
         let exported = self.exported.as_ref().filter(|_| begins);
-        let looped = range.as_ref() != Some(exported.map_or(&editor.state().saved_loop, |e| &e.loop_range));
+        // The last VAG has one loop, the opened file another.  Both move with edits.
+        let state = editor.state();
+        let last = exported.map_or(&state.saved_loop, |e| &e.loop_range);
+        let looped = range.as_ref().is_none_or(|range| range != last && *range != state.opened_loop);
         let rest = rest && !in_wav;
         let edits = !Arc::ptr_eq(&sound.channels, original) && exported.is_none() && !in_wav;
         match (edits, rest, looped) {
@@ -504,7 +508,8 @@ impl Model {
 
     pub fn paste(&mut self) {
         let Some(clip) = self.clip.take() else { return self.fail("nothing was copied yet".into()) };
-        let vag = self.from_vag();
+        // Not format(): an unedited VAG gives a WAV, but not after this edit.
+        let vag = self.from_vag() && self.format != Some(Format::Wav);
         self.edit(|editor| {
             let (count, old) = (clip.channels[0].len(), editor.state().selection.clone());
             let change = editor.paste(&clip)?;
@@ -623,6 +628,14 @@ impl Model {
         Ok((self.name.clone(), range))
     }
 
+    /// The key for listening.  The header name cannot be heard, so a wrong one does
+    /// not matter; a valid one lets the export use the same encoded sound.
+    fn preview_key(&self) -> Result<Key, String> {
+        let name = if check_name(&self.name).is_ok() { self.name.clone() } else { String::new() };
+        let range = self.loop_range().map_err(|e| format!("loop: {}", e.message))?;
+        Ok((name, range))
+    }
+
     pub fn play(&mut self, mode: Mode) {
         if self.is_exporting() {
             return;
@@ -648,7 +661,7 @@ impl Model {
             let (files, range) = (vec![vag.bytes.clone()], vag.loop_range);
             return self.play_encoded(mode, &files, range);
         }
-        match self.key() {
+        match self.preview_key() {
             Ok(key) => self.encode_then(key, Then::Play(mode)),
             Err(e) => self.fail(e),
         }
@@ -765,7 +778,11 @@ impl Model {
         let Some(sound) = &self.sound else { return };
         if self.format() == Format::Wav {
             let (channels, rate) = (sound.channels.clone(), sound.rate);
-            let samples: Vec<i16> = (0..sound.len()).flat_map(|i| channels.iter().map(move |channel| channel[i])).collect();
+            // Mono is written as it is; a long sound needs no second copy.
+            let samples = match &channels[..] {
+                [mono] => Cow::Borrowed(&mono[..]),
+                sides => Cow::Owned((0..sound.len()).flat_map(|i| sides.iter().map(move |side| side[i])).collect()),
+            };
             return match vagconv::write_wav(&samples, channels.len() as u16, rate) {
                 Ok(wav) => {
                     if self.write(paths, vec![wav], replace) {
