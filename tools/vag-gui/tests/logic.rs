@@ -401,6 +401,184 @@ fn without_a_device_editing_and_export_work() {
     assert_eq!((info.name.as_str(), info.sample_rate, info.loop_range), ("bell", 22_050, Some((56, 560))));
 }
 
+// ---- editing -----------------------------------------------------------------
+
+fn looped(dir: &Path, start: &str, end: &str) -> Model {
+    let mut model = open(dir, "a.wav", &wav(2), Recorder::default());
+    model.loop_on = true;
+    (model.loop_start, model.loop_end) = (start.into(), end.into());
+    model
+}
+
+type Seen = (Arc<Vec<Vec<i16>>>, u32, bool, String, String, std::ops::Range<usize>);
+fn seen(model: &Model) -> Seen {
+    let sound = model.sound.as_ref().unwrap();
+    (sound.channels.clone(), sound.rate, model.loop_on, model.loop_start.clone(), model.loop_end.clone(), model.selection.clone())
+}
+
+#[test]
+fn undo_goes_back_to_what_the_user_saw() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = looped(dir.path(), "280", "2800");
+    let mut before = Vec::new();
+    let steps: [fn(&mut Model); 5] = [
+        |m| assert!(m.cut()),
+        |m| m.paste(),
+        |m| m.insert_silence(),
+        |m| m.delete(),
+        |m| m.trim(),
+    ];
+    for (step, part) in steps.iter().zip([100..156, 700..700, 0..28, 300..400, 100..1500]) {
+        // The user also changes the loop between two steps.
+        model.loop_end = (2520 - 28 * before.len()).to_string();
+        model.selection = part;
+        before.push(seen(&model));
+        step(&mut model);
+        assert_eq!(model.status.0, Level::Good, "{}", model.status.1);
+        assert!(model.is_edited());
+    }
+    let last = seen(&model);
+    let mut after = Vec::new();
+    for old in before.iter().rev() {
+        after.push(seen(&model));
+        model.undo();
+        assert_eq!(seen(&model), *old, "{}", model.status.1);
+    }
+    assert!(!model.is_edited() && model.undo_name().is_none());
+    for _ in &before {
+        model.redo();
+    }
+    assert_eq!((seen(&model), model.redo_name()), (last, None));
+}
+
+#[test]
+fn the_loop_moves_with_an_edit_and_is_corrected_before_the_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = looped(dir.path(), "280", "2800");
+    model.selection = 100..156;
+    model.delete();
+    assert_eq!((model.loop_range(), model.status.1.as_str()), (Ok(Some((224, 2744))), "Deleted 56 samples"));
+    // Not whole blocks: the loop still holds its samples, and nothing is rounded.
+    model.selection = 0..10;
+    model.delete();
+    assert_eq!((model.loop_start.as_str(), model.loop_end.as_str()), ("214", "2734"));
+    assert!(model.loop_range().unwrap_err().nearest == [196, 224] && !model.can_export());
+    // More edits are possible meanwhile.
+    model.selection = 1000..1100;
+    model.delete();
+    assert!(model.status.1.contains("The loop has changed"), "{}", model.status.1);
+    model.selection = 200..2700;
+    model.delete();
+    assert!(!model.loop_on && model.status.1.contains("Nothing of the loop is left"), "{}", model.status.1);
+    model.undo();
+    assert!(model.loop_on && model.loop_start == "214");
+}
+
+#[test]
+fn a_loop_that_makes_no_sense_stops_an_edit_but_not_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = looped(dir.path(), "280", "2800");
+    model.selection = 0..28;
+    model.delete();
+    for bad in ["x", "", "9999", "10"] {
+        model.loop_end = bad.into();
+        let before = seen(&model);
+        model.delete();
+        model.selection = 0..5;
+        model.delete();
+        assert!(model.status.0 == Level::Bad && model.status.1.contains("loop"), "{bad:?}: {}", model.status.1);
+        assert_eq!(seen(&model).0, before.0);
+    }
+    model.undo();
+    assert_eq!((model.loop_range(), model.is_edited()), (Ok(Some((280, 2800))), false));
+}
+
+#[test]
+fn an_edited_sound_is_what_is_played_and_exported() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = wav(1);
+    let recorder = Recorder::default();
+    let mut model = open(dir.path(), "a.wav", &source, recorder.clone());
+    // The encoded sound is kept for the next use; an edit must end that.
+    model.play(Mode::Encoded);
+    wait(&mut model);
+    model.selection = 0..1400;
+    model.delete();
+    assert!(model.playing().is_none(), "the old sound stops");
+    let left = tone(2810, 0.11)[1400..].to_vec();
+    model.play(Mode::Source);
+    assert_eq!(recorder.0.borrow()[1][..2 * left.len()], left.iter().flat_map(|&s| [s, s]).collect::<Vec<_>>());
+    model.export();
+    wait(&mut model);
+    let file = fs::read(dir.path().join("a.vag")).unwrap();
+    assert_eq!(file, encode_vag_channel(&left, 22_050, "a", None).unwrap());
+    assert_eq!(fs::read(dir.path().join("a.wav")).unwrap(), source, "the opened file is not changed");
+}
+
+#[test]
+fn an_edited_vag_is_encoded_again_and_undo_gives_the_file_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = encode_vag_channel(&tone(2810, 0.11), 22_050, "bell", Some((280, 2800))).unwrap();
+    let mut model = open(dir.path(), "a.vag", &file, NoDevice);
+    model.selection = 0..28;
+    model.delete();
+    assert!(!model.is_vag() && model.loop_range() == Ok(Some((252, 2772))));
+    assert!(model.outputs().unwrap_err().contains("the opened file itself"));
+    model.stem = "b".into();
+    model.export();
+    wait(&mut model);
+    let info = vag_info(&fs::read(dir.path().join("b.vag")).unwrap()).unwrap();
+    assert_eq!((info.name.as_str(), info.loop_range), ("bell", Some((252, 2772))));
+    assert_eq!(fs::read(dir.path().join("a.vag")).unwrap(), file);
+    model.undo();
+    assert!(model.is_vag() && !model.is_edited());
+    assert_eq!(model.sound.as_ref().unwrap().vag.as_ref().unwrap().bytes, file);
+}
+
+#[test]
+fn copied_samples_go_to_another_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    model.paste();
+    assert!(model.status.0 == Level::Bad && !model.copy() && !model.cut() && !model.has_clip());
+    model.selection = 5..8;
+    assert!(model.copy() && !model.is_edited());
+    let path = dir.path().join("b.wav");
+    fs::write(&path, write_wav(&[1, 2], 1, 22_050).unwrap()).unwrap();
+    model.open(&path);
+    model.selection = 1..1;
+    model.paste();
+    let t = tone(8, 0.11);
+    assert_eq!(model.sound.as_ref().unwrap().channels[0], [1, t[5], t[6], t[7], 2]);
+    assert_eq!(model.selection, 1..4);
+    // Another rate would change the pitch.
+    fs::write(&path, write_wav(&[1, 2], 1, 8000).unwrap()).unwrap();
+    model.open(&path);
+    model.paste();
+    assert!(model.status.0 == Level::Bad && model.status.1.contains("22050 Hz") && model.has_clip());
+    // Everything cannot be cut, and the clip stays.
+    model.select_all();
+    assert!(!model.cut() && model.status.0 == Level::Bad);
+    assert!(model.undo_name().is_none(), "a new file has no old steps");
+}
+
+#[test]
+fn nothing_changes_during_an_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    model.selection = 0..28;
+    model.delete();
+    model.export();
+    assert!(model.is_exporting());
+    let before = seen(&model);
+    for act in [Model::delete, Model::undo, Model::insert_silence] as [fn(&mut Model); 3] {
+        act(&mut model);
+        assert!(model.is_exporting() && seen(&model) == before && model.status.1.contains("exporting"));
+    }
+    wait(&mut model);
+    assert!(dir.path().join("a.vag").exists());
+}
+
 /// Plays a very quiet tone on the real device; run it with `--ignored`.
 #[test]
 #[ignore = "needs a sound device"]

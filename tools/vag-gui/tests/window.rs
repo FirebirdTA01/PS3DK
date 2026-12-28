@@ -23,6 +23,8 @@ struct Window {
     ctx: egui::Context,
     app: App,
     texts: Vec<(String, Rect)>,
+    /// What was put into the clipboard last.
+    copied: String,
     /// The waveforms that are drawn.
     lanes: usize,
     /// The first of them.
@@ -56,7 +58,7 @@ impl Window {
         ps3dk_ui::install(&ctx);
         let mut model = Model::new(Box::new(output));
         model.open(path);
-        let mut window = Window { ctx, app: App::new(model), texts: vec![], lanes: 0, wave: Rect::NOTHING, height: 1200.0, modifiers: Modifiers::NONE, time: 0.0 };
+        let mut window = Window { ctx, app: App::new(model), texts: vec![], copied: String::new(), lanes: 0, wave: Rect::NOTHING, height: 1200.0, modifiers: Modifiers::NONE, time: 0.0 };
         window.frame(vec![]);
         window.frame(vec![]);
         window
@@ -76,6 +78,9 @@ impl Window {
         let size = egui::vec2(960.0, self.height);
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(self.time), events, dropped_files, modifiers: self.modifiers, ..Default::default() };
         let out = self.ctx.run(input, |ctx| self.app.show(ctx));
+        if !out.platform_output.copied_text.is_empty() {
+            self.copied = out.platform_output.copied_text.clone();
+        }
         self.texts.clear();
         let lanes: Vec<Rect> = out.shapes.iter().filter_map(|s| match &s.shape {
             Shape::Rect(r) if [72.0, 110.0].contains(&r.rect.height()) && r.rect.width() > 500.0 => Some(r.rect),
@@ -431,6 +436,7 @@ fn the_zoom_keys_change_what_is_visible() {
     w.press("bell");
     let before = w.app.shown();
     w.key(Key::F, Modifiers::COMMAND);
+    w.key(Key::Num3, Modifiers::COMMAND);
     assert!(before != Some(whole) && w.app.shown() == before);
 }
 
@@ -469,4 +475,88 @@ fn the_end_key_knows_a_file_that_was_dropped_now() {
     let end = Event::Key { key: Key::End, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
     w.frame_with(vec![end], vec![egui::DroppedFile { path: Some(short), ..Default::default() }]);
     assert_eq!(w.app.model.selection, 300..300);
+}
+
+#[test]
+fn the_edit_keys_and_buttons_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    let len = |w: &Window| w.app.model.sound.as_ref().unwrap().len();
+    let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+    w.app.model.selection = 100..300;
+    w.frame(vec![Event::Copy]);
+    assert!(w.copied.contains("200 samples"), "Ctrl+V needs a text in the clipboard");
+    w.frame(vec![Event::Cut]);
+    w.frame(vec![]);
+    assert_eq!((len(&w), w.app.model.selection.clone()), (2610, 100..100));
+    assert!(w.sees("bell.wav (edited)") && w.sees("2610 samples"));
+    w.frame(vec![Event::Paste("anything".into())]);
+    assert_eq!(len(&w), 2810);
+    w.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(len(&w), 2610);
+    w.key(Key::Z, Modifiers::COMMAND);
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(len(&w), 2610, "before the paste");
+    w.key(Key::Z, shift);
+    assert_eq!(len(&w), 2810);
+    w.key(Key::Y, Modifiers::COMMAND);
+    assert_eq!(len(&w), 2610);
+    w.app.model.selection = 0..500;
+    w.key(Key::T, Modifiers::COMMAND);
+    assert_eq!(len(&w), 500);
+    for (button, expected) in [("Undo", 2610), ("Redo", 500), ("Insert silence", 1000), ("Copy", 1000), ("Paste", 1000), ("Cut", 0), ("Undo", 1000)] {
+        if expected == 0 {
+            // All of it cannot be cut.
+            w.press(button);
+            assert!(w.sees("no samples would be left"));
+            continue;
+        }
+        w.press(button);
+        assert_eq!(len(&w), expected, "{button}");
+    }
+    while w.app.model.undo_name().is_some() {
+        w.press("Undo");
+    }
+    assert!(!w.sees("(edited)") && len(&w) == 2810);
+}
+
+#[test]
+fn the_edit_keys_belong_to_a_field_with_the_focus() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    w.app.model.selection = 100..300;
+    w.frame(vec![Event::Copy]);
+    w.press("bell");
+    w.key(Key::A, Modifiers::COMMAND);
+    w.frame(vec![Event::Copy]);
+    assert_eq!(w.copied, "bell");
+    w.frame(vec![Event::Cut]);
+    w.frame(vec![Event::Paste("horn".into())]);
+    w.key(Key::Backspace, Modifiers::NONE);
+    w.key(Key::Delete, Modifiers::NONE);
+    w.key(Key::Z, Modifiers::COMMAND);
+    w.key(Key::T, Modifiers::COMMAND);
+    assert!(!w.app.model.is_edited() && w.app.model.undo_name().is_none());
+}
+
+#[test]
+fn an_edit_keeps_the_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    w.app.model.selection = 1000..1100;
+    w.key(Key::E, Modifiers::COMMAND);
+    let shown = w.app.shown();
+    w.app.model.selection = 1020..1030;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(w.app.shown(), shown);
+    // An undo goes to its place.
+    w.key(Key::Home, Modifiers::NONE);
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert!(w.app.shown().unwrap().contains(&1020.0));
+    // One that shows everything still does.
+    w.key(Key::F, Modifiers::COMMAND);
+    w.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(w.app.shown(), Some(0.0..2800.0));
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.app.shown(), Some(0.0..2810.0));
 }

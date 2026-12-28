@@ -41,11 +41,18 @@ pub fn run(file: Option<PathBuf>) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+struct Wave {
+    /// The number of the opened file; an edit of the same file keeps the view.
+    opened: u64,
+    peaks: Peaks,
+    view: WaveView,
+}
+
 /// The window's content.
 pub struct App {
     pub model: Model,
     /// The waveform of the open sound and the part of it that is visible.
-    wave: Option<(Peaks, WaveView)>,
+    wave: Option<Wave>,
     title: String,
 }
 
@@ -62,7 +69,7 @@ impl App {
 
     /// The visible part of the waveform, in samples.
     pub fn shown(&self) -> Option<Range<f64>> {
-        self.wave.as_ref().map(|(_, view)| view.shown())
+        self.wave.as_ref().map(|wave| wave.view.shown())
     }
 
     /// Draw one frame and act on its input.
@@ -78,6 +85,7 @@ impl App {
                 return;
             }
             self.sound_card(ui);
+            self.edit_card(ui);
             self.loop_card(ui);
             self.preview_card(ui);
             self.export_card(ui);
@@ -107,7 +115,8 @@ impl App {
         if ctx.wants_keyboard_input() {
             return;
         }
-        let Some((_, view)) = &mut self.wave else { return };
+        self.edit_keys(ctx);
+        let Some(Wave { view, .. }) = &mut self.wave else { return };
         // Not from the picture: a file that was dropped now is not drawn yet.
         let len = self.model.sound.as_ref().map_or(0, Sound::len);
         let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(modifiers, key)));
@@ -139,6 +148,109 @@ impl App {
         }
     }
 
+    fn edit_keys(&mut self, ctx: &egui::Context) {
+        use egui::{Event, Key, KeyboardShortcut, Modifiers};
+        if self.model.sound.is_none() {
+            return;
+        }
+        // Ctrl+X, C and V arrive as events of their own.
+        let (mut cut, mut copy, mut paste) = (false, false, false);
+        ctx.input(|i| {
+            for event in &i.events {
+                match event {
+                    Event::Cut => cut = true,
+                    Event::Copy => copy = true,
+                    Event::Paste(_) => paste = true,
+                    _ => {}
+                }
+            }
+        });
+        if cut {
+            self.cut(ctx);
+        } else if copy && !self.model.selection.is_empty() {
+            // Without a selection the key can be meant for a marked message.
+            self.copy(ctx);
+        } else if paste {
+            self.model.paste();
+        }
+        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(modifiers, key)));
+        if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::NONE, Key::Backspace) {
+            self.model.delete();
+        }
+        if pressed(Modifiers::COMMAND, Key::T) {
+            self.model.trim();
+        }
+        // The longer one first, because the shorter one matches it too.
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
+            self.model.redo();
+        }
+        if pressed(Modifiers::COMMAND, Key::Z) {
+            self.model.undo();
+        }
+    }
+
+    /// Ctrl+V arrives only when the clipboard of the system holds a text, so
+    /// one goes there with the samples.
+    fn announce(&self, ctx: &egui::Context) {
+        ctx.copy_text(self.model.status.1.clone());
+    }
+
+    fn copy(&mut self, ctx: &egui::Context) {
+        if self.model.copy() {
+            self.announce(ctx);
+        }
+    }
+
+    fn cut(&mut self, ctx: &egui::Context) {
+        if self.model.cut() {
+            self.announce(ctx);
+        }
+    }
+
+    fn edit_row(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let selected = !self.model.selection.is_empty();
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(!self.model.is_exporting(), |ui| {
+                let button = |ui: &mut egui::Ui, on: bool, label: &str, keys: &str| {
+                    ui.add_enabled(on, egui::Button::new(label)).on_hover_text(keys).clicked()
+                };
+                ui::section_label(ui, "Edit");
+                if button(ui, selected, "Cut", "Ctrl+X") {
+                    self.cut(&ctx);
+                }
+                if button(ui, selected, "Copy", "Ctrl+C") {
+                    self.copy(&ctx);
+                }
+                if button(ui, self.model.has_clip(), "Paste", "Ctrl+V. In the place of the selection, or at the cursor") {
+                    self.model.paste();
+                }
+                if button(ui, selected, "Delete", "Del") {
+                    self.model.delete();
+                }
+                if button(ui, selected, "Trim", "Ctrl+T. Keep only the selection") {
+                    self.model.trim();
+                }
+                ui.add_space(ui::SPACE_LG);
+                let name = |what: Option<&str>, keys: &str| what.map_or(keys.to_owned(), |what| format!("{what} ({keys})"));
+                let undo = self.model.undo_name();
+                if button(ui, undo.is_some(), "Undo", &name(undo, "Ctrl+Z")) {
+                    self.model.undo();
+                }
+                let redo = self.model.redo_name();
+                if button(ui, redo.is_some(), "Redo", &name(redo, "Ctrl+Y")) {
+                    self.model.redo();
+                }
+                ui.add_space(ui::SPACE_LG);
+                if button(ui, true, "Insert silence", "In the place of the selection, or at the cursor") {
+                    self.model.insert_silence();
+                }
+                let most = sound_edit::MAX_LEN;
+                ui.add(egui::DragValue::new(&mut self.model.silence).range(1..=most).update_while_editing(false).suffix(" samples"));
+            });
+        });
+    }
+
     fn open_dialog(&mut self) {
         let mut dialog = rfd::FileDialog::new().add_filter("Sound", &["wav", "vag", "WAV", "VAG"]).add_filter("All files", &["*"]);
         if self.model.folder.is_dir() {
@@ -155,7 +267,8 @@ impl App {
     }
 
     fn window_title(&mut self, ctx: &egui::Context) {
-        let title = self.file_name().map_or(APP_NAME.to_owned(), |f| format!("{f} - {APP_NAME}"));
+        let edited = if self.model.is_edited() { " (edited)" } else { "" };
+        let title = self.file_name().map_or(APP_NAME.to_owned(), |f| format!("{f}{edited} - {APP_NAME}"));
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -163,7 +276,10 @@ impl App {
     }
 
     fn bars(&mut self, ctx: &egui::Context) {
-        let document = self.file_name().unwrap_or_else(|| "No file open".into());
+        let mut document = self.file_name().unwrap_or_else(|| "No file open".into());
+        if self.model.is_edited() {
+            document += " (edited)";
+        }
         ui::app_bar(
             ctx,
             |ui| {
@@ -189,6 +305,10 @@ impl App {
                         ("Ctrl+O", "Open"),
                         ("Ctrl+S", "Export"),
                         ("Space", "Play or stop"),
+                        ("Ctrl+X, C, V", "Cut, copy, paste"),
+                        ("Del", "Delete"),
+                        ("Ctrl+T", "Trim"),
+                        ("Ctrl+Z, Ctrl+Y", "Undo, redo"),
                         ("Ctrl+A", "Select all"),
                         ("Home, End", "Cursor to the start or end"),
                         ("Ctrl+1, Ctrl+3", "Zoom in, out"),
@@ -259,11 +379,18 @@ impl App {
             play: self.model.play_mark(),
             rate,
         };
-        if self.wave.as_ref().is_none_or(|(peaks, _)| !peaks.is_of(&sound.channels)) {
-            self.wave = Some((Peaks::new(sound.channels.clone()), WaveView::new(len)));
+        let opened = self.model.opened;
+        if self.wave.as_ref().is_none_or(|wave| wave.opened != opened || !wave.peaks.is_of(&sound.channels)) {
+            let mut view = WaveView::new(len);
+            if let Some(old) = self.wave.take().filter(|wave| wave.opened == opened) {
+                view = old.view;
+                view.resize(len);
+                view.reveal(self.model.selection.start);
+            }
+            self.wave = Some(Wave { opened, peaks: Peaks::new(sound.channels.clone()), view });
         }
         let lane_height = if sound.channels.len() == 2 { 72.0 } else { 110.0 };
-        let (peaks, view) = self.wave.as_mut().expect("made above");
+        let Wave { peaks, view, .. } = self.wave.as_mut().expect("made above");
         let selection = &mut self.model.selection;
         let mut moved = None;
         ui::card(ui, |ui| {
@@ -328,6 +455,16 @@ impl App {
         if let Some((edge, to)) = moved {
             self.model.move_loop(edge, to);
         }
+    }
+
+    fn edit_card(&mut self, ui: &mut egui::Ui) {
+        ui::card(ui, |ui| {
+            self.edit_row(ui);
+            if self.model.is_edited() {
+                let text = "The opened file is not changed. Export writes the edited sound.";
+                ui::field_message(ui, ui::Tone::Neutral, text);
+            }
+        });
     }
 
     fn loop_card(&mut self, ui: &mut egui::Ui) {
