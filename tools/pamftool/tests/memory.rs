@@ -41,12 +41,15 @@ fn every_command_says_that_the_memory_is_missing() {
     fs::write(&sound, vec![7; 20_000 * 960]).unwrap();
     let arg = |text: &'static str| OsStr::new(text);
     let works = |args: &[&OsStr]| assert!(limited(200, args).status.success(), "{args:?}");
-    const READ: &str = "out of memory";
-    const MADE: &str = "there is not enough memory: 19";
+    // Reading a file and making a buffer give the same text, with the size.
+    const READ: &str = ": there is not enough memory: 19";
+    const MADE: &str = "pamftool: there is not enough memory: 19";
 
     let create = [arg("create"), arg("--video"), video.as_ref(), arg("--lpcm"), sound.as_ref(), pamf.as_ref()];
     refused(13, &create, &pamf, READ);
     refused(34, &create, &pamf, MADE);
+    // Between the two large buffers are the lists of the sound units and the packs.
+    (14..34).for_each(|mib| refused(mib, &create, &pamf, "there is not enough memory: "));
     works(&create);
     let (streams, again) = (at("streams"), at("again.pam"));
     refused(13, &[arg("info"), pamf.as_ref()], &streams, READ);

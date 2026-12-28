@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pamftool::{extract_streams, parse_pamf, video_facts, AvcParams, PamfFile, Stream, StreamType, VideoParams, FRAME_RATES};
+use pamftool::{extract_streams, list, parse_pamf, video_facts, AvcParams, NoMemory, PamfFile, Stream, StreamType, VideoParams, FRAME_RATES};
 
 use crate::input::{still, Input};
 use crate::task::Task;
@@ -56,7 +56,7 @@ impl Pamf {
         let mut streams = Vec::new();
         for (i, stream) in extract_streams(&file).map_err(|e| e.to_string())?.into_iter().enumerate() {
             still(wanted)?;
-            streams.push(stream_info(&file, i, &stream));
+            streams.push(stream_info(&file, i, &stream).map_err(|e| e.to_string())?);
         }
         let facts = file_facts(&file);
         Ok(Pamf { data, facts, streams })
@@ -101,22 +101,22 @@ fn file_facts(file: &PamfFile) -> Vec<Fact> {
     facts
 }
 
-fn stream_info(file: &PamfFile, index: usize, data: &[u8]) -> StreamInfo {
+fn stream_info(file: &PamfFile, index: usize, data: &[u8]) -> Result<StreamInfo, NoMemory> {
     let stream = &file.streams[index];
     let header = u64::from(file.header_size_2048) * 2048;
     let entry = |e: &pamftool::EntryPoint| Entry {
         time: (e.time as f64 - file.sequence.start as f64) / 90_000.0,
         position: header + u64::from(e.position_2048) * 2048,
     };
-    StreamInfo {
+    Ok(StreamInfo {
         kind: stream.stream_type.name(),
         is_video: stream.stream_type.is_video(),
         file_name: stream.file_name(index),
         size: data.len() as u64,
         head: data[..data.len().min(64)].to_vec(),
         facts: stream_facts(stream, data),
-        entries: file.entry_points[index].iter().map(entry).collect(),
-    }
+        entries: list(file.entry_points[index].iter().map(entry))?,
+    })
 }
 
 /// The size that is shown, and the coded one when a part of it is cut off.  `cut` is

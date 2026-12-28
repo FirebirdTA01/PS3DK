@@ -88,7 +88,7 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     if !std::fs::metadata(path).map_err(failed)?.is_file() {
         return Err("this is not a file".into());
     }
-    std::fs::read(path).map_err(failed)
+    pamftool::read_file(path).map_err(failed)
 }
 
 #[cfg(test)]

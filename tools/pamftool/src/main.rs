@@ -91,7 +91,7 @@ fn fail(message: String) -> ExitCode {
 }
 
 fn read_input(path: &std::path::Path) -> Result<Vec<u8>, ExitCode> {
-    std::fs::read(path).map_err(|e| fail(format!("cannot read {}: {e}", path.display())))
+    pamftool::read_file(path).map_err(|e| fail(format!("cannot read {}: {e}", path.display())))
 }
 
 /// `pamftool info IN.pam`: print the header, the stream table, the presentation

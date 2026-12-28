@@ -74,6 +74,29 @@ use std::io;
 #[error("there is not enough memory: {0} more bytes are needed at once")]
 pub struct NoMemory(pub u64);
 
+/// Read a file.  When there is no room for it, the error says how much it needs.
+pub fn read_file(path: &std::path::Path) -> io::Result<Vec<u8>> {
+    std::fs::read(path).map_err(|e| match (e.kind(), std::fs::metadata(path)) {
+        (io::ErrorKind::OutOfMemory, Ok(file)) => io::Error::new(e.kind(), NoMemory(file.len())),
+        _ => e,
+    })
+}
+
+/// The items in a list of their exact number.
+pub fn list<T>(items: impl ExactSizeIterator<Item = T>) -> Result<Vec<T>, NoMemory> {
+    let mut out = buffer(items.len())?;
+    out.extend(items);
+    Ok(out)
+}
+
+/// Add to a list whose length is not known before.
+fn push<T>(list: &mut Vec<T>, item: T) -> Result<(), NoMemory> {
+    // A full list doubles.
+    list.try_reserve(1).map_err(|_| NoMemory((2 * list.len().max(1) * size_of::<T>()) as u64))?;
+    list.push(item);
+    Ok(())
+}
+
 /// An empty buffer with room for exactly `len` items.  The buffers that grow with the
 /// file are made here, because a plain `Vec` ends the program when there is no room.
 fn buffer<T>(len: usize) -> Result<Vec<T>, NoMemory> {
@@ -356,6 +379,8 @@ pub struct PamfFile<'a> {
 /// input may crash, loop for ever or allocate hugely.
 #[derive(Debug, thiserror::Error)]
 pub enum PamfError {
+    #[error(transparent)]
+    NoMemory(#[from] NoMemory),
     #[error("not a PAMF file: expected the 'PAMF' magic at offset 0")]
     NotPamf,
     #[error("unsupported PAMF version {:02x?}; only the measured '0041' is understood", .0)]
@@ -656,7 +681,7 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
         }
         cursor = off + need;
         let start = off as usize;
-        let mut eps = Vec::with_capacity(stream.ep_count as usize);
+        let mut eps = buffer(stream.ep_count as usize)?;
         for j in 0..stream.ep_count as usize {
             let b = start + j * 12;
             let index_and_offset = u16_at(data, b)?;
@@ -890,8 +915,7 @@ pub fn walk_packs(file: &PamfFile<'_>) -> Result<Vec<Vec<PesSpan>>, MuxError> {
             if stream_index.is_none() && stream_id != 0xBB && stream_id != 0xBF && stream_id != 0xBE {
                 return Err(MuxError::PacketBelongsToNoStream { stream_id });
             }
-            spans.try_reserve(1).map_err(|_| NoMemory(size_of::<PesSpan>() as u64))?;
-            spans.push(PesSpan { stream_id, stream_index, pes_offset: off, es_offset, es_len, bd_framing_offset });
+            push(&mut spans, PesSpan { stream_id, stream_index, pes_offset: off, es_offset, es_len, bd_framing_offset })?;
             off = payload_end;
         }
         out.push(spans);
@@ -1099,7 +1123,10 @@ pub enum MuxError {
 /// same ES byte count per PES.  Same length alone cannot guarantee compatible
 /// media.
 pub fn mux_pamf(template: &[u8], inputs: &[impl AsRef<[u8]>]) -> Result<Vec<u8>, MuxError> {
-    let file = parse_pamf(template).map_err(|e| MuxError::Parse(e))?;
+    let file = parse_pamf(template).map_err(|e| match e {
+        PamfError::NoMemory(e) => MuxError::NoMemory(e),
+        e => MuxError::Parse(e),
+    })?;
     if inputs.len() != file.streams.len() {
         return Err(MuxError::StreamCountMismatch { template_streams: file.streams.len(), inputs: inputs.len() });
     }
@@ -1146,7 +1173,7 @@ pub fn mux_pamf(template: &[u8], inputs: &[impl AsRef<[u8]>]) -> Result<Vec<u8>,
     // The output pack number for each source pack, in source order.  The packs
     // are regenerated in the same order, so this is the identity, but recording
     // it keeps the EP positions honest if the schedule ever changes.
-    let mut out_pack_of = Vec::with_capacity(spans.len());
+    let mut out_pack_of = buffer(spans.len())?;
     for (p, _pack_spans) in spans.iter().enumerate() {
         let template_pack = &template[header_len + p * 2048..header_len + (p + 1) * 2048];
         let records = walk_pack_records(template_pack, p as u64)?;
@@ -1361,5 +1388,9 @@ mod tests {
         let room = isize::MAX as usize / 2;
         assert_eq!(buffer::<u32>(room), Err(NoMemory(room as u64 * 4)));
         assert_eq!(buffer::<u32>(3).unwrap().capacity(), 3);
+        assert_eq!(list([4, 5, 6].into_iter()), Ok(vec![4, 5, 6]));
+        let mut grown = vec![];
+        (0..100).for_each(|i| push(&mut grown, i).unwrap());
+        assert!(grown.iter().copied().eq(0..100));
     }
 }
