@@ -152,3 +152,61 @@ fp | float4 main(float4 s : wpos) : COLOR { return s; } | s:945,WPOS,10 main:ac5
 fp | float4 main(float s : FACE) : COLOR { return s; } | s:897,FACE,10 main:ac5,COLOR,10
 fp | float4 main(float s : face) : COLOR { return s; } | s:897,FACE,10 main:ac5,COLOR,10
 fp | float4 main(float4 s) : COLOR { return s; } | s:c94,,10 main:ac5,COLOR,10
+# No semantic written: no name recorded.
+vp | float4 main(float4 x) : POSITION { return x; } | x:841,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float4 x, float4 y) : POSITION { return a + x + y; } | a:841,ATTR0,10 x:842,,10 y:843,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float4 x) : POSITION { return a; } | a:841,ATTR0,10 x:cb8,,00 main:8c3,POSITION,10
+vp | struct S { float4 x; }; float4 main(S s) : POSITION { return s.x; } | s.x:841,,10 main:8c3,POSITION,10
+vp | struct T { float4 x; }; struct S { T t; }; float4 main(float4 a : ATTR0, S s) : POSITION { return a + s.t.x; } | a:841,ATTR0,10 s.t.x:842,,10 main:8c3,POSITION,10
+fp | float4 main(float4 x) : COLOR { return x; } | x:c94,,10 main:ac5,COLOR,10
+vp | float4 main(float2 x) : POSITION { return x.xyxy; } | x:841,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float2 x, float4 y) : POSITION { return a + x.xyxy + y; } | a:841,ATTR0,10 x:842,,10 y:843,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float2 x) : POSITION { return a; } | a:841,ATTR0,10 x:cb8,,00 main:8c3,POSITION,10
+vp | struct S { float2 x; }; float4 main(S s) : POSITION { return s.x.xyxy; } | s.x:841,,10 main:8c3,POSITION,10
+vp | struct T { float2 x; }; struct S { T t; }; float4 main(float4 a : ATTR0, S s) : POSITION { return a + s.t.x.xyxy; } | a:841,ATTR0,10 s.t.x:842,,10 main:8c3,POSITION,10
+fp | float4 main(float2 x) : COLOR { return x.xyxy; } | x:c94,,10 main:ac5,COLOR,10
+vp | float4 main(float x) : POSITION { return x.xxxx; } | x:841,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float x, float4 y) : POSITION { return a + x.xxxx + y; } | a:841,ATTR0,10 x:842,,10 y:843,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float x) : POSITION { return a; } | a:841,ATTR0,10 x:cb8,,00 main:8c3,POSITION,10
+vp | struct S { float x; }; float4 main(S s) : POSITION { return s.x.xxxx; } | s.x:841,,10 main:8c3,POSITION,10
+vp | struct T { float x; }; struct S { T t; }; float4 main(float4 a : ATTR0, S s) : POSITION { return a + s.t.x.xxxx; } | a:841,ATTR0,10 s.t.x:842,,10 main:8c3,POSITION,10
+fp | float4 main(float x) : COLOR { return x.xxxx; } | x:c94,,10 main:ac5,COLOR,10
+vp | float4 main(half4 x) : POSITION { return x; } | x:841,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, half4 x, float4 y) : POSITION { return a + x + y; } | a:841,ATTR0,10 x:842,,10 y:843,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, half4 x) : POSITION { return a; } | a:841,ATTR0,10 x:cb8,,00 main:8c3,POSITION,10
+vp | struct S { half4 x; }; float4 main(S s) : POSITION { return s.x; } | s.x:841,,10 main:8c3,POSITION,10
+vp | struct T { half4 x; }; struct S { T t; }; float4 main(float4 a : ATTR0, S s) : POSITION { return a + s.t.x; } | a:841,ATTR0,10 s.t.x:842,,10 main:8c3,POSITION,10
+fp | float4 main(half4 x) : COLOR { return x; } | x:c94,,10 main:ac5,COLOR,10
+vp | float4 main(float4x4 x) : POSITION { return x[1]; } | x:841,,10 x[0]:841,,10 x[1]:842,,10 x[2]:843,,10 x[3]:844,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float4x4 x, float4 y) : POSITION { return a + x[1] + y; } | a:841,ATTR0,10 x:842,,10 x[0]:842,,10 x[1]:843,,10 x[2]:844,,10 x[3]:845,,10 y:846,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float4x4 x) : POSITION { return a; } | a:841,ATTR0,10 x:cb8,,00 x[0]:cb8,,00 x[1]:cb8,,00 x[2]:cb8,,00 x[3]:cb8,,00 main:8c3,POSITION,10
+vp | struct S { float4x4 x; }; float4 main(S s) : POSITION { return s.x[1]; } | s.x:841,,10 s.x[0]:841,,10 s.x[1]:842,,10 s.x[2]:843,,10 s.x[3]:844,,10 main:8c3,POSITION,10
+vp | struct T { float4x4 x; }; struct S { T t; }; float4 main(float4 a : ATTR0, S s) : POSITION { return a + s.t.x[1]; } | a:841,ATTR0,10 s.t.x:842,,10 s.t.x[0]:842,,10 s.t.x[1]:843,,10 s.t.x[2]:844,,10 s.t.x[3]:845,,10 main:8c3,POSITION,10
+fp | float4 main(float4x4 x) : COLOR { return x[1]; } | x:c94,,10 x[0]:c94,,10 x[1]:c95,,10 x[2]:c96,,10 x[3]:c97,,10 main:ac5,COLOR,10
+vp | float4 main(float3x3 x) : POSITION { return x[1].xyzz; } | x:841,,10 x[0]:841,,10 x[1]:842,,10 x[2]:843,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float3x3 x, float4 y) : POSITION { return a + x[1].xyzz + y; } | a:841,ATTR0,10 x:842,,10 x[0]:842,,10 x[1]:843,,10 x[2]:844,,10 y:845,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float3x3 x) : POSITION { return a; } | a:841,ATTR0,10 x:cb8,,00 x[0]:cb8,,00 x[1]:cb8,,00 x[2]:cb8,,00 main:8c3,POSITION,10
+vp | struct S { float3x3 x; }; float4 main(S s) : POSITION { return s.x[1].xyzz; } | s.x:841,,10 s.x[0]:841,,10 s.x[1]:842,,10 s.x[2]:843,,10 main:8c3,POSITION,10
+vp | struct T { float3x3 x; }; struct S { T t; }; float4 main(float4 a : ATTR0, S s) : POSITION { return a + s.t.x[1].xyzz; } | a:841,ATTR0,10 s.t.x:842,,10 s.t.x[0]:842,,10 s.t.x[1]:843,,10 s.t.x[2]:844,,10 main:8c3,POSITION,10
+fp | float4 main(float3x3 x) : COLOR { return x[1].xyzz; } | x:c94,,10 x[0]:c94,,10 x[1]:c95,,10 x[2]:c96,,10 main:ac5,COLOR,10
+vp | float4 main(float4 x[2]) : POSITION { return x[1]; } | x[0]:cb8,,00 x[1]:841,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float4 x[2], float4 y) : POSITION { return a + x[1] + y; } | a:841,ATTR0,10 x[0]:cb8,,00 x[1]:842,,10 y:843,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float4 x[2]) : POSITION { return a; } | a:841,ATTR0,10 x[0]:cb8,,00 x[1]:cb8,,00 main:8c3,POSITION,10
+vp | struct S { float4 x[2]; }; float4 main(S s) : POSITION { return s.x[1]; } | s.x[0]:cb8,,00 s.x[1]:841,,10 main:8c3,POSITION,10
+vp | struct T { float4 x[2]; }; struct S { T t; }; float4 main(float4 a : ATTR0, S s) : POSITION { return a + s.t.x[1]; } | a:841,ATTR0,10 s.t.x[0]:cb8,,00 s.t.x[1]:842,,10 main:8c3,POSITION,10
+fp | float4 main(float4 x[2]) : COLOR { return x[1]; } | x[0]:cb8,,00 x[1]:c94,,10 main:ac5,COLOR,10
+vp | float4 main(float4 x[2]) : POSITION { return (x[0]+x[1]); } | x[0]:841,,10 x[1]:842,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float4 x[2], float4 y) : POSITION { return a + (x[0]+x[1]) + y; } | a:841,ATTR0,10 x[0]:842,,10 x[1]:843,,10 y:844,,10 main:8c3,POSITION,10
+vp | struct S { float4 x[2]; }; float4 main(S s) : POSITION { return (s.x[0]+s.x[1]); } | s.x[0]:841,,10 s.x[1]:842,,10 main:8c3,POSITION,10
+vp | struct T { float4 x[2]; }; struct S { T t; }; float4 main(float4 a : ATTR0, S s) : POSITION { return a + (s.t.x[0]+s.t.x[1]); } | a:841,ATTR0,10 s.t.x[0]:842,,10 s.t.x[1]:843,,10 main:8c3,POSITION,10
+fp | float4 main(float4 x[2]) : COLOR { return (x[0]+x[1]); } | x[0]:c94,,10 x[1]:c95,,10 main:ac5,COLOR,10
+vp | float4 main(float2 x[2]) : POSITION { return x[1].xyxy; } | x[0]:cb8,,00 x[1]:841,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float2 x[2], float4 y) : POSITION { return a + x[1].xyxy + y; } | a:841,ATTR0,10 x[0]:cb8,,00 x[1]:842,,10 y:843,,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : ATTR0, float2 x[2]) : POSITION { return a; } | a:841,ATTR0,10 x[0]:cb8,,00 x[1]:cb8,,00 main:8c3,POSITION,10
+vp | struct S { float2 x[2]; }; float4 main(S s) : POSITION { return s.x[1].xyxy; } | s.x[0]:cb8,,00 s.x[1]:841,,10 main:8c3,POSITION,10
+vp | struct T { float2 x[2]; }; struct S { T t; }; float4 main(float4 a : ATTR0, S s) : POSITION { return a + s.t.x[1].xyxy; } | a:841,ATTR0,10 s.t.x[0]:cb8,,00 s.t.x[1]:842,,10 main:8c3,POSITION,10
+fp | float4 main(float2 x[2]) : COLOR { return x[1].xyxy; } | x[0]:cb8,,00 x[1]:c94,,10 main:ac5,COLOR,10
+vp | float4 main(in float4 x, out float4 c : COLOR) : POSITION { c = x; return x; } | x:841,,10 c:8c5,COLOR,10 main:8c3,POSITION,10
+vp | float4 main(float4 a : POSITION, float4 x) : POSITION { return a + x; } | a:841,POSITION,10 x:842,,10 main:8c3,POSITION,10
+vp | float4 main(float4 x) : POSITION { if (x.x > 0) x = x * 2; return x; } | x:841,,10 main:8c3,POSITION,10 internal-constant-0:882,,10
+vp | void main(inout float4 x : POSITION, float4 y) { x = x + y; } | x:841,POSITION,10 y:842,,10

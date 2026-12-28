@@ -30,7 +30,7 @@ def run(compiler, work, number, row):
 def main(compiler):
     lines = Path(__file__).with_name('io-names.txt').read_text().splitlines()
     rows = [line.split(' | ') for line in lines if line and line[0] != '#']
-    if len(rows) < 150:
+    if len(rows) < 200:
         raise SystemExit(f'FAIL: only {len(rows)} rows in the table')
     with tempfile.TemporaryDirectory(prefix='ps3dk-io-names-') as temp, ThreadPoolExecutor(2) as pool:
         results = list(pool.map(lambda job: run(compiler, Path(temp), *job), enumerate(rows)))
