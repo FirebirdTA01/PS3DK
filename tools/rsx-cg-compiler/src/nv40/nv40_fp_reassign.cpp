@@ -67,6 +67,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -2201,18 +2202,26 @@ std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>&
 {
     const char* moveSetting = std::getenv("RSX_FP_JOIN_MOVE");
     const bool move = !(moveSetting && moveSetting[0] == '0');
+    const bool report = std::getenv("RSX_FP_JOIN_MOVE_REPORT") != nullptr;
+    const auto start = std::chrono::steady_clock::now();
+    const auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
     Reassign withMove(diskWords, attrs);
     auto moved = withMove.removeCopies(keepUnreadFetches, steps, move);
-    if (!move || withMove.lanesMoved() == 0) return moved;
+    if (!move || withMove.lanesMoved() == 0) {
+        if (report) std::fprintf(stderr, "copy-step: %.4f s, once\n", seconds());
+        return moved;
+    }
     // A write that moved to a free lane takes that lane from the joins of
     // later rounds, so a program can end longer with the moves than without
     // them.  The moves stay only when the finished program is shorter with
     // them and needs no more registers; otherwise it is the program without.
     auto plain = Reassign(diskWords, attrs).removeCopies(keepUnreadFetches, steps, false);
     const bool keep = moved && (!plain || (moved->removed > plain->removed && moved->registerCount <= plain->registerCount));
-    if (std::getenv("RSX_FP_JOIN_MOVE_REPORT") != nullptr)
+    if (report) {
         std::fprintf(stderr, "join-move: %s: %d instructions out with the moves, %d without\n", keep ? "kept" : "dropped",
                      moved ? moved->removed : 0, plain ? plain->removed : 0);
+        std::fprintf(stderr, "copy-step: %.4f s, twice\n", seconds());
+    }
     return keep ? std::move(moved) : std::move(plain);
 }
 
