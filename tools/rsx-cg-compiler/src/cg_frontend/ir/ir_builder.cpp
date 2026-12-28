@@ -98,22 +98,55 @@ std::optional<float> angleConversionScale(const std::string& name)
     return std::nullopt;
 }
 
-// A sampler member of a file-scope uniform struct keeps its binding
-// (`struct S { sampler2D tex : TEXUNIT3; }; uniform S s[2];`): measured, the
-// established compiler records "s[k].tex" with semantic TEXUNIT3 on unit 3, read or not.
-// The member globals used to carry no semantic and sampled unit 0.
-void carrySamplerFieldBinding(IRGlobal& member, const StructField& field)
+// The binding of one member of a file-scope uniform struct (measured).  Its own
+// semantic wins.  Else it takes the one of the struct: `uniform S p : C5` gives
+// the members c5, c6, ..., one register per matrix row and array element, and
+// each records C5.  A sampler takes the unit at the current position and does
+// not move it; a member with its own semantic does not move it either.  A plain
+// C, or any other name, is only recorded.  Returns false for a TEXUNIT on a
+// number, which the established compiler refuses.
+template<class Semantic>
+bool bindUniformMember(IRGlobal& member, const StructField& field, const Semantic& outer, int& position)
 {
-    if (!field.type || !field.type->isSampler() || field.semantic.isEmpty()) return;
-    member.semanticName = field.semantic.name;
-    member.rawSemanticName = field.semantic.rawName;
-    member.bracketText = field.semantic.bracket;
-    member.semanticIndex = field.semantic.index;
-    if (field.semantic.hasExplicitRegister())
+    const auto take = [&](const Semantic& semantic) {
+        member.semanticName = semantic.name;
+        member.rawSemanticName = semantic.rawName;
+        member.bracketText = semantic.bracket;
+        member.semanticIndex = semantic.index;
+        if (semantic.hasExplicitRegister())
+        {
+            member.explicitRegisterBank = semantic.explicitRegisterBank;
+            member.explicitRegisterIndex = semantic.explicitRegisterIndex;
+        }
+    };
+    const bool sampler = field.type &&
+        (field.type->isSampler() || (field.type->elementType && field.type->elementType->isSampler()));
+    if (!field.semantic.isEmpty()) { take(field.semantic); return true; }
+    if (outer.isEmpty()) return true;
+
+    take(outer);
+    const char bank = member.explicitRegisterBank;
+    if (bank == 'C' || bank == 'S')
     {
-        member.explicitRegisterBank = field.semantic.explicitRegisterBank;
-        member.explicitRegisterIndex = field.semantic.explicitRegisterIndex;
+        // As a name, so that every member records the number that was written.
+        member.semanticName = bank == 'C' ? "C" : "TEXUNIT";
+        member.semanticIndex = member.explicitRegisterIndex;
+        member.rawSemanticName = member.semanticName + std::to_string(member.semanticIndex);
+        member.bracketText.clear();
+        member.explicitRegisterBank = IRGlobal{}.explicitRegisterBank;
+        member.explicitRegisterIndex = IRGlobal{}.explicitRegisterIndex;
     }
+    if (member.semanticName == "TEXUNIT" || member.semanticName == "texunit") return sampler;
+    if (member.semanticName != "C" && member.semanticName != "c") return true;
+    const std::string& written = member.rawSemanticName;
+    const bool numbered = !member.bracketText.empty() ||
+        (!written.empty() && std::isdigit(static_cast<unsigned char>(written.back())));
+    if (numbered) member.semanticIndex += position;
+    else if (!sampler) member.semanticName.clear();
+    if (!sampler)
+        position += (member.type.isMatrix() ? member.type.matrixRows : 1) *
+                    (member.type.isArray() ? member.type.arraySize : 1);
+    return true;
 }
 
 // Broadcast a one-element vector to n copies of that element.  Written as
@@ -1653,6 +1686,7 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                     // ("u.in1.a"), the way the established compiler lists it; before
                     // this the inner struct became one struct-typed global no
                     // read could use, and the program was refused.
+                    int position = 0;  // of a C<n> on the struct
                     const auto flatten = [&](const auto& self, const std::vector<StructField>& members,
                                              const std::string& prefix, const ExprNode* value) -> void {
                         const auto defaults = memberDefaults(value, members, prefix);
@@ -1676,7 +1710,9 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                             memberGlobal.type = fieldIRType;
                             memberGlobal.valueId = module_->allocateGlobalId();
                             memberGlobal.storage = StorageQualifier::Uniform;
-                            carrySamplerFieldBinding(memberGlobal, field);
+                            if (!bindUniformMember(memberGlobal, field, varDecl->semantic, position))
+                                error(varDecl->loc, "TEXUNIT on the uniform struct '" + varDecl->name +
+                                      "' would bind '" + qualifiedName + "', which is not a sampler");
                             setUniformDefault(memberGlobal, field.type.get(), defaults[i]);
                             module_->addGlobal(memberGlobal);
                             nameToValue_[qualifiedName] = memberGlobal.valueId;
@@ -1697,6 +1733,7 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                 if (const std::vector<StructField>* fields = getStructFields(varDecl->type->elementType.get()))
                 {
                     uint32_t element = 0, leaf = 0;
+                    int position = 0;  // of a C<n> on the struct
                     const auto flatten = [&](const auto& self, const std::vector<StructField>& members,
                                              const std::string& prefix, const ExprNode* value) -> void {
                         const auto defaults = memberDefaults(value, members, prefix);
@@ -1715,7 +1752,9 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                             memberGlobal.type = getIRType(field.type.get());
                             memberGlobal.valueId = module_->allocateGlobalId();
                             memberGlobal.storage = StorageQualifier::Uniform;
-                            carrySamplerFieldBinding(memberGlobal, field);
+                            if (!bindUniformMember(memberGlobal, field, varDecl->semantic, position))
+                                error(varDecl->loc, "TEXUNIT on the uniform struct '" + varDecl->name +
+                                      "' would bind '" + qualifiedName + "', which is not a sampler");
                             setUniformDefault(memberGlobal, field.type.get(), defaults[i]);
                             memberGlobal.uniformStructMember = IRUniformStructMemberOrigin{
                                 global.valueId, element, leaf++,

@@ -179,6 +179,11 @@ The version stamped into builds is generated from the most recent
   before.  In fragment programs `C[5]` and `C` no longer name a register, a uniform the program does not use
   records none, and a used `register(C1024)` or higher is refused.  `sampler2D tex : C[3];` in a uniform
   struct sampled the wrong texture.
+- **`rsx-cg-compiler`: `uniform S p : C5;` and `register(c5)` on a struct.**  The register was dropped without a
+  message: the members got automatic registers, and a sampler in it used unit 0.  They count up from the given number now.
+  A member keeps its own (`float4 b : C9;`), and names like `TEXUNIT2` reach the samplers.  `TEXUNIT` on a struct with
+  numbers in it is refused.
+
 - **`rsx-cg-compiler`: `return (int)x;` from a vertex program fills all four components.**  Only the first
   one had the number.
 - **`rsx-cg-compiler`: lost writes to a `static` variable.**  With a parameter or a local of the same name
