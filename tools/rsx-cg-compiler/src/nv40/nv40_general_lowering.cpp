@@ -17051,8 +17051,10 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
     const auto savesTime = [](uint64_t before, uint64_t after) {
         return before * 100 >= after * 115;
     };
-    const auto dropCopies = [&opts](Candidate& c, int steps) {
-        const auto r = removeFragmentCopies(c.out.words, c.attrs, opts.keepUnreadFetches, steps);
+    const auto dropCopies = [&opts](Candidate& c, int steps, bool move, bool& moveMade) {
+        bool made = false;
+        const auto r = removeFragmentCopies(c.out.words, c.attrs, opts.keepUnreadFetches, steps, move, &made);
+        moveMade = moveMade || made;
         if (!r) return;
         for (FpEmbeddedUniform& u : c.attrs.embeddedUniforms) {
             std::vector<uint32_t> offsets;
@@ -17211,28 +17213,29 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
         // when one with fewer steps meets it: 8 instructions with one read stay
         // as they were, 9 do not.  Then the one with fewer steps is taken, with
         // the copies alone as the last choice.
-        Candidate taken;
+        const auto ending = [&](bool move, bool& moveMade) {
+        Candidate now = *c;
         for (const int steps : {kFpAllSteps, kFpCopySteps, kFpPlainCopies}) {
             if (second.empty()) break;
             std::vector<Candidate> built = second;
             const bool many = registerTime(built.front().attrs.registerCount) > 1000;
             std::vector<Candidate*> rest;
             for (Candidate& k : built) {
-                dropCopies(k, steps);
+                dropCopies(k, steps, move, moveMade);
                 if (&k != &built.front()) rest.push_back(&k);
             }
             Candidate* without = registerStep(built.front(), rest, true);
             Candidate dropped;
             if (many) {
-                dropped = *c;
-                dropCopies(dropped, steps);
+                dropped = now;
+                dropCopies(dropped, steps, move, moveMade);
                 if (programTime(dropped.attrs.instructionCount, dropped.attrs.registerCount) <
                     programTime(without->attrs.instructionCount, without->attrs.registerCount))
                     without = &dropped;
             }
-            if (copies || worthIt(*c, *without)) {
-                taken = std::move(*without);
-                c = &taken;
+            if (copies || worthIt(now, *without)) {
+                Candidate taken = std::move(*without);
+                now = std::move(taken);
                 break;
             }
         }
@@ -17247,21 +17250,55 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
         constexpr int kZeroLoadRegisters = 12;
         const char* zeros = std::getenv("RSX_FP_ZERO_LOADS");
         const int zeroLimit = zeros ? std::atoi(zeros) : kZeroLoadRegisters;
-        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && c->attrs.registerCount <= zeroLimit) {
-            if (const auto r = removeFragmentZeroLoads(c->out.words, c->attrs)) {
-                for (FpEmbeddedUniform& u : c->attrs.embeddedUniforms) {
+        if (now.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && now.attrs.registerCount <= zeroLimit) {
+            if (const auto r = removeFragmentZeroLoads(now.out.words, now.attrs)) {
+                for (FpEmbeddedUniform& u : now.attrs.embeddedUniforms) {
                     std::vector<uint32_t> offsets;
                     for (uint32_t at : u.ucodeByteOffsets)
                         for (const auto& [was, now] : r->constantAt)
                             if (was == at) offsets.push_back(now);
                     u.ucodeByteOffsets = std::move(offsets);
                 }
-                c->out.words = r->words;
-                c->attrs.instructionCount -= static_cast<uint32_t>(r->removed);
+                now.out.words = r->words;
+                now.attrs.instructionCount -= static_cast<uint32_t>(r->removed);
             }
         }
-        if (attrsOut) *attrsOut = c->attrs;
-        return std::move(c->out);
+        return now;
+        };
+        // The copy step may move a later write to a free lane so that two
+        // copies join, and then the operations that read them.  The lane is
+        // then missing for the joins of later rounds, and other counts can
+        // turn a choice between whole builds: of two builds of one program
+        // that were 891 and 849 instructions long without the moves and 877
+        // and 830 with them, the rule for a program without copies
+        // (fragmentWorthIt) took the second without the moves and the first
+        // with them, since fewer instructions of the first read several
+        // registers.  So the program is finished with the moves and, when one
+        // was made, without them, and it goes back in the form without moves;
+        // the moved form goes with it when it is shorter and needs no more
+        // registers (UcodeOutput::moved).  Whoever chooses between whole
+        // builds chooses by the forms without moves and takes the moved form
+        // of the build that won.
+        // For the tests: RSX_FP_JOIN_MOVE=0 leaves the moves out.
+        const char* moveSetting = std::getenv("RSX_FP_JOIN_MOVE");
+        bool moveMade = false;
+        Candidate last = ending(!(moveSetting && moveSetting[0] == '0'), moveMade);
+        if (moveMade) {
+            bool none = false;
+            Candidate plain = ending(false, none);
+            const bool shorter = last.out.ok && plain.out.ok && last.attrs.instructionCount < plain.attrs.instructionCount &&
+                                 last.attrs.registerCount <= plain.attrs.registerCount;
+            if (std::getenv("RSX_FP_JOIN_MOVE_REPORT") != nullptr)
+                std::fprintf(stderr, "join-move: %s: %u instructions in %d registers with the moves, %u in %d without\n",
+                             shorter ? "kept" : "dropped", last.attrs.instructionCount,
+                             static_cast<int>(last.attrs.registerCount), plain.attrs.instructionCount,
+                             static_cast<int>(plain.attrs.registerCount));
+            if (shorter)
+                plain.out.moved = std::make_shared<FpMovedProgram>(FpMovedProgram{std::move(last.out), std::move(last.attrs)});
+            last = std::move(plain);
+        }
+        if (attrsOut) *attrsOut = last.attrs;
+        return std::move(last.out);
     };
 
     // `c` is no worse than `bound` on either count (an unemitted bound

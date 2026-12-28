@@ -266,6 +266,14 @@ add_executable(fp-join-lanes-unit-test EXCLUDE_FROM_ALL tests/fp_join_lanes_unit
 get_target_property(_compiler_includes rsx-cg-compiler INCLUDE_DIRECTORIES)
 target_include_directories(fp-join-lanes-unit-test PRIVATE ${_compiler_includes})
 
+# The join round of the fragment copy step on programs made by hand.
+add_executable(fp-join-move-unit-test EXCLUDE_FROM_ALL
+    tests/fp_join_move_unit_test.cpp
+    ${NV40_DIR}/nv40_fp_reassign.cpp
+)
+target_include_directories(fp-join-move-unit-test PRIVATE
+    ${NV40_DIR} $<TARGET_PROPERTY:rsx-cg-compiler,INCLUDE_DIRECTORIES>)
+
 target_include_directories(rsxcg2elf PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}    # generated version.h
 )

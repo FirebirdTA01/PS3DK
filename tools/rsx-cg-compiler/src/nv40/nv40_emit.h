@@ -36,6 +36,13 @@ struct UcodeOutput
     // the forms without joins, so the step cannot turn such a choice, and
     // takes the joined form of the build that won.
     std::shared_ptr<const struct FpJoinedProgram> joined;
+    // A fragment program in which the copy step moved a write to a free lane
+    // (joinRound in nv40_fp_reassign.cpp) comes in both forms: this one
+    // without the moves, and `moved`, which is shorter and needs no more
+    // registers.  Whoever chooses between whole builds chooses by the forms
+    // without moves, so the moves cannot turn such a choice, and takes the
+    // moved form of the build that won.
+    std::shared_ptr<const struct FpMovedProgram> moved;
 
     bool hasOutput() const { return ok && !words.empty(); }
 };
@@ -105,6 +112,12 @@ struct FpAttributes
 };
 
 struct FpJoinedProgram
+{
+    UcodeOutput  ucode;
+    FpAttributes attrs;
+};
+
+struct FpMovedProgram
 {
     UcodeOutput  ucode;
     FpAttributes attrs;

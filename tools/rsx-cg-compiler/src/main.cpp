@@ -938,13 +938,31 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     plain.reset();
     }
 
-    // Equal single-lane operations joined: every choice above was made by the
-    // programs without the joins, as with the step left out; the build that
-    // won is now taken in its joined form.
-    if (const auto joined = ucode.joined)
+    // Equal single-lane operations joined, and writes moved to a free lane in
+    // the copy step: every choice above was made by the programs without the
+    // joins and without the moves, as with both left out.  The build that won
+    // is now taken in its joined form, and that in its moved form, which is
+    // shorter and needs no more registers.  The moved form of the program
+    // without joins is taken instead when it is shorter still and needs no
+    // more registers than that.
     {
-        fpAttrs = joined->attrs;
-        ucode   = joined->ucode;
+        const auto movedAlone = ucode.moved;
+        if (const auto joined = ucode.joined)
+        {
+            fpAttrs = joined->attrs;
+            ucode   = joined->ucode;
+        }
+        if (const auto moved = ucode.moved)
+        {
+            fpAttrs = moved->attrs;
+            ucode   = moved->ucode;
+        }
+        if (movedAlone && movedAlone->attrs.instructionCount < fpAttrs.instructionCount &&
+            movedAlone->attrs.registerCount <= fpAttrs.registerCount)
+        {
+            fpAttrs = movedAlone->attrs;
+            ucode   = movedAlone->ucode;
+        }
     }
 
     // Real IF blocks: once more for the program that won, since the choices
