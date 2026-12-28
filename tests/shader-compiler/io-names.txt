@@ -1,0 +1,154 @@
+# Measured with the established compiler: profile | source | records.
+# A record is name:resource,semantic,referenced and shared.
+fp | float4 main(float4 s : TEXCOORD1) : COLOR { return s; } | s:c95,TEXCOORD1,10 main:ac5,COLOR,10
+fp | struct S { float4 a : TEXCOORD1; }; float4 main(S s) : COLOR { return s.a; } | s.a:c95,TEXCOORD1,10 main:ac5,COLOR,10
+fp | struct T { float4 a : TEXCOORD1; }; struct S { T t; }; float4 main(S s) : COLOR { return s.t.a; } | s.t.a:c95,TEXCOORD1,10 main:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD5, float4 s : TEXCOORD1) : COLOR { return z; } | z:c99,TEXCOORD5,10 s:c95,TEXCOORD1,00 main:ac5,COLOR,10
+vp | void main(float4 z : POSITION, out float4 o : POSITION, out float4 s : TEXCOORD1) { o = z; s = z; } | z:841,POSITION,10 o:8c3,POSITION,10 s:c95,TEXCOORD1,10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD1; }; S main(float4 z : POSITION) { S r; r.p = z; r.a = z; return r; } | z:841,POSITION,10 main.p:8c3,POSITION,10 main.a:c95,TEXCOORD1,10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD1; }; void main(float4 z : POSITION, out S r) { r.p = z; r.a = z; } | z:841,POSITION,10 r.p:8c3,POSITION,10 r.a:c95,TEXCOORD1,10
+vp | float4 main(float4 z : POSITION, float4 s : TEXCOORD1) : POSITION { return z + s; } | z:841,POSITION,10 s:84a,TEXCOORD1,10 main:8c3,POSITION,10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD1; }; float4 main(S s) : POSITION { return s.p + s.a; } | s.p:841,POSITION,10 s.a:84a,TEXCOORD1,10 main:8c3,POSITION,10
+fp | float4 main(float4 s : texcoord1) : COLOR { return s; } | s:c95,TEXCOORD1,10 main:ac5,COLOR,10
+fp | struct S { float4 a : texcoord1; }; float4 main(S s) : COLOR { return s.a; } | s.a:c95,TEXCOORD1,10 main:ac5,COLOR,10
+fp | struct T { float4 a : texcoord1; }; struct S { T t; }; float4 main(S s) : COLOR { return s.t.a; } | s.t.a:c95,TEXCOORD1,10 main:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD5, float4 s : texcoord1) : COLOR { return z; } | z:c99,TEXCOORD5,10 s:c95,TEXCOORD1,00 main:ac5,COLOR,10
+vp | void main(float4 z : POSITION, out float4 o : POSITION, out float4 s : texcoord1) { o = z; s = z; } | z:841,POSITION,10 o:8c3,POSITION,10 s:c95,TEXCOORD1,10
+vp | struct S { float4 p : POSITION; float4 a : texcoord1; }; S main(float4 z : POSITION) { S r; r.p = z; r.a = z; return r; } | z:841,POSITION,10 main.p:8c3,POSITION,10 main.a:c95,TEXCOORD1,10
+vp | struct S { float4 p : POSITION; float4 a : texcoord1; }; void main(float4 z : POSITION, out S r) { r.p = z; r.a = z; } | z:841,POSITION,10 r.p:8c3,POSITION,10 r.a:c95,TEXCOORD1,10
+vp | float4 main(float4 z : POSITION, float4 s : texcoord1) : POSITION { return z + s; } | z:841,POSITION,10 s:84a,TEXCOORD1,10 main:8c3,POSITION,10
+vp | struct S { float4 p : POSITION; float4 a : texcoord1; }; float4 main(S s) : POSITION { return s.p + s.a; } | s.p:841,POSITION,10 s.a:84a,TEXCOORD1,10 main:8c3,POSITION,10
+fp | float4 main(float4 s : TexCoord1) : COLOR { return s; } | s:c95,TEXCOORD1,10 main:ac5,COLOR,10
+fp | struct S { float4 a : TexCoord1; }; float4 main(S s) : COLOR { return s.a; } | s.a:c95,TEXCOORD1,10 main:ac5,COLOR,10
+fp | struct T { float4 a : TexCoord1; }; struct S { T t; }; float4 main(S s) : COLOR { return s.t.a; } | s.t.a:c95,TEXCOORD1,10 main:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD5, float4 s : TexCoord1) : COLOR { return z; } | z:c99,TEXCOORD5,10 s:c95,TEXCOORD1,00 main:ac5,COLOR,10
+vp | void main(float4 z : POSITION, out float4 o : POSITION, out float4 s : TexCoord1) { o = z; s = z; } | z:841,POSITION,10 o:8c3,POSITION,10 s:c95,TEXCOORD1,10
+vp | struct S { float4 p : POSITION; float4 a : TexCoord1; }; S main(float4 z : POSITION) { S r; r.p = z; r.a = z; return r; } | z:841,POSITION,10 main.p:8c3,POSITION,10 main.a:c95,TEXCOORD1,10
+vp | struct S { float4 p : POSITION; float4 a : TexCoord1; }; void main(float4 z : POSITION, out S r) { r.p = z; r.a = z; } | z:841,POSITION,10 r.p:8c3,POSITION,10 r.a:c95,TEXCOORD1,10
+vp | float4 main(float4 z : POSITION, float4 s : TexCoord1) : POSITION { return z + s; } | z:841,POSITION,10 s:84a,TEXCOORD1,10 main:8c3,POSITION,10
+vp | struct S { float4 p : POSITION; float4 a : TexCoord1; }; float4 main(S s) : POSITION { return s.p + s.a; } | s.p:841,POSITION,10 s.a:84a,TEXCOORD1,10 main:8c3,POSITION,10
+fp | float4 main(float4 s : TEXCOORD01) : COLOR { return s; } | s:c95,TEXCOORD01,10 main:ac5,COLOR,10
+fp | struct S { float4 a : TEXCOORD01; }; float4 main(S s) : COLOR { return s.a; } | s.a:c95,TEXCOORD01,10 main:ac5,COLOR,10
+fp | struct T { float4 a : TEXCOORD01; }; struct S { T t; }; float4 main(S s) : COLOR { return s.t.a; } | s.t.a:c95,TEXCOORD01,10 main:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD5, float4 s : TEXCOORD01) : COLOR { return z; } | z:c99,TEXCOORD5,10 s:c95,TEXCOORD01,00 main:ac5,COLOR,10
+vp | void main(float4 z : POSITION, out float4 o : POSITION, out float4 s : TEXCOORD01) { o = z; s = z; } | z:841,POSITION,10 o:8c3,POSITION,10 s:c95,TEXCOORD01,10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD01; }; S main(float4 z : POSITION) { S r; r.p = z; r.a = z; return r; } | z:841,POSITION,10 main.p:8c3,POSITION,10 main.a:c95,TEXCOORD01,10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD01; }; void main(float4 z : POSITION, out S r) { r.p = z; r.a = z; } | z:841,POSITION,10 r.p:8c3,POSITION,10 r.a:c95,TEXCOORD01,10
+vp | float4 main(float4 z : POSITION, float4 s : TEXCOORD01) : POSITION { return z + s; } | z:841,POSITION,10 s:84a,TEXCOORD01,10 main:8c3,POSITION,10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD01; }; float4 main(S s) : POSITION { return s.p + s.a; } | s.p:841,POSITION,10 s.a:84a,TEXCOORD01,10 main:8c3,POSITION,10
+fp | float4 main(float4 s : TEXCOORD[1]) : COLOR { return s; } | s:c95,TEXCOORD[1],10 main:ac5,COLOR,10
+fp | struct S { float4 a : TEXCOORD[1]; }; float4 main(S s) : COLOR { return s.a; } | s.a:c95,TEXCOORD[1],10 main:ac5,COLOR,10
+fp | struct T { float4 a : TEXCOORD[1]; }; struct S { T t; }; float4 main(S s) : COLOR { return s.t.a; } | s.t.a:c95,TEXCOORD[1],10 main:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD5, float4 s : TEXCOORD[1]) : COLOR { return z; } | z:c99,TEXCOORD5,10 s:c95,TEXCOORD[1],00 main:ac5,COLOR,10
+vp | void main(float4 z : POSITION, out float4 o : POSITION, out float4 s : TEXCOORD[1]) { o = z; s = z; } | z:841,POSITION,10 o:8c3,POSITION,10 s:c95,TEXCOORD[1],10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD[1]; }; S main(float4 z : POSITION) { S r; r.p = z; r.a = z; return r; } | z:841,POSITION,10 main.p:8c3,POSITION,10 main.a:c95,TEXCOORD[1],10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD[1]; }; void main(float4 z : POSITION, out S r) { r.p = z; r.a = z; } | z:841,POSITION,10 r.p:8c3,POSITION,10 r.a:c95,TEXCOORD[1],10
+vp | float4 main(float4 z : POSITION, float4 s : TEXCOORD[1]) : POSITION { return z + s; } | z:841,POSITION,10 s:84a,TEXCOORD[1],10 main:8c3,POSITION,10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD[1]; }; float4 main(S s) : POSITION { return s.p + s.a; } | s.p:841,POSITION,10 s.a:84a,TEXCOORD[1],10 main:8c3,POSITION,10
+fp | float4 main(float4 s : texcoord[01]) : COLOR { return s; } | s:c95,TEXCOORD[1],10 main:ac5,COLOR,10
+fp | struct S { float4 a : texcoord[01]; }; float4 main(S s) : COLOR { return s.a; } | s.a:c95,TEXCOORD[1],10 main:ac5,COLOR,10
+fp | struct T { float4 a : texcoord[01]; }; struct S { T t; }; float4 main(S s) : COLOR { return s.t.a; } | s.t.a:c95,TEXCOORD[1],10 main:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD5, float4 s : texcoord[01]) : COLOR { return z; } | z:c99,TEXCOORD5,10 s:c95,TEXCOORD[1],00 main:ac5,COLOR,10
+vp | void main(float4 z : POSITION, out float4 o : POSITION, out float4 s : texcoord[01]) { o = z; s = z; } | z:841,POSITION,10 o:8c3,POSITION,10 s:c95,TEXCOORD[1],10
+vp | struct S { float4 p : POSITION; float4 a : texcoord[01]; }; S main(float4 z : POSITION) { S r; r.p = z; r.a = z; return r; } | z:841,POSITION,10 main.p:8c3,POSITION,10 main.a:c95,TEXCOORD[1],10
+vp | struct S { float4 p : POSITION; float4 a : texcoord[01]; }; void main(float4 z : POSITION, out S r) { r.p = z; r.a = z; } | z:841,POSITION,10 r.p:8c3,POSITION,10 r.a:c95,TEXCOORD[1],10
+vp | float4 main(float4 z : POSITION, float4 s : texcoord[01]) : POSITION { return z + s; } | z:841,POSITION,10 s:84a,TEXCOORD[1],10 main:8c3,POSITION,10
+vp | struct S { float4 p : POSITION; float4 a : texcoord[01]; }; float4 main(S s) : POSITION { return s.p + s.a; } | s.p:841,POSITION,10 s.a:84a,TEXCOORD[1],10 main:8c3,POSITION,10
+fp | float4 main(float4 s : TEXCOORD) : COLOR { return s; } | s:c94,TEXCOORD,10 main:ac5,COLOR,10
+fp | struct S { float4 a : TEXCOORD; }; float4 main(S s) : COLOR { return s.a; } | s.a:c94,TEXCOORD,10 main:ac5,COLOR,10
+fp | struct T { float4 a : TEXCOORD; }; struct S { T t; }; float4 main(S s) : COLOR { return s.t.a; } | s.t.a:c94,TEXCOORD,10 main:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD5, float4 s : TEXCOORD) : COLOR { return z; } | z:c99,TEXCOORD5,10 s:c94,TEXCOORD,00 main:ac5,COLOR,10
+vp | void main(float4 z : POSITION, out float4 o : POSITION, out float4 s : TEXCOORD) { o = z; s = z; } | z:841,POSITION,10 o:8c3,POSITION,10 s:c94,TEXCOORD,10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD; }; S main(float4 z : POSITION) { S r; r.p = z; r.a = z; return r; } | z:841,POSITION,10 main.p:8c3,POSITION,10 main.a:c94,TEXCOORD,10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD; }; void main(float4 z : POSITION, out S r) { r.p = z; r.a = z; } | z:841,POSITION,10 r.p:8c3,POSITION,10 r.a:c94,TEXCOORD,10
+vp | float4 main(float4 z : POSITION, float4 s : TEXCOORD) : POSITION { return z + s; } | z:841,POSITION,10 s:849,TEXCOORD,10 main:8c3,POSITION,10
+vp | struct S { float4 p : POSITION; float4 a : TEXCOORD; }; float4 main(S s) : POSITION { return s.p + s.a; } | s.p:841,POSITION,10 s.a:849,TEXCOORD,10 main:8c3,POSITION,10
+fp | float4 main(float4 s : texcoord) : COLOR { return s; } | s:c94,TEXCOORD,10 main:ac5,COLOR,10
+fp | struct S { float4 a : texcoord; }; float4 main(S s) : COLOR { return s.a; } | s.a:c94,TEXCOORD,10 main:ac5,COLOR,10
+fp | struct T { float4 a : texcoord; }; struct S { T t; }; float4 main(S s) : COLOR { return s.t.a; } | s.t.a:c94,TEXCOORD,10 main:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD5, float4 s : texcoord) : COLOR { return z; } | z:c99,TEXCOORD5,10 s:c94,TEXCOORD,00 main:ac5,COLOR,10
+vp | void main(float4 z : POSITION, out float4 o : POSITION, out float4 s : texcoord) { o = z; s = z; } | z:841,POSITION,10 o:8c3,POSITION,10 s:c94,TEXCOORD,10
+vp | struct S { float4 p : POSITION; float4 a : texcoord; }; S main(float4 z : POSITION) { S r; r.p = z; r.a = z; return r; } | z:841,POSITION,10 main.p:8c3,POSITION,10 main.a:c94,TEXCOORD,10
+vp | struct S { float4 p : POSITION; float4 a : texcoord; }; void main(float4 z : POSITION, out S r) { r.p = z; r.a = z; } | z:841,POSITION,10 r.p:8c3,POSITION,10 r.a:c94,TEXCOORD,10
+vp | float4 main(float4 z : POSITION, float4 s : texcoord) : POSITION { return z + s; } | z:841,POSITION,10 s:849,TEXCOORD,10 main:8c3,POSITION,10
+vp | struct S { float4 p : POSITION; float4 a : texcoord; }; float4 main(S s) : POSITION { return s.p + s.a; } | s.p:841,POSITION,10 s.a:849,TEXCOORD,10 main:8c3,POSITION,10
+fp | float4 main(float4 s : COLOR[1]) : COLOR { return s; } | s:ac6,COLOR[1],10 main:ac5,COLOR,10
+fp | struct S { float4 a : COLOR[1]; }; float4 main(S s) : COLOR { return s.a; } | s.a:ac6,COLOR[1],10 main:ac5,COLOR,10
+fp | struct T { float4 a : COLOR[1]; }; struct S { T t; }; float4 main(S s) : COLOR { return s.t.a; } | s.t.a:ac6,COLOR[1],10 main:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD5, float4 s : COLOR[1]) : COLOR { return z; } | z:c99,TEXCOORD5,10 s:ac6,COLOR[1],00 main:ac5,COLOR,10
+vp | void main(float4 z : POSITION, out float4 o : POSITION, out float4 s : COLOR[1]) { o = z; s = z; } | z:841,POSITION,10 o:8c3,POSITION,10 s:8c6,COLOR[1],10
+vp | struct S { float4 p : POSITION; float4 a : COLOR[1]; }; S main(float4 z : POSITION) { S r; r.p = z; r.a = z; return r; } | z:841,POSITION,10 main.p:8c3,POSITION,10 main.a:8c6,COLOR[1],10
+vp | struct S { float4 p : POSITION; float4 a : COLOR[1]; }; void main(float4 z : POSITION, out S r) { r.p = z; r.a = z; } | z:841,POSITION,10 r.p:8c3,POSITION,10 r.a:8c6,COLOR[1],10
+vp | float4 main(float4 z : POSITION, float4 s : COLOR[1]) : POSITION { return z + s; } | z:841,POSITION,10 s:845,COLOR[1],10 main:8c3,POSITION,10
+vp | struct S { float4 p : POSITION; float4 a : COLOR[1]; }; float4 main(S s) : POSITION { return s.p + s.a; } | s.p:841,POSITION,10 s.a:845,COLOR[1],10 main:8c3,POSITION,10
+fp | float4 main(float4 s : color) : COLOR { return s; } | s:ac5,COLOR,10 main:ac5,COLOR,10
+fp | struct S { float4 a : color; }; float4 main(S s) : COLOR { return s.a; } | s.a:ac5,COLOR,10 main:ac5,COLOR,10
+fp | struct T { float4 a : color; }; struct S { T t; }; float4 main(S s) : COLOR { return s.t.a; } | s.t.a:ac5,COLOR,10 main:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD5, float4 s : color) : COLOR { return z; } | z:c99,TEXCOORD5,10 s:ac5,COLOR,00 main:ac5,COLOR,10
+vp | void main(float4 z : POSITION, out float4 o : POSITION, out float4 s : color) { o = z; s = z; } | z:841,POSITION,10 o:8c3,POSITION,10 s:8c5,COLOR,10
+vp | struct S { float4 p : POSITION; float4 a : color; }; S main(float4 z : POSITION) { S r; r.p = z; r.a = z; return r; } | z:841,POSITION,10 main.p:8c3,POSITION,10 main.a:8c5,COLOR,10
+vp | struct S { float4 p : POSITION; float4 a : color; }; void main(float4 z : POSITION, out S r) { r.p = z; r.a = z; } | z:841,POSITION,10 r.p:8c3,POSITION,10 r.a:8c5,COLOR,10
+vp | float4 main(float4 z : POSITION, float4 s : color) : POSITION { return z + s; } | z:841,POSITION,10 s:844,COLOR,10 main:8c3,POSITION,10
+vp | struct S { float4 p : POSITION; float4 a : color; }; float4 main(S s) : POSITION { return s.p + s.a; } | s.p:841,POSITION,10 s.a:844,COLOR,10 main:8c3,POSITION,10
+fp | float4 main(float4 s : COLOR01) : COLOR { return s; } | s:ac6,COLOR01,10 main:ac5,COLOR,10
+fp | struct S { float4 a : COLOR01; }; float4 main(S s) : COLOR { return s.a; } | s.a:ac6,COLOR01,10 main:ac5,COLOR,10
+fp | struct T { float4 a : COLOR01; }; struct S { T t; }; float4 main(S s) : COLOR { return s.t.a; } | s.t.a:ac6,COLOR01,10 main:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD5, float4 s : COLOR01) : COLOR { return z; } | z:c99,TEXCOORD5,10 s:ac6,COLOR01,00 main:ac5,COLOR,10
+vp | void main(float4 z : POSITION, out float4 o : POSITION, out float4 s : COLOR01) { o = z; s = z; } | z:841,POSITION,10 o:8c3,POSITION,10 s:8c6,COLOR01,10
+vp | struct S { float4 p : POSITION; float4 a : COLOR01; }; S main(float4 z : POSITION) { S r; r.p = z; r.a = z; return r; } | z:841,POSITION,10 main.p:8c3,POSITION,10 main.a:8c6,COLOR01,10
+vp | struct S { float4 p : POSITION; float4 a : COLOR01; }; void main(float4 z : POSITION, out S r) { r.p = z; r.a = z; } | z:841,POSITION,10 r.p:8c3,POSITION,10 r.a:8c6,COLOR01,10
+vp | float4 main(float4 z : POSITION, float4 s : COLOR01) : POSITION { return z + s; } | z:841,POSITION,10 s:845,COLOR01,10 main:8c3,POSITION,10
+vp | struct S { float4 p : POSITION; float4 a : COLOR01; }; float4 main(S s) : POSITION { return s.p + s.a; } | s.p:841,POSITION,10 s.a:845,COLOR01,10 main:8c3,POSITION,10
+fp | float4 main(float4 z : TEXCOORD0) : COLOR { return z; } | z:c94,TEXCOORD0,10 main:ac5,COLOR,10
+fp | void main(float4 z : TEXCOORD0, out float4 s : COLOR) { s = z; } | z:c94,TEXCOORD0,10 s:ac5,COLOR,10
+fp | struct S { float4 a : COLOR; }; S main(float4 z : TEXCOORD0) { S r; r.a = z; return r; } | z:c94,TEXCOORD0,10 main.a:ac5,COLOR,10
+fp | struct S { float4 a : COLOR; }; void main(float4 z : TEXCOORD0, out S r) { r.a = z; } | z:c94,TEXCOORD0,10 r.a:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD0) : color { return z; } | z:c94,TEXCOORD0,10 main:ac5,COLOR,10
+fp | void main(float4 z : TEXCOORD0, out float4 s : color) { s = z; } | z:c94,TEXCOORD0,10 s:ac5,COLOR,10
+fp | struct S { float4 a : color; }; S main(float4 z : TEXCOORD0) { S r; r.a = z; return r; } | z:c94,TEXCOORD0,10 main.a:ac5,COLOR,10
+fp | struct S { float4 a : color; }; void main(float4 z : TEXCOORD0, out S r) { r.a = z; } | z:c94,TEXCOORD0,10 r.a:ac5,COLOR,10
+fp | float4 main(float4 z : TEXCOORD0) : COLOR[0] { return z; } | z:c94,TEXCOORD0,10 main:ac5,COLOR[0],10
+fp | void main(float4 z : TEXCOORD0, out float4 s : COLOR[0]) { s = z; } | z:c94,TEXCOORD0,10 s:ac5,COLOR[0],10
+fp | struct S { float4 a : COLOR[0]; }; S main(float4 z : TEXCOORD0) { S r; r.a = z; return r; } | z:c94,TEXCOORD0,10 main.a:ac5,COLOR[0],10
+fp | struct S { float4 a : COLOR[0]; }; void main(float4 z : TEXCOORD0, out S r) { r.a = z; } | z:c94,TEXCOORD0,10 r.a:ac5,COLOR[0],10
+fp | float4 main(float4 z : TEXCOORD0) : COLOR0 { return z; } | z:c94,TEXCOORD0,10 main:ac5,COLOR0,10
+fp | void main(float4 z : TEXCOORD0, out float4 s : COLOR0) { s = z; } | z:c94,TEXCOORD0,10 s:ac5,COLOR0,10
+fp | struct S { float4 a : COLOR0; }; S main(float4 z : TEXCOORD0) { S r; r.a = z; return r; } | z:c94,TEXCOORD0,10 main.a:ac5,COLOR0,10
+fp | struct S { float4 a : COLOR0; }; void main(float4 z : TEXCOORD0, out S r) { r.a = z; } | z:c94,TEXCOORD0,10 r.a:ac5,COLOR0,10
+fp | float4 main(float4 z : TEXCOORD0) : col { return z; } | z:c94,TEXCOORD0,10 main:ac5,COL,10
+fp | void main(float4 z : TEXCOORD0, out float4 s : col) { s = z; } | z:c94,TEXCOORD0,10 s:ac5,COL,10
+fp | struct S { float4 a : col; }; S main(float4 z : TEXCOORD0) { S r; r.a = z; return r; } | z:c94,TEXCOORD0,10 main.a:ac5,COL,10
+fp | struct S { float4 a : col; }; void main(float4 z : TEXCOORD0, out S r) { r.a = z; } | z:c94,TEXCOORD0,10 r.a:ac5,COL,10
+fp | float4 main(float4 z : TEXCOORD0) : COL[0] { return z; } | z:c94,TEXCOORD0,10 main:ac5,COL[0],10
+fp | void main(float4 z : TEXCOORD0, out float4 s : COL[0]) { s = z; } | z:c94,TEXCOORD0,10 s:ac5,COL[0],10
+fp | struct S { float4 a : COL[0]; }; S main(float4 z : TEXCOORD0) { S r; r.a = z; return r; } | z:c94,TEXCOORD0,10 main.a:ac5,COL[0],10
+fp | struct S { float4 a : COL[0]; }; void main(float4 z : TEXCOORD0, out S r) { r.a = z; } | z:c94,TEXCOORD0,10 r.a:ac5,COL[0],10
+fp | float4 main(float4 z : TEXCOORD0) : Color00 { return z; } | z:c94,TEXCOORD0,10 main:ac5,COLOR00,10
+fp | void main(float4 z : TEXCOORD0, out float4 s : Color00) { s = z; } | z:c94,TEXCOORD0,10 s:ac5,COLOR00,10
+fp | struct S { float4 a : Color00; }; S main(float4 z : TEXCOORD0) { S r; r.a = z; return r; } | z:c94,TEXCOORD0,10 main.a:ac5,COLOR00,10
+fp | struct S { float4 a : Color00; }; void main(float4 z : TEXCOORD0, out S r) { r.a = z; } | z:c94,TEXCOORD0,10 r.a:ac5,COLOR00,10
+vp | float4 main(float4 z : ATTR0) : POSITION { return z; } | z:841,ATTR0,10 main:8c3,POSITION,10
+vp | float4 main(float4 z : ATTR0) : position { return z; } | z:841,ATTR0,10 main:8c3,POSITION,10
+vp | float4 main(float4 z : ATTR0) : POSITION0 { return z; } | z:841,ATTR0,10 main:8c3,POSITION0,10
+vp | float4 main(float4 z : ATTR0) : POSITION[0] { return z; } | z:841,ATTR0,10 main:8c3,POSITION[0],10
+vp | float4 main(float4 z : ATTR0) : HPOS { return z; } | z:841,ATTR0,10 main:8c3,HPOS,10
+vp | float4 main(float4 z : ATTR0) : hpos { return z; } | z:841,ATTR0,10 main:8c3,HPOS,10
+vp | float4 main(float4 s : ATTR3) : POSITION { return s; } | s:844,ATTR3,10 main:8c3,POSITION,10
+vp | float4 main(float4 s : attr3) : POSITION { return s; } | s:844,ATTR3,10 main:8c3,POSITION,10
+vp | float4 main(float4 s : ATTR[3]) : POSITION { return s; } | s:844,ATTR[3],10 main:8c3,POSITION,10
+vp | float4 main(float4 s : ATTR03) : POSITION { return s; } | s:844,ATTR03,10 main:8c3,POSITION,10
+vp | float4 main(float4 s : position) : POSITION { return s; } | s:841,POSITION,10 main:8c3,POSITION,10
+vp | float4 main(float4 s : POSITION[0]) : POSITION { return s; } | s:841,POSITION[0],10 main:8c3,POSITION,10
+vp | float4 main(float4 s : NORMAL) : POSITION { return s; } | s:843,NORMAL,10 main:8c3,POSITION,10
+vp | float4 main(float4 s : normal) : POSITION { return s; } | s:843,NORMAL,10 main:8c3,POSITION,10
+vp | float4 main(float4 s : Normal0) : POSITION { return s; } | s:843,NORMAL0,10 main:8c3,POSITION,10
+fp | float4 main(float4 s[2] : texcoord1) : COLOR { return s[0] + s[1]; } | s[0]:c95,TEXCOORD1,10 s[1]:c96,TEXCOORD1,10 main:ac5,COLOR,10
+fp | float4 main(float4 s[2] : TEXCOORD[1]) : COLOR { return s[0] + s[1]; } | s[0]:c95,TEXCOORD[1],10 s[1]:c96,TEXCOORD[1],10 main:ac5,COLOR,10
+vp | float4 main(float4 s[2] : attr1) : POSITION { return s[0] + s[1]; } | s[0]:842,ATTR1,10 s[1]:843,ATTR1,10 main:8c3,POSITION,10
+vp | float4 main(float4 s[2] : ATTR[1]) : POSITION { return s[0] + s[1]; } | s[0]:842,ATTR[1],10 s[1]:843,ATTR[1],10 main:8c3,POSITION,10
+vp | float4 main(float4x4 s : attr1) : POSITION { return s[0]; } | s:842,ATTR1,10 s[0]:842,ATTR1,10 s[1]:843,ATTR1,10 s[2]:844,ATTR1,10 s[3]:845,ATTR1,10 main:8c3,POSITION,10
+fp | void main(float4 z : TEXCOORD0, out float4 s : color, out float d : depth) { s = z; d = z.x; } | z:c94,TEXCOORD0,10 s:ac5,COLOR,10 d:b75,DEPTH,10
+fp | float4 main(float4 s : wpos) : COLOR { return s; } | s:945,WPOS,10 main:ac5,COLOR,10
+fp | float4 main(float s : FACE) : COLOR { return s; } | s:897,FACE,10 main:ac5,COLOR,10
+fp | float4 main(float s : face) : COLOR { return s; } | s:897,FACE,10 main:ac5,COLOR,10
+fp | float4 main(float4 s) : COLOR { return s; } | s:c94,,10 main:ac5,COLOR,10
