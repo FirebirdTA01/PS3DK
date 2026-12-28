@@ -762,6 +762,11 @@ private:
     // enough inside a loop: a write under a test between the two reaches the
     // earlier place as well, through the next pass, and still the earlier one
     // sees the value of the pass before.
+    // The steps that ask today reach neither the first half alone nor the
+    // other view: inside one straight piece the same writes reach both places
+    // when nothing writes between, and a program that reads through the
+    // overlap of H and R is left alone as a whole.  No test can fail on
+    // them; they stay for the steps that come.
     bool sameValue(int earlier, int later, int c) const
     {
         if (reach_[static_cast<size_t>(earlier)][static_cast<size_t>(c)] != reach_[static_cast<size_t>(later)][static_cast<size_t>(c)])

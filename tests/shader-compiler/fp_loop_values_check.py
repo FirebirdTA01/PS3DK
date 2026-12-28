@@ -44,6 +44,8 @@ def main():
     args = parser.parse_args()
     failures = 0
     with tempfile.TemporaryDirectory(prefix='fp-loop-values-') as tmp:
+        # 'as shipped' is the compiler with no setting of the copy step from outside
+        base = {k: v for k, v in os.environ.items() if k != 'RSX_FP_COPIES'}
         for number, (body, truth) in enumerate(ROWS, 1):
             src, dst = Path(tmp) / ('%d.cg' % number), Path(tmp) / ('%d.bin' % number)
             src.write_text('float4 main(float4 a : TEXCOORD0, float4 b : TEXCOORD1) : COLOR { %s }\n' % body)
@@ -51,7 +53,7 @@ def main():
                 if dst.exists():
                     dst.unlink()
                 run = subprocess.run([args.compiler, '-p', 'sce_fp_rsx', '--emit-container', str(dst), str(src)],
-                                     capture_output=True, text=True, timeout=120, env=dict(os.environ, **env))
+                                     capture_output=True, text=True, timeout=120, env=dict(base, **env))
                 if run.returncode != 0 or not dst.exists():
                     print('FAIL %d %s: not built: %s' % (number, name, ((run.stdout + run.stderr).strip().splitlines() or ['?'])[0]))
                     failures += 1

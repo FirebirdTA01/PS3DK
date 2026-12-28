@@ -163,6 +163,13 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: wrong values in fragment loops with a write under a condition.**  In a fragment
+  program with a loop whose bound is known only at run time, a variable written under a condition
+  inside the loop could be read too early or too late: the step that takes copies out joined two
+  instructions, or moved a read, across that write.  The result was a wrong colour, with no message.
+  Affected is v0.39.0, the first release with that step; there `RSX_FP_COPIES=0` in the environment
+  of the compiler avoids it.
+
 - **Desktop tools: a click no longer scrolls the page.**  In `sfo-gui`, `vag-gui` and the others that
   use the shared page, a click with a moving pointer could throw the page away from under it.  Pages
   scroll with the wheel and the scroll bar.
