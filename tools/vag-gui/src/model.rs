@@ -126,11 +126,9 @@ pub struct Model {
     /// The selected samples.  An empty range is the cursor.
     pub selection: Range<usize>,
     pub folder: PathBuf,
-    /// The file name of the export without its extension.
-    pub stem: String,
-    /// The name that was proposed last.  With another one in `stem` the user has
-    /// chosen it.
-    proposed: String,
+    stem: String,
+    /// `stem` is the user's, not the proposal.
+    stem_typed: bool,
     pub status: (Level, String),
     /// The existing files that an export would replace; the window asks.
     pub confirm: Option<Vec<Existing>>,
@@ -167,7 +165,7 @@ impl Model {
             selection: 0..0,
             folder: PathBuf::new(),
             stem: String::new(),
-            proposed: String::new(),
+            stem_typed: false,
             status: (Level::Info, "Open a WAV or VAG file".into()),
             confirm: None,
             export_errors: Vec::new(),
@@ -201,7 +199,7 @@ impl Model {
         self.job = None;
         self.confirm = None;
         self.stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        self.proposed = self.stem.clone();
+        self.stem_typed = false;
         self.folder = path.parent().map(Path::to_owned).unwrap_or_default();
         let range = match &sound.vag {
             Some(vag) => vag.loop_range,
@@ -233,14 +231,43 @@ impl Model {
         self.propose_name();
     }
 
-    /// Propose the name of the opened file, or another one when the export would
-    /// write over that file.  A name of the user stays.
-    fn propose_name(&mut self) {
-        let Some(sound) = self.sound.as_ref().filter(|_| self.stem == self.proposed) else { return };
+    /// The file name of the export without its extension.
+    pub fn stem(&self) -> &str {
+        &self.stem
+    }
+
+    /// The user has edited the file name.  Only here is decided whose name it is:
+    /// the one that is proposed now stays automatic, every other one is the user's
+    /// and never changes by itself.
+    pub fn set_stem(&mut self, stem: String) {
+        self.stem = stem;
+        self.stem_typed = self.stem != self.proposal();
+    }
+
+    /// The name of the opened file, or another one when the export would write over
+    /// that file.
+    fn proposal(&self) -> String {
+        let Some(sound) = &self.sound else { return String::new() };
         let name = sound.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let taken = self.paths(&name).is_ok_and(|paths| self.opened_file(&paths).is_some());
-        self.stem = if taken { name + "_edited" } else { name };
-        self.proposed = self.stem.clone();
+        if taken { name + "_edited" } else { name }
+    }
+
+    /// The file name, and whether it is the user's.
+    pub fn stem_state(&self) -> (String, bool) {
+        (self.stem.clone(), self.stem_typed)
+    }
+
+    /// Go back to an earlier [`Model::stem_state`], when the user gives up typing.
+    pub fn restore_stem(&mut self, (stem, typed): (String, bool)) {
+        (self.stem, self.stem_typed) = (stem, typed);
+        self.propose_name();
+    }
+
+    fn propose_name(&mut self) {
+        if !self.stem_typed {
+            self.stem = self.proposal();
+        }
     }
 
     fn fail(&mut self, message: String) {
@@ -654,7 +681,6 @@ impl Model {
         matches!(self.job, Some(Job { then: Then::Export { .. }, .. }))
     }
 
-    /// Whether all settings are valid and nothing is being exported.
     /// Why nothing can be exported now.
     pub fn export_blocked(&self) -> Option<String> {
         if self.is_exporting() {
@@ -668,6 +694,10 @@ impl Model {
     pub fn export(&mut self) {
         if self.is_exporting() {
             return;
+        }
+        // Before the question about old files: nothing would be written.
+        if let Some(why) = self.export_blocked() {
+            return self.fail(format!("Not possible now: {why}"));
         }
         let paths = match self.outputs() {
             Ok(paths) => paths,

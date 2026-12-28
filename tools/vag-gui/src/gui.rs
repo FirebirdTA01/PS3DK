@@ -636,7 +636,19 @@ impl App {
                     ui.end_row();
                 }
                 ui::field_label(ui, "File name", None, None);
-                text_field(ui, "stem", &mut self.model.stem, 260.0, false);
+                let (old, before) = (self.model.stem_state(), egui::Id::new("stem before"));
+                let mut stem = old.0.clone();
+                let field = text_field(ui, "stem", &mut stem, 260.0, false);
+                if field.gained_focus() {
+                    ui.data_mut(|d| d.insert_temp(before, old.clone()));
+                }
+                if escaped(ui, &field) {
+                    if let Some(before) = ui.data_mut(|d| d.get_temp(before)) {
+                        self.model.restore_stem(before);
+                    }
+                } else if stem != old.0 {
+                    self.model.set_stem(stem);
+                }
                 ui.end_row();
                 ui::field_label(ui, "Folder", None, None);
                 ui.horizontal(|ui| {
@@ -724,7 +736,7 @@ fn output_row(ui: &mut egui::Ui, path: &Path) {
 }
 
 /// A one-line input.  Esc puts back what was there when the user entered it.
-fn text_field(ui: &mut egui::Ui, id: &str, text: &mut String, width: f32, wrong: bool) {
+fn text_field(ui: &mut egui::Ui, id: &str, text: &mut String, width: f32, wrong: bool) -> egui::Response {
     let p = ui::Palette::of(ui);
     let id = ui.make_persistent_id(id);
     let response = ui
@@ -743,11 +755,17 @@ fn text_field(ui: &mut egui::Ui, id: &str, text: &mut String, width: f32, wrong:
     if response.gained_focus() {
         ui.data_mut(|d| d.insert_temp(before, text.clone()));
     }
-    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if escaped(ui, &response) {
         if let Some(old) = ui.data_mut(|d| d.get_temp::<String>(before)) {
             *text = old;
         }
     }
+    response
+}
+
+/// Whether the user has left the field with Escape.
+fn escaped(ui: &egui::Ui, field: &egui::Response) -> bool {
+    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape))
 }
 
 fn loop_field(ui: &mut egui::Ui, label: &str, field: LoopField, text: &mut String, error: Option<&LoopError>) {
