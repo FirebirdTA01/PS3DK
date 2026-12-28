@@ -975,13 +975,42 @@ private:
         const int n = static_cast<int>(code_.size());
         std::vector<char> straight(n + 1, 1);
         for (int i = 0; i < n; ++i) {
+            // A jump ends the piece where it lands and behind itself: the
+            // last instruction of a loop goes back to its top, so the
+            // instruction behind the loop runs once and that one in every pass.
             for (int s : code_[i].succ)
-                if (s != i + 1) straight[s] = 0;
+                if (s != i + 1) straight[s] = straight[i + 1] = 0;
             if (words_[code_[i].word + 2] >> 31) straight[i + 1] = straight[i] = 0;
         }
         std::vector<int> from(n + 1, 0);
         for (int k = 1; k <= n; ++k) from[k] = straight[k] ? from[k - 1] : k;
         return from;
+    }
+    // Cell c holds at `later` the value it holds at `earlier`, both in one
+    // straight piece: the same writes reach both places, and no instruction
+    // from `earlier` up to the one before `later` writes it, under a test or
+    // not, in either view of its bits.  The writes that reach a place are not
+    // enough inside a loop: a write under a test between the two reaches the
+    // earlier place as well, through the next pass, and still the earlier one
+    // sees the value of the pass before.
+    // The steps that ask today reach neither the first half alone nor the
+    // other view: inside one straight piece the same writes reach both places
+    // when nothing writes between, and a program that reads through the
+    // overlap of H and R is left alone as a whole.  No test can fail on
+    // them; they stay for the steps that come.
+    bool sameValue(int earlier, int later, int c) const
+    {
+        if (reach_[static_cast<size_t>(earlier)][static_cast<size_t>(c)] != reach_[static_cast<size_t>(later)][static_cast<size_t>(c)])
+            return false;
+        const std::vector<int> cells = sameStorage(c);
+        for (int k = earlier; k < later; ++k) {
+            const Instr& K = code_[static_cast<size_t>(k)];
+            if (!K.writes) continue;
+            for (int l = 0; l < 4; ++l)
+                if ((K.mask & (1 << l)) && std::find(cells.begin(), cells.end(), cellOf(K.half, K.reg, l)) != cells.end())
+                    return false;
+        }
+        return true;
     }
     static bool isConstant(uint32_t src)
     {
@@ -1195,7 +1224,7 @@ private:
                 if (hasBlock(A) && uniformOf(B) != uniform) continue;
                 bool ok = true;
                 for (int s = 0; s < B.info.arity && ok; ++s)
-                    for (int c : B.reads[s]) ok = ok && reach_[b][c] == reach_[a][c];
+                    for (int c : B.reads[s]) ok = ok && sameValue(a, b, c);
                 Bits between = none;
                 for (int p = a + 1; p <= b; ++p) setBit(between, p);
                 // The lane the later one writes, and the lane it is to write.
@@ -1664,7 +1693,7 @@ private:
     // it in between, or d alone did.
     bool staysWithout(int d, int k, int c) const
     {
-        if (reach_[d][c] == reach_[k][c]) return true;
+        if (sameValue(d, k, c)) return true;
         const auto& w = writesAt(k, c);
         return w.size() == 1 && w.front() == d;
     }
@@ -1908,7 +1937,7 @@ private:
                 const Bits later = ok ? span(w + 1, i) : none;
                 for (int s = 0; s < 3 && ok; ++s)
                     for (int c : p.reads[s])
-                        ok = ok && reach_[i][c] == reach_[w][c] && !clashes(added, c, later) &&
+                        ok = ok && sameValue(w, i, c) && !clashes(added, c, later) &&
                              !touched[valueOf(p.value[s])];
                 if (ok) {
                     uint32_t* hw = &words_[p.word];
@@ -1938,7 +1967,7 @@ private:
                     ok = ok && writesAt(k, c).size() == 1 && writesAt(k, c).front() == i;
                 // A fetch that names a lane nobody wrote keeps its copy.
                 ok = ok && (!code_[k].info.optional || code_[k].reads[s].size() == distinctLanes(words_[code_[k].word + s + 1]));
-                for (int c : m.reads[0]) ok = ok && reach_[k][c] == reach_[i][c];
+                for (int c : m.reads[0]) ok = ok && sameValue(i, k, c);
             }
             if (!ok) continue;
             const Bits later = span(i + 1, last);

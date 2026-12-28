@@ -13,8 +13,7 @@ Each accepted shape is judged by VALUE against the local-variable form
 (`S q = helper(uv); return q.c;`), which always worked: the two containers
 must be byte-identical, and the fragment cases are evaluated on inputs that
 take both sides of their conditions.  A member the helper does not return a
-single tracked local for (a two-level forward, a helper with two returned
-locals) is refused by name at the member access, never built twice and never
+single tracked local for (a helper with two returned locals) is refused by name at the member access, never built twice and never
 read from a stale entry left by an earlier call.
 """
 import argparse
@@ -29,6 +28,8 @@ import fp_eval
 TWO = ("struct S { float4 c; float4 d; };\n"
        "S one(float2 uv) { S s; s.c = float4(uv.x, uv.y, 0.25, 1.0); "
        "s.d = float4(uv.y, uv.x, 0.75, 0.5); return s; }\n")
+
+FORWARD = TWO + "S fwd(float2 uv) { return one(uv); }\n"
 
 # A struct inside the returned struct; the helper writes its inout argument.
 NEST = ("struct S { float4 c; }; struct A { S a; };\n"
@@ -90,6 +91,20 @@ CASES = [
      "float2 u = uv; float4 a = g(u).c; return float4(u, 0.0, 1.0) + a;",
      "float2 u = uv; S s = g(u); float4 a = s.c; return float4(u, 0.0, 1.0) + a;",
      lambda t: [t[0] + 1.0 + t[0], t[1] + 2.0 + t[1], 0.0, 2.0], False),
+    # One helper returns the result of another one.
+    ("two_level_forward_alone", "fp", FORWARD,
+     "return fwd(uv).c;",
+     "S q = fwd(uv); return q.c;",
+     lambda t: [t[0], t[1], 0.25, 1.0], True),
+    ("two_level_forward_after_member", "fp", FORWARD,
+     "float4 x = one(uv).c; return x * 2.0 + fwd(uv.yx).c;",
+     "S p = one(uv); S q = fwd(uv.yx); return p.c * 2.0 + q.c;",
+     lambda t: [2.0 * t[0] + t[1], 2.0 * t[1] + t[0], 0.75, 3.0], False),
+    ("two_level_forward_vertex", "vp",
+     "O one(float4 t) { O o; o.p = t; o.c = t * 2.0; return o; }\nO fwd(float4 t) { return one(t); }\n",
+     "return fwd(t).p;",
+     "O r = fwd(t); return r.p;",
+     None, True),
     ("vertex", "vp",
      "O f(float4 t) { O o; o.p = t; o.c = t * 2.0; return o; }\n",
      "return f(t).p;",
@@ -99,25 +114,12 @@ CASES = [
 
 # name, stage, complete source, diagnostic substring
 REFUSALS = [
-    ("two_level_forward_alone", "fp",
-     TWO + "S fwd(float2 uv) { return one(uv); }\n" + FP_MAIN % "return fwd(uv).c;",
-     "cannot be read directly"),
-    ("two_level_forward_after_member", "fp",
-     TWO + "S fwd(float2 uv) { return one(uv); }\n" +
-     FP_MAIN % "float4 x = one(uv).c; return x * 0.0 + fwd(uv.yx).c;",
-     "cannot be read directly"),
     ("two_distinct_returned_locals", "fp",
      "struct S { float4 c; float4 d; };\n"
      "S two(float2 uv, float pick) { S p; S r; if (pick > 0.0) { p.c = float4(1,0,0,1); return p; } "
      "else { r.c = float4(0,1,0,1); return r; } }\n"
      "float4 main(float4 pick : TEXCOORD1) : COLOR { return two(float2(0.3,0.6), pick.x).c; }",
      "must return one struct local of its own"),
-    ("two_level_forward_vertex", "vp",
-     "struct O { float4 p : POSITION; float4 c : COLOR; };\n"
-     "O one(float4 t) { O o; o.p = t; o.c = t * 2.0; return o; }\n"
-     "O fwd(float4 t) { return one(t); }\n"
-     "float4 main(float4 t : POSITION) : POSITION { return fwd(t).p; }",
-     "cannot be read directly"),
 ]
 
 INPUTS = [

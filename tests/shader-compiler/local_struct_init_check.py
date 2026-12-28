@@ -18,12 +18,10 @@ from uniform_struct_param_check import with_uniforms
 from vp_pow_vector_check import evaluate as evaluate_vp
 
 CASES = json.loads(Path(__file__).with_name('local_struct_init_cases.json').read_text())
-REFUSED = {'few', 'many', 'wrong_struct', 'numeric_splat', 'numeric_narrow',
-           'uint_field'}  # The established compiler rejects the bare uint spelling (C0000).
+REFUSED = {'few', 'many', 'wrong_struct', 'numeric_splat', 'numeric_narrow'}
 DEBTS = {'sampler_field',
          'constructor_as_argument', 'constructor_member',
-         'global_const_nested', 'uniform_default_nested',
-         'short_field', 'bool_field'}
+         'uniform_default_nested'}
 # implicit_member and numeric_half left this list once the vertex path gained
 # int-to-float and float<->half conversions; both are now value rows.
 VP_DEBTS = {}
@@ -32,6 +30,10 @@ VP_DEBTS = {}
 def expected(name, t, u):
     if name.startswith('unreachable_') or name == 'array_braces':
         return list(t)
+    if name == 'bool_field':
+        return [float(t[0] != 0), 0., 0., 1.]
+    if name == 'global_const_nested':
+        return [3., 6., 0., 1.]
     if name == 'array_member':
         return [t[0], t[1], t[2], 1.]
     if name == 'argument_once':
@@ -48,8 +50,11 @@ def expected(name, t, u):
         return [t[0], 0., 0., 1.]
     if name == 'fixed_source':
         return [t[0], t[1], 0., 1.]
-    if name == 'int_field':
+    if name in ('int_field', 'short_field'):
         return [float(math.trunc(t[0])), 0., 0., 1.]
+    # To unsigned at run time rounds down, -.5 to -1, and stays negative (measured).
+    if name == 'uint_field':
+        return [float(math.floor(t[0])), 0., 0., 1.]
     if name == 'matrix_field':
         return [t[0] + 2 * t[1], t[2] + 2 * t[3], 0., 1.]
     if name == 'nested_uniform':

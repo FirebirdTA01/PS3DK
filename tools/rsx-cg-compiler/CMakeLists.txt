@@ -147,6 +147,7 @@ set(SRC_CG_FRONTEND
     ${CG_FRONTEND_DIR}/frontend/parser.cpp
     ${CG_FRONTEND_DIR}/frontend/semantic.cpp
     ${CG_FRONTEND_DIR}/frontend/nested_arrays.cpp
+    ${CG_FRONTEND_DIR}/frontend/struct_returns.cpp
     ${CG_FRONTEND_DIR}/frontend/symbol_table.cpp
     ${CG_FRONTEND_DIR}/frontend/types.cpp
     ${CG_FRONTEND_DIR}/builtin_shader_header.cpp
@@ -261,6 +262,14 @@ add_executable(fp-join-move-unit-test EXCLUDE_FROM_ALL
     ${NV40_DIR}/nv40_fp_reassign.cpp
 )
 target_include_directories(fp-join-move-unit-test PRIVATE
+    ${NV40_DIR} $<TARGET_PROPERTY:rsx-cg-compiler,INCLUDE_DIRECTORIES>)
+
+# The join round of the fragment copy step on loops made by hand.
+add_executable(fp-loop-join-unit-test EXCLUDE_FROM_ALL
+    tests/fp_loop_join_unit_test.cpp
+    ${NV40_DIR}/nv40_fp_reassign.cpp
+)
+target_include_directories(fp-loop-join-unit-test PRIVATE
     ${NV40_DIR} $<TARGET_PROPERTY:rsx-cg-compiler,INCLUDE_DIRECTORIES>)
 
 target_include_directories(rsxcg2elf PRIVATE

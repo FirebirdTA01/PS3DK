@@ -1,0 +1,4 @@
+// file-scope-initializer-fold: a static const that starts from a uniform is evaluated at run time, so
+// a changed uniform changes it (measured with W = 4).
+uniform float W = 1280.0f; static const float2 D = {1.0f / W, 2.0f / W};
+float4 main(float2 t : TEXCOORD0) : COLOR { return float4(t * D, 0, 1); }

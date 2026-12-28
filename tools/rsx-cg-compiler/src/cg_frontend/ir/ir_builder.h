@@ -242,6 +242,23 @@ private:
     // A counter, not the CallExpr address, so the name is the same string on
     // every host and every run.
     size_t structReturnSerial_ = 0;
+    // A struct-returning call as an argument or as the value of an assignment,
+    // and the name the members of its result have until that is done.
+    std::unordered_map<const ExprNode*, std::string> structCallNames_;
+    class KeptStructCalls
+    {
+    public:
+        explicit KeptStructCalls(IRBuilder& builder) : builder_(builder) {}
+        KeptStructCalls(const KeptStructCalls&) = delete;
+        KeptStructCalls& operator=(const KeptStructCalls&) = delete;
+        ~KeptStructCalls();
+        static bool returnsStruct(IRBuilder& builder, const ExprNode* expr);
+        ExprNode* memberOf(ExprNode* expr) const;
+        IRValueID build(ExprNode* call);
+    private:
+        IRBuilder& builder_;
+        std::vector<std::pair<const ExprNode*, std::string>> calls_;
+    };
     // The blockDeclared_ index of the inlining frame being built: its callee's
     // top-level block.  A struct return counts as returning a LOCAL only when
     // that local is declared at this level (see the return statement).
@@ -251,6 +268,19 @@ private:
     // Mutable statics whose initialiser the constant evaluator could not
     // fold; built at the entry's start instead (buildFunction).
     std::vector<VarDecl*> runtimeStaticInits_;
+    // Where the start value of an element of a static array of structs is.
+    std::unordered_map<const VarDecl*, std::unique_ptr<ExprNode>*> startValueSlots_;
+    class BorrowedStartValue
+    {
+    public:
+        BorrowedStartValue(IRBuilder& builder, VarDecl& element);
+        ~BorrowedStartValue();
+        BorrowedStartValue(const BorrowedStartValue&) = delete;
+        BorrowedStartValue& operator=(const BorrowedStartValue&) = delete;
+    private:
+        VarDecl& element_;
+        std::unique_ptr<ExprNode>* slot_ = nullptr;
+    };
     std::vector<std::string> depthDecodeUniforms_;
     // Source text is the wrong boundary for short-circuit hazards:
     // a precomputed sqrt predicate is already eager, while an inlined
@@ -344,6 +374,12 @@ private:
     std::vector<std::unique_ptr<VarDecl>> unknownElements_;   // z[i] with no known i
     TypeNode* structArrayElement(TypeNode* type);
     void makeStructElements(const DeclNode* declaration, TypeNode* type);
+    void declareStaticStructArray(VarDecl& decl);
+    static std::string structElementPrefix(const std::vector<std::unique_ptr<VarDecl>>& elements);
+    IRValueID buildStartValue(VarDecl& decl);
+    std::vector<const ExprNode*> memberDefaults(const ExprNode* value, const std::vector<StructField>& members,
+                                                const std::string& name);
+    void setUniformDefault(IRGlobal& global, TypeNode* type, const ExprNode* value);
     void declareStructElements(const DeclNode* declaration, TypeNode* type, ExprNode* initializer);
     std::vector<std::unique_ptr<VarDecl>>* structElementsOf(const ExprNode* expr);
     std::unique_ptr<ExprNode> structElementName(VarDecl* element, const SourceLocation& loc);
@@ -435,6 +471,9 @@ private:
     IRValueID buildIndexExpr(IndexExpr* expr);
     IRValueID buildTernaryExpr(TernaryExpr* expr);
     IRValueID buildCastExpr(CastExpr* expr);
+    IRValueID wholeNumberInFloat(const IRTypeInfo& from, const IRTypeInfo& to, IRValueID value);
+    // Set for the cast to float inside a cast to a whole number only.
+    bool wholeThroughFloat_ = false;
     IRValueID buildConstructorExpr(ConstructorExpr* expr);
 
     // Assignment building (separate because it modifies lvalues)
@@ -460,7 +499,11 @@ private:
                                      StructLeafBindings* captured = nullptr);
     void emitEntryStructOutputs(ExprNode* target);
     bool hasPlainLeaves(TypeNode* type);
+    void bindStaticStructs();
+    void buildStaticStruct(VarDecl& decl);
+    const ExprNode* scalarOfStructCast(const ExprNode* value);
     bool isFileScopeName(const std::string& key) const;
+    bool isFileScopeArray(const std::string& key) const;
     // File-scope `static` struct variables without an initialiser.
     std::unordered_map<std::string, TypeNode*> staticStructs_;
     bool readStructLeaves(TypeNode* type, ExprNode* source, StructLeafBindings& leaves);
@@ -480,6 +523,7 @@ private:
     bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open, bool signedZero) const;
     // A comparison of two integer constants, or nothing when it is left as it is.
     bool integerLanes(IRValueID id, std::vector<int64_t>& out) const;
+    bool knownIntegerLanes(IRValueID id, std::vector<int64_t>& out) const;
     // The vector that `v[1] = x` has just built for v: it has v's type and x is
     // converted, so storing it must not convert (and fold) it once more.
     IRValueID elementStore_ = InvalidIRValue;
@@ -489,6 +533,21 @@ private:
         std::unordered_map<IRValueID, const IRInstruction*> definitions;
         std::unordered_map<uint64_t, std::optional<double>> numbers;
         std::unordered_map<uint64_t, IRValueID> writers;
+        // Whole numbers with all their digits (the lanes of an integer vector are
+        // rounded floats, with the integers beside them), and + - * of them.
+        bool exact = false;
+        // The search follows operands by recursion.  A number behind a longer
+        // chain than this counts as unknown.
+        size_t depth = 0;
+        struct Step
+        {
+            explicit Step(LaneSearch& s) : search(s) { ++search.depth; }
+            ~Step() { --search.depth; }
+            Step(const Step&) = delete;
+            Step& operator=(const Step&) = delete;
+            bool tooDeep() const { return search.depth > 1000; }
+            LaneSearch& search;
+        };
     };
     const IRInstruction* definitionOf(IRValueID id, LaneSearch& search) const;
     size_t laneCount(IRValueID id, LaneSearch& search) const;
@@ -500,13 +559,21 @@ private:
     IRValueID knownToNarrow(const ExprNode* expr, const ExprNode* other, IRValueID value);
     IRValueID foldNarrowArithmetic(IROp op, BaseType type, const IRTypeInfo& resultType, IRValueID left,
                                    IRValueID right, bool narrowOperands = true);
-    IRValueID foldUnsignedVectors(BinaryOp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right);
+    IRValueID foldIntegerNumbers(IROp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right,
+                                 bool unsignedOperand = false);
+    IRValueID foldBitOperation(IROp op, TypeNode* result, BinaryExpr* expr, IRValueID left, IRValueID right);
     IRValueID compareIntegerConstants(IROp op, const IRTypeInfo& resultType, IRType leftType, IRType rightType,
                                       IRValueID left, IRValueID right);
     // A negative constant int as the unsigned int it converts to.
     IRValueID constantToUnsigned(IRValueID value);
     IRValueID changeSignedness(const IRTypeInfo& sourceType, const IRTypeInfo& targetType, IRValueID value);
-    IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
+    bool exactLanes(IRValueID id, std::vector<double>& out) const;
+    IRValueID foldSmallIntegers(IROp op, const IRTypeInfo& type, IRValueID lhs, IRValueID rhs);
+    IRValueID smallIntegerConstant(TypeNode* target, IRValueID value, bool fromFloat);
+    IRValueID constantAsSmall(const ExprNode* side, BaseType common, IRValueID value);
+    IRValueID wholeConstantVector(IRType element, const IRTypeInfo& type, IRValueID value);
+    IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc,
+                               bool fromFloat = false);
     IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);
     IRValueID foldNarrowConstantConversion(TypeNode* target, IRValueID value, const ExprNode* from = nullptr);
     const ExprNode* returnedBy(const CallExpr* call, const FunctionDecl*& function) const;

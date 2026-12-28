@@ -12,7 +12,8 @@
 # initialiser reading one is C1059 there: a refusal here, never a fold.
 #
 # Every accepting row is a BYTE twin against a control whose value was folded
-# by hand, so the assertion is "the value the established compiler would compute", not
+# by hand (for uniform_ident and divzero: the same calculation in a local, whose
+# values were measured), so the assertion is "the value the established compiler would compute", not
 # "it compiled".  Refusal rows assert exit status 1 exactly and the diagnostic
 # class, so a crash or a silent zero cannot pass as a refusal.
 set -euo pipefail
@@ -48,8 +49,8 @@ twin() {
     rc=0
     run_one "$control" || rc=$?
     [[ $rc -eq 0 && -s "$work/$control.fpo" ]] || fail "control $control did not compile (exit $rc)"
-    cmp -s "$work/$stem.fpo" "$work/$control.fpo" || fail "$stem differs from its hand-folded control: $why"
-    printf '  PASS  %-28s == hand-folded control\n' "$cell"
+    cmp -s "$work/$stem.fpo" "$work/$control.fpo" || fail "$stem differs from its control: $why"
+    printf '  PASS  %-28s == control\n' "$cell"
 }
 
 # A refusal: exit status 1 EXACTLY (0 is a silent fold, 124 a hang, >=128 a
@@ -90,10 +91,10 @@ twin matelem    "M[1][0] is 3"
 twin matrowswz  "M[1].y is 4"
 twin arrayelem  "A[1] of a static const float[3] is element 1, 6"
 twin arrayvec   "A[1] of a static const float2[2] is float2(3,4)"
+twin uniform_ident "a static const from a uniform is evaluated at run time, as in a local"
+twin divzero    "1.0f / 0.0f is infinity, as in a local"
 
 refuse fp_initfold_nonstatic_ident_refuse_f "cannot evaluate" "a non-static const is a uniform on the established compiler; reading it is C1059 there"
-refuse fp_initfold_uniform_ident_gap_f      "cannot evaluate" "NAMED GAP: the established compiler evaluates a static const from a uniform at run time; we do not yet"
-refuse fp_initfold_divzero_refuse_f         "cannot evaluate" "NAMED GAP: the established compiler folds 1.0f/0.0f to a value not yet pinned; we refuse rather than guess"
 refuse fp_initfold_toomuch_refuse_f         "constructor requires 2 components, but 3 were provided|cannot evaluate" "a brace list with more data than the declared type holds is C1058 on the established compiler (ours refuses at the constructor arity check)"
 
 # Self-check for the refusal rows: a compiler that exits 1 but leaves an EMPTY
