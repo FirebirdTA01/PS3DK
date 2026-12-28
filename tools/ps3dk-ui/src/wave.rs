@@ -88,6 +88,15 @@ pub struct Play {
     pub at: usize,
 }
 
+/// The multiple of `step` next to a place.  The end of the sound can always be
+/// reached, also when it is none.
+pub fn snap(place: usize, step: usize, len: usize) -> usize {
+    let (place, step) = (place.min(len), step.max(1));
+    let below = place / step * step;
+    let above = (below + step).min(len);
+    if place - below < above - place { below } else { above }
+}
+
 /// What is drawn over the waveform.
 #[derive(Debug, Clone, Default)]
 pub struct Marks {
@@ -96,6 +105,8 @@ pub struct Marks {
     pub loop_movable: bool,
     pub play: Option<Play>,
     pub rate: u32,
+    /// The pointer selects whole multiples of this; 0 and 1 are every sample.
+    pub step: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -220,7 +231,7 @@ impl WaveView {
 
     /// Draw the ruler, one lane for each channel and the scroll bar, and act on
     /// the pointer.  Gives a loop end that the user drags, as a place that is
-    /// not aligned to anything.
+    /// not aligned to anything, whatever the step of the marks is.
     ///
     /// Drag selects, a click sets the cursor, Shift with a click extends the
     /// selection.  The wheel zooms with Ctrl, scrolls with Shift and changes the
@@ -314,13 +325,14 @@ impl WaveView {
             let place = view.start + f64::from((x - rect.left()) / rect.width()) * view.visible;
             (place.round().max(0.0) as usize).min(view.len)
         };
+        let snapped = |view: &WaveView, place: usize| snap(place, marks.step, view.len);
         if response.drag_started() {
             // Where the button went down, not where the drag was noticed.
             let from = ui.input(|i| i.pointer.press_origin()).unwrap_or(rect.min).x;
             self.drag = Some(match edge_at(self, from) {
                 Some(edge) => Drag::Loop(edge),
-                None if ui.input(|i| i.modifiers.shift) => Drag::Select(far_end(selection, border(self, from))),
-                None => Drag::Select(border(self, from)),
+                None if ui.input(|i| i.modifiers.shift) => Drag::Select(snapped(self, far_end(selection, border(self, from)))),
+                None => Drag::Select(snapped(self, border(self, from))),
             });
         }
         let pointer = response.interact_pointer_pos();
@@ -334,12 +346,16 @@ impl WaveView {
             }
             let to = border(self, pos.x.clamp(rect.left(), rect.right()));
             match drag {
-                Drag::Select(anchor) => *selection = anchor.min(to)..anchor.max(to),
+                Drag::Select(anchor) => {
+                    let to = snapped(self, to);
+                    *selection = anchor.min(to)..anchor.max(to);
+                }
                 Drag::Loop(edge) => moved = Some((edge, to)),
             }
         } else if let (true, Some(pos)) = (response.clicked(), pointer) {
             let to = border(self, pos.x);
-            let anchor = if ui.input(|i| i.modifiers.shift) { far_end(selection, to) } else { to };
+            let anchor = snapped(self, if ui.input(|i| i.modifiers.shift) { far_end(selection, to) } else { to });
+            let to = snapped(self, to);
             *selection = anchor.min(to)..anchor.max(to);
         }
         if !response.dragged() {

@@ -10,7 +10,7 @@ use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape
 use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
 use vag_gui::gui::App;
 use vag_gui::model::{Level, Model};
-use vagconv::{encode_vag_channel, vag_info, write_wav};
+use vagconv::{decode_vag, encode_vag_channel, vag_info, write_wav};
 
 struct NoDevice;
 impl Output for NoDevice {
@@ -126,6 +126,19 @@ impl Window {
         self.frame(vec![Event::PointerMoved(pos)]);
         self.frame(vec![button(true)]);
         self.frame(vec![button(false)]);
+        self.frame(vec![]);
+    }
+
+    /// Select in the waveform with the mouse, from one sample to another.
+    fn drag(&mut self, from: usize, to: usize) {
+        let (wave, len) = (self.wave, self.app.model.sound.as_ref().unwrap().len());
+        let pos = |sample: usize| egui::pos2(wave.left() + sample as f32 / len as f32 * wave.width(), wave.center().y);
+        let button = |at, pressed| Event::PointerButton { pos: pos(at), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        self.frame(vec![Event::PointerMoved(pos(from))]);
+        self.frame(vec![button(from, true)]);
+        self.frame(vec![Event::PointerMoved(pos((from + to) / 2))]);
+        self.frame(vec![Event::PointerMoved(pos(to))]);
+        self.frame(vec![button(to, false)]);
         self.frame(vec![]);
     }
 
@@ -614,7 +627,7 @@ fn an_edited_vag_warns_about_its_quality() {
     // The badge, and the warning.
     let seen = |w: &Window| {
         let badge = |text: &str| w.texts.iter().any(|(t, _)| t == text);
-        (badge("VAG"), badge("WAV"), w.sees("costs some quality"))
+        (badge("VAG"), badge("WAV"), w.sees("almost no quality is lost"))
     };
     assert_eq!(seen(&w), (true, false, false));
     w.app.model.selection = 0..28;
@@ -778,4 +791,105 @@ fn a_key_with_a_drop_does_not_change_the_sound_behind_the_question() {
     assert!(w.app.model.is_edited() && w.sees("Open another sound?"));
     w.press("Discard and open");
     assert_eq!(w.app.model.sound.as_ref().unwrap().len(), 300);
+}
+
+/// An opened VAG file of 500 blocks.  This sound is the same again soon after a
+/// whole-block cut; not every sound is.
+fn vag_window(dir: &Path) -> Window {
+    let sound: Vec<i16> = (0..14_000).map(|i| f64::from(i)).map(|i| (9000.0 * (i * 0.05).sin() + 4000.0 * (i * i * 0.00001).sin()) as i16).collect();
+    let path = dir.join("bell.vag");
+    fs::write(&path, encode_vag_channel(&sound, 22_050, "bell", None).unwrap()).unwrap();
+    let mut w = Window::open(&path);
+    w.app.model.stem = "new".into();
+    w
+}
+
+#[test]
+fn a_cut_by_mouse_keeps_the_blocks_of_a_vag() {
+    let dir = tempfile::tempdir().unwrap();
+    for whole in [true, false] {
+        let mut w = vag_window(dir.path());
+        if !whole {
+            w.press("Whole blocks");
+        }
+        w.drag(5005, 5290);
+        let cut = w.app.model.selection.clone();
+        assert!(cut.start.abs_diff(5005) < 30 && cut.end.abs_diff(5290) < 30, "{cut:?}");
+        assert_eq!((cut.start % 28 == 0, cut.len() % 28 == 0), (whole, whole), "{cut:?}");
+        w.key(Key::Delete, Modifiers::NONE);
+        assert_eq!((w.app.model.is_shifted(), w.sees("compressed a second time"), w.sees("almost no quality is lost")), (!whole, !whole, whole));
+        w.press("Export");
+        w.app.model.answer(true);
+        w.wait();
+        let old = w.app.model.sound.as_ref().unwrap().channels[0].clone();
+        let new = decode_vag(&fs::read(dir.path().join("new.vag")).unwrap()).unwrap().0;
+        assert!(new[..cut.start / 28 * 28] == old[..cut.start / 28 * 28], "before the cut");
+        assert_eq!(new[cut.start + 3000..old.len()] == old[cut.start + 3000..], whole, "behind it");
+        w.key(Key::Z, Modifiers::COMMAND);
+        assert!(!w.sees("compressed a second time") && !w.sees("almost no quality is lost"));
+        w.key(Key::Y, Modifiers::COMMAND);
+        assert_eq!(w.sees("compressed a second time"), !whole);
+    }
+}
+
+#[test]
+fn numbers_and_silence_are_whole_blocks_of_a_vag() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    w.type_over("0", "285");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.app.model.selection, 280..280);
+    w.press("280");
+    w.key(Key::ArrowUp, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.app.model.selection.start, 308, "an arrow key goes to the next block");
+    w.app.model.selection = 28..99;
+    w.frame(vec![]);
+    w.type_over("99", "285");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.app.model.selection, 28..280);
+    w.type_over("1008 samples", "285");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.sees("280 samples"));
+    w.press("Whole blocks");
+    assert!(w.sees("285 samples"), "the number that was typed");
+    w.key(Key::Home, Modifiers::NONE);
+    w.type_over("0", "285");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.app.model.selection.start, 285);
+    w.press("Whole blocks");
+    assert_eq!(w.app.model.selection.start, 280);
+    // An undo brings back the uneven selection; a new number makes both ends even.
+    for (old, new, expected) in [("570", "840", 280..840), ("285", "100", 112..560)] {
+        w.press("Whole blocks");
+        w.app.model.selection = 285..570;
+        w.key(Key::Delete, Modifiers::NONE);
+        w.press("Whole blocks");
+        w.key(Key::Z, Modifiers::COMMAND);
+        assert_eq!(w.app.model.selection, 285..570);
+        w.type_over(old, new);
+        w.key(Key::Enter, Modifiers::NONE);
+        assert_eq!(w.app.model.selection, expected);
+    }
+    // All of the sound, and a loop end with its own rule.
+    w.key(Key::End, Modifiers::NONE);
+    assert_eq!(w.app.model.selection, 14_000..14_000);
+    w.key(Key::A, Modifiers::COMMAND);
+    assert_eq!(w.app.model.selection, 0..14_000);
+    w.drag(0, 2800);
+    w.key(Key::Delete, Modifiers::NONE);
+    (w.app.model.loop_on, w.app.model.loop_start, w.app.model.loop_end) = (true, "2800".into(), "5600".into());
+    w.frame(vec![]);
+    let selection = w.app.model.selection.clone();
+    w.drag(5600, 8000);
+    assert!(w.app.model.loop_range().unwrap().is_some_and(|(start, end)| start == 2800 && end.abs_diff(8000) <= 28));
+    assert_eq!(w.app.model.selection, selection);
+    // A WAV has no such switch.
+    w.app.model.open(&stereo(dir.path()));
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(!w.sees("Whole blocks") && w.sees("285 samples"));
+    w.type_over("0", "285");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.app.model.selection.start, 285);
 }

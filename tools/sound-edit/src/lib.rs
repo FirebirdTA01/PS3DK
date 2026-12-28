@@ -10,6 +10,23 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
+/// Samples of the opened sound that are still there, one after the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Piece {
+    /// Where they are now.
+    pub at: usize,
+    /// Where they were in the opened sound.
+    pub from: usize,
+    pub len: usize,
+}
+
+impl Piece {
+    fn within(&self, range: Range<usize>) -> Option<Piece> {
+        let (start, end) = (self.at.max(range.start), (self.at + self.len).min(range.end));
+        (start < end).then(|| Piece { at: start, from: self.from + (start - self.at), len: end - start })
+    }
+}
+
 /// One state of the sound.  A copy shares the samples.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
@@ -22,13 +39,30 @@ pub struct State {
     pub opened_loop: Option<Range<usize>>,
     /// The same from the last time the sound was saved.
     pub saved_loop: Option<Range<usize>>,
+    /// What is left of the opened sound, in the order of the places.
+    pub pieces: Vec<Piece>,
     pub selection: Range<usize>,
 }
 
 impl State {
     /// A sound as it was opened.
     pub fn new(channels: Arc<Vec<Vec<i16>>>, rate: u32, loop_range: Option<Range<usize>>) -> State {
-        State { channels, rate, opened_loop: loop_range.clone(), saved_loop: loop_range.clone(), loop_range, selection: 0..0 }
+        let pieces = vec![Piece { at: 0, from: 0, len: channels[0].len() }];
+        State { channels, rate, opened_loop: loop_range.clone(), saved_loop: loop_range.clone(), loop_range, pieces, selection: 0..0 }
+    }
+
+    /// Whether samples of the opened sound that filled a block of `size` samples
+    /// do not fill a block any more.
+    pub fn shifted(&self, size: usize) -> bool {
+        self.shifted_from(size, 0)
+    }
+
+    /// The same for the samples from `place` on.
+    pub fn shifted_from(&self, size: usize, place: usize) -> bool {
+        self.pieces.iter().filter_map(|p| p.within(place..usize::MAX)).any(|p| {
+            let skip = p.from.next_multiple_of(size) - p.from;
+            skip + size <= p.len && (p.at + skip) % size != 0
+        })
     }
 
     /// Samples per channel.
@@ -234,8 +268,9 @@ impl Editor {
         let (loop_range, change) = trimmed_loop(self.now.loop_range.as_ref(), &part);
         let opened_loop = trimmed_loop(self.now.opened_loop.as_ref(), &part).0;
         let saved_loop = trimmed_loop(self.now.saved_loop.as_ref(), &part).0;
+        let pieces = self.now.pieces.iter().filter_map(|p| p.within(part.clone())).map(|p| Piece { at: p.at - part.start, ..p }).collect();
         let selection = 0..part.len();
-        self.apply("Trim", State { channels: Arc::new(channels), rate: self.now.rate, loop_range, opened_loop, saved_loop, selection });
+        self.apply("Trim", State { channels: Arc::new(channels), rate: self.now.rate, loop_range, opened_loop, saved_loop, pieces, selection });
         Ok(change)
     }
 
@@ -266,8 +301,9 @@ impl Editor {
         let (loop_range, change) = moved_loop(self.now.loop_range.as_ref(), &part, added);
         let opened_loop = moved_loop(self.now.opened_loop.as_ref(), &part, added).0;
         let saved_loop = moved_loop(self.now.saved_loop.as_ref(), &part, added).0;
+        let pieces = moved_pieces(&self.now.pieces, &part, added);
         let selection = part.start..part.start + added;
-        self.apply(name, State { channels: Arc::new(channels), rate: self.now.rate, loop_range, opened_loop, saved_loop, selection });
+        self.apply(name, State { channels: Arc::new(channels), rate: self.now.rate, loop_range, opened_loop, saved_loop, pieces, selection });
         Ok(change)
     }
 }
@@ -275,6 +311,20 @@ impl Editor {
 fn middle(channels: &[Vec<i16>]) -> Vec<i16> {
     let count = channels.len() as i32;
     (0..channels[0].len()).map(|i| (channels.iter().map(|c| i32::from(c[i])).sum::<i32>() / count) as i16).collect()
+}
+
+/// The pieces after `added` samples took the place of `part`.
+fn moved_pieces(old: &[Piece], part: &Range<usize>, added: usize) -> Vec<Piece> {
+    let mut new: Vec<Piece> = Vec::with_capacity(old.len() + 1);
+    let behind = |p: Piece| Piece { at: p.at - part.len() + added, ..p };
+    for piece in old.iter().flat_map(|p| [p.within(0..part.start), p.within(part.end..usize::MAX).map(behind)]).flatten() {
+        match new.last_mut() {
+            // What was between them is gone again.
+            Some(last) if last.at + last.len == piece.at && last.from + last.len == piece.from => last.len += piece.len,
+            _ => new.push(piece),
+        }
+    }
+    new
 }
 
 /// Where a loop is when only `part` is kept.

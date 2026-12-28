@@ -723,11 +723,12 @@ fn a_copy_of_the_end_after_an_export_is_in_no_file() {
             model.silence = 28;
             model.selection = 2800..2800;
             step(&mut model);
-            assert!(model.sound.as_ref().unwrap().len() == 2828 && model.unsaved() == Some("the edits"));
+            let lost = Some(if loop_on { "the sound behind the loop end, which was not exported" } else { "the edits" });
+            assert!(model.sound.as_ref().unwrap().len() == 2828 && model.unsaved() == lost);
             model.undo();
             assert_eq!(model.unsaved(), None);
             model.redo();
-            assert_eq!(model.unsaved(), Some("the edits"));
+            assert_eq!(model.unsaved(), lost);
             model.undo();
         }
     }
@@ -1244,4 +1245,252 @@ fn a_folder_or_a_missing_folder_is_refused() {
     assert!(write_files(&files, &[]).unwrap_err().contains("not a regular file"));
     assert_eq!(names(dir.path()), ["a_R.vag"]);
     assert!(write_files(&[(dir.path().join("none").join("a.vag"), vec![1])], &[]).is_err());
+}
+
+// ---- whole blocks of a VAG -------------------------------------------------
+
+/// An opened VAG file of whole blocks.
+fn open_vag(dir: &Path, samples: &[i16], loop_range: Option<(u64, u64)>) -> Model {
+    let mut model = open(dir, "a.vag", &encode_vag_channel(samples, 44_100, "a", loop_range).unwrap(), NoDevice);
+    model.stem = "b".into();
+    model
+}
+
+/// The samples before and after the export.
+fn exported(dir: &Path, model: &mut Model) -> (Vec<i16>, Vec<i16>) {
+    model.export();
+    model.answer(true);
+    wait(model);
+    assert!(model.status.1.starts_with("Wrote"), "{}", model.status.1);
+    (model.sound.as_ref().unwrap().channels[0].clone(), decode_vag(&fs::read(dir.join("b.vag")).unwrap()).unwrap().0)
+}
+
+#[test]
+fn blocks_of_another_encoder_stay_exact() {
+    let mut x = 7u32;
+    let mut random = || {
+        x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (x >> 16) as u8
+    };
+    let mut file = encode_vag_channel(&tone(28 * 300, 0.11), 44_100, "a", None).unwrap();
+    let mut changed = 0;
+    for block in file[48..].chunks_exact_mut(16).skip(1).filter(|block| block[1] == 0) {
+        block[0] = random() % 5 << 4 | random() % 13;
+        block[2..].fill_with(&mut random);
+        changed += 1;
+    }
+    assert!(changed > 290);
+    let (samples, rate) = decode_vag(&file).unwrap();
+    let again = encode_vag_channel(&samples, rate, "a", None).unwrap();
+    assert!(decode_vag(&again).unwrap().0 == samples);
+}
+
+#[test]
+fn a_whole_block_cut_keeps_a_loud_high_sine() {
+    let dir = tempfile::tempdir().unwrap();
+    // The hard case: behind the cut it need not become the same again.
+    let sine: Vec<i16> = (0..28 * 400).map(|i| (30_000.0 * (f64::from(i) * 9000.0 / 44_100.0 * std::f64::consts::TAU).sin()) as i16).collect();
+    let mut model = open_vag(dir.path(), &sine, None);
+    model.selection = 2800..3080;
+    model.delete();
+    assert!(!model.is_shifted());
+    let (before, after) = exported(dir.path(), &mut model);
+    assert!(before[..2800] == after[..2800]);
+    let power = |samples: &mut dyn Iterator<Item = f64>| samples.map(|s| s * s).sum::<f64>();
+    let signal = power(&mut before[2800..].iter().map(|&s| f64::from(s)));
+    let noise = power(&mut before[2800..].iter().zip(&after[2800..]).map(|(&a, &b)| f64::from(a) - f64::from(b)));
+    let ratio = 10.0 * (signal / noise.max(1.0)).log10();
+    assert!(ratio >= 40.0, "{ratio} dB");
+}
+
+#[test]
+fn a_paste_that_shifts_the_blocks_is_named_and_not_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), None);
+    let paste = |model: &mut Model, count: usize, to: std::ops::Range<usize>| {
+        model.selection = 0..count;
+        assert!(model.copy());
+        model.selection = to;
+        model.paste();
+        (model.status.1.clone(), model.is_shifted())
+    };
+    let old = model.sound.as_ref().unwrap().channels[0].clone();
+    let text = ". That is no whole number of blocks (28 samples), so the sound after it is compressed again";
+    assert_eq!(paste(&mut model, 275, 560..560), (format!("Pasted 275 samples{text}"), true));
+    let new = &model.sound.as_ref().unwrap().channels[0];
+    assert!(new.len() == 3075 && new[..560] == old[..560] && new[560..835] == old[..275] && new[835..] == old[560..]);
+    assert_eq!(model.selection, 560..835, "what was pasted, also with whole blocks");
+    // Taking it out again puts the blocks right.
+    model.delete();
+    assert!(!model.is_shifted());
+    model.undo();
+    assert!(model.is_shifted());
+    model.undo();
+    assert!(!model.is_shifted() && model.is_vag());
+    model.redo();
+    assert!(model.is_shifted());
+    model.undo();
+    assert_eq!(paste(&mut model, 280, 560..560), ("Pasted 280 samples".into(), false));
+    model.undo();
+    assert_eq!(paste(&mut model, 275, 2800..2800), ("Pasted 275 samples".into(), false), "nothing follows");
+    model.undo();
+    let text = "Pasted 28 samples. The length has changed by no whole number of blocks (28 samples), so the sound after it is compressed again";
+    assert_eq!(paste(&mut model, 28, 560..570), (text.into(), true));
+    let end = model.sound.as_ref().unwrap().len();
+    assert_eq!(paste(&mut model, 275, end..end), ("Pasted 275 samples".into(), true), "it was so before");
+    model.undo();
+    model.undo();
+    // The same number of samples goes back.
+    model.selection = 560..835;
+    model.delete();
+    assert!(model.is_shifted());
+    assert_eq!(paste(&mut model, 275, 560..560), ("Pasted 275 samples".into(), false));
+}
+
+#[test]
+fn whole_blocks_are_for_an_opened_vag() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), None);
+    assert!(model.whole_blocks() && model.step() == 28);
+    assert_eq!((model.silence, model.silence_len()), (1000, 1008));
+    model.silence = 5;
+    assert_eq!(model.silence_len(), 28, "at least one block");
+    model.insert_silence();
+    assert_eq!(model.sound.as_ref().unwrap().len(), 2828);
+    assert!(!model.is_shifted());
+    model.set_whole_blocks(false);
+    assert_eq!((model.step(), model.silence_len()), (1, 5));
+    model.selection = 285..2828;
+    assert_eq!(model.selection, 285..2828);
+    // Once for what is selected now.
+    model.set_whole_blocks(true);
+    assert_eq!(model.selection, 280..2828);
+    model.set_whole_blocks(false);
+    model.open(&dir.path().join("a.vag"));
+    assert!(model.whole_blocks(), "on for every file");
+    // All of it can be kept, and what is behind the last cut.
+    model.selection = 2520..2800;
+    model.trim();
+    assert_eq!((model.sound.as_ref().unwrap().len(), model.is_shifted()), (280, false));
+    fs::write(dir.path().join("w.wav"), wav(1)).unwrap();
+    model.open(&dir.path().join("w.wav"));
+    assert_eq!((model.step(), model.silence_len()), (1, 5));
+    model.selection = 100..385;
+    model.delete();
+    assert!(model.sound.as_ref().unwrap().len() == 2525 && !model.is_shifted());
+}
+
+#[test]
+fn the_end_behind_an_exported_loop_is_known_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let behind = Some("the sound behind the loop end, which was not exported");
+    let looped = || {
+        let mut model = open(dir.path(), "c.wav", &write_wav(&tone(2800, 0.11), 1, 22_050).unwrap(), NoDevice);
+        (model.loop_on, model.loop_start, model.loop_end, model.stem) = (true, "28".into(), "1400".into(), "b".into());
+        model
+    };
+    // A copy of the end, added before the export.
+    let mut model = looped();
+    model.selection = 2772..2800;
+    assert!(model.copy());
+    model.selection = 2800..2800;
+    model.paste();
+    exported(dir.path(), &mut model);
+    assert_eq!(model.unsaved(), behind);
+    model.undo();
+    assert_eq!(model.unsaved(), None);
+    // A cut right behind the loop end, after the export.
+    let mut model = looped();
+    exported(dir.path(), &mut model);
+    assert_eq!(model.unsaved(), None);
+    model.selection = 1400..1428;
+    model.delete();
+    assert_eq!(model.unsaved(), behind);
+    model.undo();
+    assert_eq!(model.unsaved(), None);
+    // A longer one, and only a part put back.
+    model.selection = 1400..1456;
+    assert!(model.cut());
+    model.selection = 1428..1456;
+    assert!(model.copy());
+    model.selection = 1400..1400;
+    model.paste();
+    assert_eq!(model.unsaved(), behind);
+    model.undo();
+    model.undo();
+    assert_eq!(model.unsaved(), None);
+    // Side by side: with nothing, less and more samples in front than in the file.
+    let paste = |model: &mut Model, at: usize| {
+        model.selection = 0..28;
+        assert!(model.copy());
+        model.selection = at..at;
+        model.paste();
+    };
+    for (cut, added) in [(0, 0), (56, 0), (0, 56)] {
+        // The block before the loop end is new, and so is something behind it.
+        for behind_it in [0, 1400] {
+            let mut model = looped();
+            model.loop_on = false;
+            if cut > 0 {
+                model.selection = 100..100 + cut;
+                model.delete();
+            }
+            if added > 0 {
+                (model.selection, model.silence) = (100..100, added);
+                model.insert_silence();
+            }
+            let end = 1400 + added - cut;
+            (model.selection, model.silence) = (end - 28..end, 28);
+            model.insert_silence();
+            (model.loop_on, model.loop_start, model.loop_end) = (true, "28".into(), end.to_string());
+            paste(&mut model, end + behind_it);
+            exported(dir.path(), &mut model);
+            let case = format!("{cut} {added} {behind_it}");
+            assert_eq!(model.unsaved(), behind, "{case}");
+            model.undo();
+            assert_eq!((model.loop_end.clone(), model.unsaved()), (end.to_string(), None), "{case}");
+            model.redo();
+            assert_eq!(model.unsaved(), behind, "{case}");
+            model.undo();
+            // A cut at its beginning or its end is in no file.
+            for cut in [end..end + 28, end + 1372..end + 1400] {
+                model.selection = cut;
+                model.delete();
+                assert_eq!(model.unsaved(), behind, "{case}");
+                model.undo();
+                assert_eq!(model.unsaved(), None, "{case}");
+            }
+        }
+    }
+    // The end was silence at the export; the samples of the file come back.
+    let mut model = looped();
+    (model.selection, model.silence) = (1400..2800, 1400);
+    model.insert_silence();
+    exported(dir.path(), &mut model);
+    assert_eq!(model.unsaved(), behind);
+    model.undo();
+    assert!(!model.is_edited() && model.unsaved().is_none());
+    // The same end as at the export.
+    model.selection = 1400..1428;
+    model.delete();
+    exported(dir.path(), &mut model);
+    assert_eq!(model.unsaved(), None);
+    model.selection = 1400..1428;
+    model.delete();
+    assert_eq!(model.unsaved(), behind);
+}
+
+#[test]
+fn a_paste_is_named_only_when_it_shifts_what_follows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), None);
+    model.set_whole_blocks(false);
+    model.selection = 0..1;
+    assert!(model.copy());
+    model.selection = 28..29;
+    model.delete();
+    // From 560 on everything is at its old place again.
+    model.selection = 559..559;
+    model.paste();
+    assert_eq!((model.status.1.as_str(), model.is_shifted()), ("Pasted 1 samples", true));
 }

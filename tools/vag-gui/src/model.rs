@@ -7,14 +7,15 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ps3dk_ui::wave::{LoopEdge, Play};
-use sound_edit::{Clip, EditError, Editor, LoopChange, State};
+use ps3dk_ui::wave::{snap, LoopEdge, Play};
+use sound_edit::{Clip, EditError, Editor, LoopChange, Piece, State, MAX_LEN};
 
 use crate::audio::{Output, Playing, Source};
 use crate::export::{existing, output_paths, write_files, Existing};
 use crate::sound::{check_loop, check_name, encode, last_loop_end, LoopError, Sound, Vag};
 
-const BLOCK: u64 = vagconv::VAG_SAMPLES_PER_BLOCK as u64;
+const BLOCK: u64 = SIZE as u64;
+const SIZE: usize = vagconv::VAG_SAMPLES_PER_BLOCK;
 /// The device still plays its last buffers when the source has ended.
 const TAIL: Duration = Duration::from_millis(400);
 
@@ -65,6 +66,9 @@ struct Exported {
     samples: Samples,
     rate: u32,
     loop_range: Option<Range<usize>>,
+    /// The place in the opened sound that came next behind what was written, also
+    /// when new samples stood in between.
+    next: Option<usize>,
 }
 
 impl Exported {
@@ -73,19 +77,26 @@ impl Exported {
         self.loop_range.as_ref().map_or(self.samples[0].len(), |range| range.end)
     }
 
-    /// Whether `samples` begin with all that was written.  When they are longer
-    /// than the sound was then, some were added since and are in no file.
+    /// Whether `samples` begin with all that was written.  Without a loop that was
+    /// everything, so longer ones are an edit.
     fn begins(&self, samples: &Samples, rate: u32) -> bool {
         let end = self.written();
-        let fits = |len: usize| len >= end && len <= self.samples[0].len();
+        let fits = |len: usize| len == end || (len > end && self.loop_range.is_some());
         Arc::ptr_eq(&self.samples, samples)
             || (self.rate == rate && self.samples.len() == samples.len() && self.samples.iter().zip(samples.iter()).all(|(a, b)| fits(b.len()) && a[..end] == b[..end]))
     }
 }
 
-/// Whether `samples` from `from` on are the last ones of `original`.
-fn same_end(samples: &Samples, from: usize, original: &Samples) -> bool {
-    samples.len() == original.len() && samples.iter().zip(original.iter()).all(|(a, b)| b.ends_with(&a[from..]))
+/// Where the first sample at `place` or behind it that is left of the opened
+/// sound was there.
+fn first_opened(pieces: &[Piece], place: usize) -> Option<usize> {
+    pieces.iter().find(|p| p.at + p.len > place).map(|p| p.from + place.saturating_sub(p.at))
+}
+
+/// Whether all of the `len` samples from `place` on are one piece of the opened
+/// sound that reaches to its end.
+fn is_opened_end(pieces: &[Piece], place: usize, len: usize, opened: usize) -> bool {
+    pieces.last().is_some_and(|p| p.at <= place && p.at + p.len == len && p.from + p.len == opened)
 }
 
 /// How samples compare with the last export.  Long sounds are compared only once.
@@ -94,7 +105,7 @@ struct Compared {
     samples: Samples,
     /// The export begins with them.
     begins: bool,
-    /// Behind that they have something that the opened file does not end with.
+    /// Behind that they are not the untouched end of the opened file.
     rest: bool,
 }
 
@@ -127,12 +138,12 @@ pub struct Model {
     pub silence: usize,
     /// How many files were opened.
     pub opened: u64,
+    whole_blocks: bool,
     editor: Option<Editor>,
     /// The samples as they were opened, and the VAG file that holds them.
     original: Option<(Samples, Option<Vag>)>,
     exported: Option<Exported>,
     compared: RefCell<Option<Compared>>,
-    opened_rate: u32,
     clip: Option<Clip>,
     output: Box<dyn Output>,
     preview: Option<Preview>,
@@ -158,11 +169,11 @@ impl Model {
             export_errors: Vec::new(),
             silence: 1000,
             opened: 0,
+            whole_blocks: true,
             editor: None,
             original: None,
             exported: None,
             compared: RefCell::new(None),
-            opened_rate: 0,
             clip: None,
             output,
             preview: None,
@@ -205,7 +216,7 @@ impl Model {
         self.original = Some((sound.channels.clone(), sound.vag.clone()));
         self.exported = None;
         self.compared = RefCell::new(None);
-        self.opened_rate = sound.rate;
+        self.whole_blocks = true;
         self.editor = Some(Editor::new(State::new(sound.channels.clone(), sound.rate, range.map(samples))));
         self.status = (Level::Good, format!("Opened {}", path.display()));
         self.sound = Some(sound);
@@ -305,6 +316,34 @@ impl Model {
         self.original.as_ref().is_some_and(|(_, vag)| vag.is_some())
     }
 
+    /// Whether an edit has moved samples of an opened VAG off its blocks, so that
+    /// they are compressed a second time.
+    pub fn is_shifted(&self) -> bool {
+        self.from_vag() && self.editor.as_ref().is_some_and(|editor| editor.state().shifted(SIZE))
+    }
+
+    /// The switch for an opened VAG.
+    pub fn whole_blocks(&self) -> bool {
+        self.whole_blocks
+    }
+
+    pub fn set_whole_blocks(&mut self, on: bool) {
+        self.whole_blocks = on;
+        let (step, len) = (self.step(), self.sound.as_ref().map_or(0, Sound::len));
+        self.selection = snap(self.selection.start, step, len)..snap(self.selection.end, step, len);
+    }
+
+    /// Selections are whole multiples of this.  The loop has its own rule.
+    pub fn step(&self) -> usize {
+        if self.whole_blocks && self.from_vag() { SIZE } else { 1 }
+    }
+
+    /// The samples that "Insert silence" puts in: `silence`, in whole steps.
+    pub fn silence_len(&self) -> usize {
+        let step = self.step();
+        snap(self.silence, step, MAX_LEN / step * step).max(step)
+    }
+
     /// What would be lost with this sound: samples or a loop that are neither in
     /// the opened file nor in those of the last export.  A loop that has only moved
     /// with an edit is not named.
@@ -320,7 +359,7 @@ impl Model {
         if Arc::ptr_eq(&sound.channels, original) && range == Some(opened) {
             return None;
         }
-        let Compared { begins, rest, .. } = self.compare(sound, original);
+        let Compared { begins, rest, .. } = self.compare(sound, original, &editor.state().pieces);
         let exported = self.exported.as_ref().filter(|_| begins);
         let looped = range.as_ref() != Some(exported.map_or(&editor.state().saved_loop, |e| &e.loop_range));
         let edits = !Arc::ptr_eq(&sound.channels, original) && exported.is_none();
@@ -334,13 +373,17 @@ impl Model {
         }
     }
 
-    fn compare(&self, sound: &Sound, original: &Samples) -> Compared {
+    fn compare(&self, sound: &Sound, original: &Samples, pieces: &[Piece]) -> Compared {
         let mut last = self.compared.borrow_mut();
         if let Some(known) = last.as_ref().filter(|known| Arc::ptr_eq(&known.samples, &sound.channels)) {
             return known.clone();
         }
         let exported = self.exported.as_ref().filter(|e| e.begins(&sound.channels, sound.rate));
-        let rest = exported.is_some_and(|e| sound.rate != self.opened_rate || !same_end(&sound.channels, e.written(), original));
+        // The samples of the opened file are safe whatever was exported.
+        let rest = exported.filter(|_| !Arc::ptr_eq(&sound.channels, original)).is_some_and(|e| {
+            let (end, len) = (e.written(), sound.len());
+            len > end && !(is_opened_end(pieces, end, len, original[0].len()) && first_opened(pieces, end) == e.next)
+        });
         last.insert(Compared { samples: sound.channels.clone(), begins: exported.is_some(), rest }).clone()
     }
 
@@ -383,7 +426,17 @@ impl Model {
 
     pub fn paste(&mut self) {
         let Some(clip) = self.clip.take() else { return self.fail("nothing was copied yet".into()) };
-        self.edit(|editor| Ok((format!("Pasted {} samples", clip.channels[0].len()), editor.paste(&clip)?)));
+        let vag = self.from_vag();
+        self.edit(|editor| {
+            let (count, old) = (clip.channels[0].len(), editor.state().selection.clone());
+            let change = editor.paste(&clip)?;
+            let mut done = format!("Pasted {count} samples");
+            if vag && count.abs_diff(old.len()) % SIZE != 0 && editor.state().shifted_from(SIZE, old.start + count) {
+                let what = if count % SIZE != 0 { "That is" } else { "The length has changed by" };
+                done += &format!(". {what} no whole number of blocks ({SIZE} samples), so the sound after it is compressed again");
+            }
+            Ok((done, change))
+        });
         self.clip = Some(clip);
     }
 
@@ -404,7 +457,7 @@ impl Model {
     }
 
     pub fn insert_silence(&mut self) {
-        let count = self.silence;
+        let count = self.silence_len();
         self.edit(|editor| Ok((format!("Inserted {count} samples of silence"), editor.insert_silence(count)?)));
     }
 
@@ -673,7 +726,9 @@ impl Model {
                 let range = key.1.map(samples);
                 if let (Some(sound), Some(editor)) = (&self.sound, &mut self.editor) {
                     editor.mark_saved(range.clone());
-                    self.exported = Some(Exported { samples: sound.channels.clone(), rate: sound.rate, loop_range: range });
+                    let written = range.as_ref().map_or(sound.len(), |range| range.end);
+                    let next = first_opened(&editor.state().pieces, written);
+                    self.exported = Some(Exported { samples: sound.channels.clone(), rate: sound.rate, loop_range: range, next });
                     self.compared = RefCell::new(None);
                 }
             }
