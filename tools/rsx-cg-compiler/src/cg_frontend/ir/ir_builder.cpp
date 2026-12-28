@@ -6176,6 +6176,15 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
                 default: return x >= bound;
                 }
             };
+            // A vertex loop that counts away from its bound would never end.  Below zero
+            // next to an unsigned bound it goes on with the signed number, as the
+            // established compiler does (for (i = 5; i >= 0u; --i) runs 6 rounds).
+            const bool below = cmp->op == IROp::CmpLt || cmp->op == IROp::CmpLe;
+            if (startKind == Kind::Constant && boundKind == Kind::Constant && holds(start) &&
+                (below ? step <= 0 : step >= 0) && !stmtContainsBreakOrContinue(stmt->body.get())) {
+                blockDeclared_.pop_back();
+                return refuse("a loop that counts away from its bound");
+            }
             double v = floating ? static_cast<float>(start) : start;
             int trips = 0;
             while (!vertexLoop && trips <= 255 && holds(v)) {
@@ -14616,8 +14625,13 @@ IRValueID IRBuilder::buildTernaryExpr(TernaryExpr* expr)
         {
             const IRValueID chosen = condition[0] != 0 ? thenValue : elseValue;
             const auto* number = dynamic_cast<const IRConstant*>(currentFunction_->getValue(chosen));
-            if (number && (std::holds_alternative<int32_t>(number->value) || std::holds_alternative<uint32_t>(number->value)))
-                return chosen;
+            // The number gets the type of the result: (true ? (unsigned short)5 : 0) is an int.
+            if (number && std::holds_alternative<uint32_t>(number->value))
+                return resultType.baseType == IRType::Int32
+                    ? createConstant(static_cast<int32_t>(std::get<uint32_t>(number->value))) : chosen;
+            if (number && std::holds_alternative<int32_t>(number->value))
+                return resultType.baseType == IRType::UInt32
+                    ? createConstant(static_cast<uint32_t>(std::get<int32_t>(number->value))) : chosen;
         }
     // c ? 1x : int2(3, -3) and c ? h : int2(2049, 2051) keep their numbers (measured).
     const auto scalarHalf = [](const ExprNode* arm) { return isNarrowExpr(arm) && !arm->resolvedType->isVector(); };
