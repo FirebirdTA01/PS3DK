@@ -1,16 +1,17 @@
 //! The window: draws the model and passes clicks on.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui::{self, RichText};
 use ps3dk_ui as ui;
+use ps3dk_ui::wave::{Marks, Peaks, WaveView};
 
 use crate::audio::Device;
 use crate::export::exists;
 use crate::model::{Level, Mode, Model};
-use crate::sound::{check_name, LoopError, LoopField};
+use crate::sound::{check_name, LoopError, LoopField, Sound};
 
 const APP_NAME: &str = "VAG Sound";
 
@@ -24,7 +25,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), String> {
         viewport: egui::ViewportBuilder::default()
             .with_title(APP_NAME)
             .with_app_id("ps3dk-vag-gui")
-            .with_inner_size([900.0, 780.0])
+            .with_inner_size([960.0, 860.0])
             .with_min_inner_size([680.0, 480.0])
             .with_drag_and_drop(true),
         ..Default::default()
@@ -40,18 +41,11 @@ pub fn run(file: Option<PathBuf>) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-/// The lowest and highest sample behind each column, per channel.
-struct Wave {
-    /// The samples it was made from, held so that no other sound gets their place.
-    channels: Arc<Vec<Vec<i16>>>,
-    columns: usize,
-    lanes: Vec<Vec<(i16, i16)>>,
-}
-
 /// The window's content.
 pub struct App {
     pub model: Model,
-    wave: Option<Wave>,
+    /// The waveform of the open sound and the part of it that is visible.
+    wave: Option<(Peaks, WaveView)>,
     title: String,
 }
 
@@ -64,6 +58,11 @@ impl eframe::App for App {
 impl App {
     pub fn new(model: Model) -> App {
         App { model, wave: None, title: String::new() }
+    }
+
+    /// The visible part of the waveform, in samples.
+    pub fn shown(&self) -> Option<Range<f64>> {
+        self.wave.as_ref().map(|(_, view)| view.shown())
     }
 
     /// Draw one frame and act on its input.
@@ -103,6 +102,40 @@ impl App {
         }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::S))) {
             self.model.export();
+        }
+        // These belong to a field while the user types in it.
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let Some((_, view)) = &mut self.wave else { return };
+        // Not from the picture: a file that was dropped now is not drawn yet.
+        let len = self.model.sound.as_ref().map_or(0, Sound::len);
+        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(modifiers, key)));
+        if pressed(Modifiers::COMMAND, Key::A) {
+            self.model.select_all();
+        }
+        if pressed(Modifiers::COMMAND, Key::Num1) {
+            view.zoom_at(2.0, &self.model.selection);
+        }
+        if pressed(Modifiers::COMMAND, Key::Num3) {
+            view.zoom_at(0.5, &self.model.selection);
+        }
+        if pressed(Modifiers::COMMAND, Key::E) && !self.model.selection.is_empty() {
+            view.show_range(&self.model.selection);
+        }
+        if pressed(Modifiers::COMMAND, Key::F) {
+            view.show_all();
+        }
+        if pressed(Modifiers::NONE, Key::Home) {
+            self.model.selection = 0..0;
+            view.reveal(0);
+        }
+        if pressed(Modifiers::NONE, Key::End) {
+            self.model.selection = len..len;
+            view.reveal(len);
+        }
+        if pressed(Modifiers::NONE, Key::Space) {
+            self.model.play_or_stop();
         }
     }
 
@@ -152,7 +185,16 @@ impl App {
                     ui::section_label(ui, "Theme");
                     ui::theme_picker(ui);
                     ui::section_label(ui, "Shortcuts");
-                    for (keys, what) in [("Ctrl+O", "Open"), ("Ctrl+S", "Export")] {
+                    for (keys, what) in [
+                        ("Ctrl+O", "Open"),
+                        ("Ctrl+S", "Export"),
+                        ("Space", "Play or stop"),
+                        ("Ctrl+A", "Select all"),
+                        ("Home, End", "Cursor to the start or end"),
+                        ("Ctrl+1, Ctrl+3", "Zoom in, out"),
+                        ("Ctrl+E", "Zoom to the selection"),
+                        ("Ctrl+F", "Whole sound"),
+                    ] {
                         ui.horizontal(|ui| {
                             ui::kbd(ui, keys);
                             ui.label(what);
@@ -203,56 +245,89 @@ impl App {
 
     fn sound_card(&mut self, ui: &mut egui::Ui) {
         let Some(sound) = &self.model.sound else { return };
-        let len = sound.len();
+        let (len, rate) = (sound.len(), sound.rate);
+        let seconds = |samples: usize| samples as f64 / f64::from(rate);
         let facts = format!(
-            "{}  \u{2022}  {} Hz  \u{2022}  {} samples  \u{2022}  {:.3} s",
+            "{}  \u{2022}  {rate} Hz  \u{2022}  {len} samples  \u{2022}  {:.3} s",
             if sound.channels.len() == 2 { "Stereo" } else { "Mono" },
-            sound.rate,
-            len,
-            len as f64 / f64::from(sound.rate)
+            seconds(len)
         );
-        let range = self.model.loop_range().ok().flatten();
-        let at = self.model.playing().map(|(_, at)| at);
-        let columns = (ui.available_width() - 40.0).max(50.0) as usize;
-        if self.wave.as_ref().is_none_or(|w| w.columns != columns || !Arc::ptr_eq(&w.channels, &sound.channels)) {
-            let lane = |c: &Vec<i16>| (0..columns).map(|x| {
-                let (a, b) = (x * len / columns, ((x + 1) * len / columns).max(x * len / columns + 1).min(len));
-                c[a..b].iter().fold((i16::MAX, i16::MIN), |(lo, hi), &s| (lo.min(s), hi.max(s)))
-            }).collect();
-            self.wave = Some(Wave { channels: sound.channels.clone(), columns, lanes: sound.channels.iter().map(lane).collect() });
-        }
-        let lanes = &self.wave.as_ref().expect("made above").lanes;
         let kind = if sound.vag.is_some() { "VAG" } else { "WAV" };
+        let marks = Marks {
+            loop_range: self.model.loop_range().ok().flatten().map(|(start, end)| start as usize..end as usize),
+            loop_movable: sound.vag.is_none(),
+            play: self.model.play_mark(),
+            rate,
+        };
+        if self.wave.as_ref().is_none_or(|(peaks, _)| !peaks.is_of(&sound.channels)) {
+            self.wave = Some((Peaks::new(sound.channels.clone()), WaveView::new(len)));
+        }
+        let lane_height = if sound.channels.len() == 2 { 72.0 } else { 110.0 };
+        let (peaks, view) = self.wave.as_mut().expect("made above");
+        let selection = &mut self.model.selection;
+        let mut moved = None;
         ui::card(ui, |ui| {
             ui::card_header(ui, "Sound", Some(&facts), |ui| {
                 ui::badge(ui, kind, ui::Tone::Accent);
             });
-            let p = ui::Palette::of(ui);
-            let height = 60.0;
-            for lane in lanes {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
-                let painter = ui.painter_at(rect);
-                painter.rect_filled(rect, egui::Rounding::same(ui::RADIUS_SM), p.surface_alt);
-                let x = |sample: f64| rect.left() + (sample / len as f64) as f32 * rect.width();
-                if let Some((start, end)) = range {
-                    let area = egui::Rect::from_x_y_ranges(x(start as f64)..=x(end as f64), rect.y_range());
-                    painter.rect_filled(area, egui::Rounding::ZERO, p.accent_soft);
+            ui.horizontal(|ui| {
+                ui::section_label(ui, "Zoom");
+                if ui.button("In").on_hover_text("Ctrl+1, or Ctrl with the wheel").clicked() {
+                    view.zoom_at(2.0, selection);
                 }
-                let y = |s: i16| rect.center().y - f32::from(s) / 32768.0 * (height / 2.0 - 3.0);
-                for (n, &(lo, hi)) in lane.iter().enumerate() {
-                    let x = rect.left() + (n as f32 + 0.5) * rect.width() / lane.len() as f32;
-                    painter.line_segment([egui::pos2(x, y(hi) - 0.5), egui::pos2(x, y(lo) + 0.5)], ui::stroke(1.0, p.text_muted));
+                if ui.button("Out").on_hover_text("Ctrl+3, or Ctrl with the wheel").clicked() {
+                    view.zoom_at(0.5, selection);
                 }
-                if let Some((start, end)) = range {
-                    for edge in [start, end] {
-                        painter.vline(x(edge as f64), rect.y_range(), ui::stroke(2.0, p.accent));
-                    }
+                if ui.add_enabled(!Range::is_empty(selection), egui::Button::new("Selection")).on_hover_text("Ctrl+E").clicked() {
+                    view.show_range(selection);
                 }
-                if let Some(at) = at {
-                    painter.vline(x(at as f64), rect.y_range(), ui::stroke(1.5, p.warning));
+                if ui.button("Whole sound").on_hover_text("Ctrl+F").clicked() {
+                    view.show_all();
                 }
-            }
+                ui.add_space(ui::SPACE_LG);
+                ui::section_label(ui, "Height");
+                if ui.button("Taller").on_hover_text("Alt with the wheel").clicked() {
+                    view.zoom_height(2.0);
+                }
+                if ui.button("Flatter").on_hover_text("Alt with the wheel").clicked() {
+                    view.zoom_height(0.5);
+                }
+                if view.gain() > 1.0 {
+                    ui::badge(ui, &format!("{:.1} x", view.gain()), ui::Tone::Neutral);
+                }
+            });
+            moved = view.show(ui, peaks, lane_height, selection, &marks);
+            ui.horizontal(|ui| {
+                ui.label("From");
+                let (mut start, mut end) = (selection.start, selection.end);
+                // Only a finished number counts, not each digit on the way to it.
+                fn field(value: &mut usize, len: usize) -> egui::DragValue<'_> {
+                    egui::DragValue::new(value).range(0..=len).update_while_editing(false)
+                }
+                if ui.add(field(&mut start, len)).changed() {
+                    *selection = start..end.max(start);
+                }
+                ui.label("to");
+                if ui.add(field(&mut end, len)).changed() {
+                    *selection = start.min(end)..end;
+                }
+                let text = match selection.len() {
+                    0 => format!("cursor at {:.4} s", seconds(selection.start)),
+                    n => format!("{n} samples selected, {:.4} s", seconds(n)),
+                };
+                ui.label(text);
+                if let Some(at) = view.pointer() {
+                    let values: Vec<_> = (0..peaks.channels()).map(|c| peaks.range(c, at..at + 1).0.to_string()).collect();
+                    let text = format!("pointer: sample {at}, {:.4} s, value {}", seconds(at), values.join(" / "));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(text).color(ui::Palette::of(ui).text_faint));
+                    });
+                }
+            });
         });
+        if let Some((edge, to)) = moved {
+            self.model.move_loop(edge, to);
+        }
     }
 
     fn loop_card(&mut self, ui: &mut egui::Ui) {
@@ -310,7 +385,9 @@ impl App {
             let loops = matches!(self.model.loop_range(), Ok(Some(_)));
             ui.add_enabled_ui(!self.model.is_exporting(), |ui| {
                 ui.horizontal(|ui| {
+                    let selection = if self.model.selection.is_empty() { "Play from cursor" } else { "Play selection" };
                     let modes = [
+                        (Mode::Selection, selection, true),
                         (Mode::Source, "Play source", !self.model.is_vag()),
                         (Mode::Encoded, "Play encoded", true),
                         (Mode::Loop, "Play loop join", true),

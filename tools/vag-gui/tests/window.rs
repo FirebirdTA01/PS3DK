@@ -3,10 +3,11 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape};
-use vag_gui::audio::{Output, Playing, Source};
+use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
 use vag_gui::gui::App;
 use vag_gui::model::{Level, Model};
 use vagconv::{vag_info, write_wav};
@@ -24,6 +25,10 @@ struct Window {
     texts: Vec<(String, Rect)>,
     /// The waveforms that are drawn.
     lanes: usize,
+    /// The first of them.
+    wave: Rect,
+    height: f32,
+    modifiers: Modifiers,
     time: f64,
 }
 
@@ -43,11 +48,15 @@ fn collect(shape: &Shape, clip: Rect, texts: &mut Vec<(String, Rect)>) {
 
 impl Window {
     fn open(path: &Path) -> Window {
+        Window::open_with(path, NoDevice)
+    }
+
+    fn open_with(path: &Path, output: impl Output + 'static) -> Window {
         let ctx = egui::Context::default();
         ps3dk_ui::install(&ctx);
-        let mut model = Model::new(Box::new(NoDevice));
+        let mut model = Model::new(Box::new(output));
         model.open(path);
-        let mut window = Window { ctx, app: App::new(model), texts: vec![], lanes: 0, time: 0.0 };
+        let mut window = Window { ctx, app: App::new(model), texts: vec![], lanes: 0, wave: Rect::NOTHING, height: 1200.0, modifiers: Modifiers::NONE, time: 0.0 };
         window.frame(vec![]);
         window.frame(vec![]);
         window
@@ -64,11 +73,16 @@ impl Window {
 
     fn frame_with(&mut self, events: Vec<Event>, dropped_files: Vec<egui::DroppedFile>) {
         self.time += 0.1;
-        let size = egui::vec2(900.0, 1100.0);
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(self.time), events, dropped_files, ..Default::default() };
+        let size = egui::vec2(960.0, self.height);
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(self.time), events, dropped_files, modifiers: self.modifiers, ..Default::default() };
         let out = self.ctx.run(input, |ctx| self.app.show(ctx));
         self.texts.clear();
-        self.lanes = out.shapes.iter().filter(|s| matches!(&s.shape, Shape::Rect(r) if r.rect.height() == 60.0 && r.rect.width() > 500.0)).count();
+        let lanes: Vec<Rect> = out.shapes.iter().filter_map(|s| match &s.shape {
+            Shape::Rect(r) if [72.0, 110.0].contains(&r.rect.height()) && r.rect.width() > 500.0 => Some(r.rect),
+            _ => None,
+        }).collect();
+        self.lanes = lanes.len();
+        self.wave = lanes.first().copied().unwrap_or(Rect::NOTHING);
         out.shapes.iter().for_each(|s| collect(&s.shape, s.clip_rect, &mut self.texts));
     }
 
@@ -135,7 +149,12 @@ fn a_wrong_loop_is_corrected_and_exported() {
     w.click(w.at("The sound repeats") - egui::vec2(75.0, 0.0));
     assert!(w.app.model.loop_on);
     assert!(w.sees("The 10 samples behind the end are not written."));
-    w.type_over("0", "30");
+    // The selection shows "0" too, above the loop.
+    let start = w.texts.iter().filter(|(t, _)| t == "0").map(|t| t.1.center()).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    w.click(start);
+    w.key(Key::A, Modifiers::COMMAND);
+    w.frame(vec![Event::Text("30".into())]);
+    w.frame(vec![]);
     assert!(w.sees("30 is not a multiple of 28 samples") && w.sees("Use 28") && w.sees("Use 56"));
     w.press("Export");
     assert!(!w.app.model.is_busy() && fs::read_dir(dir.path()).unwrap().count() == 1, "a wrong loop is not exported");
@@ -259,4 +278,195 @@ fn a_missing_device_is_said_and_the_window_goes_on() {
     w.press("Export");
     w.wait();
     assert!(w.sees("Wrote"));
+}
+
+#[test]
+fn samples_are_selected_with_keys_and_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    assert!(w.sees("cursor at 0.0000 s") && w.sees("Play from cursor"));
+    w.key(Key::A, Modifiers::COMMAND);
+    assert_eq!(w.app.model.selection, 0..2810);
+    assert!(w.sees("2810 samples selected") && w.sees("Play selection"));
+    w.key(Key::End, Modifiers::NONE);
+    assert_eq!(w.app.model.selection, 2810..2810);
+    w.key(Key::Home, Modifiers::NONE);
+    assert_eq!(w.app.model.selection, 0..0);
+    // Close up, the view goes to the cursor.
+    w.app.model.selection = 1000..1100;
+    w.key(Key::E, Modifiers::COMMAND);
+    w.key(Key::End, Modifiers::NONE);
+    assert_eq!(w.app.shown().unwrap().end, 2810.0);
+    w.key(Key::Home, Modifiers::NONE);
+    assert_eq!(w.app.shown().unwrap().start, 0.0);
+    w.key(Key::F, Modifiers::COMMAND);
+    w.key(Key::A, Modifiers::COMMAND);
+    w.type_over("2810", "1000");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.app.model.selection, 0..1000);
+    assert!(w.sees("1000 samples selected, 0.0454 s"));
+}
+
+#[test]
+fn keys_in_a_field_stay_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    // The first "bell" is the name in the file.
+    w.press("bell");
+    w.key(Key::A, Modifiers::COMMAND);
+    w.key(Key::End, Modifiers::NONE);
+    w.key(Key::Space, Modifiers::NONE);
+    assert_eq!(w.app.model.selection, 0..0);
+    assert!(!w.sees("no sound device"), "the space bar played");
+    w.key(Key::Escape, Modifiers::NONE);
+    w.key(Key::Space, Modifiers::NONE);
+    assert!(w.sees("no sound device"));
+}
+
+#[test]
+fn a_new_sound_is_shown_from_its_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = stereo(dir.path());
+    let mut w = Window::open(&path);
+    w.key(Key::A, Modifiers::COMMAND);
+    w.press("Taller");
+    assert!(w.sees("2.0 x"));
+    w.drop_file(&path);
+    assert!(w.app.model.selection == (0..0) && !w.sees("2.0 x"));
+}
+
+#[test]
+fn a_click_on_the_way_does_not_throw_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    w.height = 600.0;
+    w.frame(vec![]);
+    let at = w.at("In");
+    let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    let moved = |y: f32| Event::PointerMoved(at + egui::vec2(0.0, y));
+    // The pointer comes from below and clicks without a stop: in frames of their
+    // own, moving on while the button is down, and all at once.
+    let ways = [
+        vec![vec![moved(200.0)], vec![moved(100.0)], vec![moved(0.0)], vec![button(true)], vec![button(false)]],
+        vec![vec![moved(200.0)], vec![moved(100.0)], vec![moved(2.0), button(true)], vec![moved(0.0)], vec![moved(-2.0)], vec![button(false)]],
+        vec![vec![moved(300.0)], vec![moved(0.0), button(true)], vec![button(false)]],
+        vec![vec![moved(300.0)], vec![moved(0.0), button(true), button(false)]],
+    ];
+    for (n, way) in ways.into_iter().enumerate() {
+        for events in way {
+            w.time -= 0.09;
+            w.frame(events);
+        }
+        (0..5).for_each(|_| w.frame(vec![]));
+        assert_eq!(w.at("In"), at, "way {n}");
+    }
+    // The wheel still scrolls it.
+    w.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -40.0), modifiers: Modifiers::NONE }]);
+    (0..20).for_each(|_| w.frame(vec![]));
+    assert!(w.at("In").y < at.y - 30.0);
+}
+
+#[test]
+fn the_waveform_moves_the_loop_and_keeps_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    w.app.model.loop_on = true;
+    w.frame(vec![]);
+    let wave = w.wave;
+    let x = |sample: f32| wave.left() + sample / 2810.0 * wave.width();
+    let pos = |sample: f32| egui::pos2(x(sample), wave.center().y);
+    let button = |sample, pressed| Event::PointerButton { pos: pos(sample), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    w.frame(vec![Event::PointerMoved(pos(2800.0))]);
+    w.frame(vec![button(2800.0, true)]);
+    w.frame(vec![Event::PointerMoved(pos(2000.0))]);
+    w.frame(vec![Event::PointerMoved(pos(1401.0))]);
+    w.frame(vec![button(1401.0, false)]);
+    assert_eq!((w.app.model.loop_end.as_str(), w.app.model.selection.clone()), ("1400", 0..0));
+
+    // Alt with the wheel makes the wave taller and does not scroll the page.
+    w.height = 600.0;
+    w.frame(vec![]);
+    let at = w.at("Taller");
+    w.modifiers = Modifiers::ALT;
+    w.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 60.0), modifiers: Modifiers::ALT }]);
+    (0..20).for_each(|_| w.frame(vec![]));
+    assert!(w.sees("1.3 x") || w.sees("1.4 x"));
+    w.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -60.0), modifiers: Modifiers::ALT }]);
+    (0..20).for_each(|_| w.frame(vec![]));
+    assert_eq!(w.at("Taller"), at);
+}
+
+#[test]
+fn the_zoom_keys_change_what_is_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    let whole = 0.0..2810.0;
+    let size = |w: &Window| w.app.shown().map(|s| s.end - s.start).unwrap();
+    assert_eq!(w.app.shown(), Some(whole.clone()));
+    w.app.model.selection = 1000..1000;
+    w.key(Key::Num1, Modifiers::COMMAND);
+    w.key(Key::Num1, Modifiers::COMMAND);
+    assert_eq!(size(&w), 702.5);
+    assert!(w.app.shown().unwrap().contains(&1000.0), "at the cursor");
+    w.key(Key::Num3, Modifiers::COMMAND);
+    assert_eq!(size(&w), 1405.0);
+    // A cursor is no range to zoom to.
+    let before = w.app.shown();
+    w.key(Key::E, Modifiers::COMMAND);
+    assert_eq!(w.app.shown(), before);
+    w.app.model.selection = 100..200;
+    w.key(Key::E, Modifiers::COMMAND);
+    let shown = w.app.shown().unwrap();
+    assert!((shown.start - 95.0).abs() < 1e-6 && (shown.end - 205.0).abs() < 1e-6, "{shown:?}");
+    w.key(Key::F, Modifiers::COMMAND);
+    assert_eq!(w.app.shown(), Some(whole.clone()));
+    // They do nothing while the user types in a field.
+    w.press("bell");
+    for key in [Key::Num1, Key::Num3, Key::E, Key::F] {
+        w.key(key, Modifiers::COMMAND);
+        assert_eq!(w.app.shown(), Some(whole.clone()), "{key:?}");
+    }
+    w.key(Key::Escape, Modifiers::NONE);
+    w.key(Key::E, Modifiers::COMMAND);
+    w.press("bell");
+    let before = w.app.shown();
+    w.key(Key::F, Modifiers::COMMAND);
+    assert!(before != Some(whole) && w.app.shown() == before);
+}
+
+/// Plays the first 514 frames at once, before the window is drawn again.
+struct Eager;
+impl Output for Eager {
+    fn start(&self, source: Source, rate: u32) -> Result<Playing, String> {
+        let progress = Arc::new(Progress::default());
+        Renderer::new(source, rate, rate, progress.clone())?.render(&mut [0.0; 2 * 514], 2);
+        Ok(Playing::silent(progress))
+    }
+}
+
+#[test]
+fn the_view_follows_a_new_preview_from_its_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open_with(&stereo(dir.path()), Eager);
+    w.app.model.selection = 1000..1016;
+    w.key(Key::E, Modifiers::COMMAND);
+    w.app.model.selection = 1000..1000;
+    w.key(Key::Space, Modifiers::NONE);
+    assert_eq!(w.app.shown().unwrap().start, 1516.0);
+    // A new one in its place, from a part that is not visible.
+    w.app.model.selection = 100..2000;
+    w.frame(vec![]);
+    w.press("Play selection");
+    assert_eq!(w.app.shown().unwrap().start, 1516.0);
+}
+
+#[test]
+fn the_end_key_knows_a_file_that_was_dropped_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    let short = dir.path().join("short.wav");
+    fs::write(&short, write_wav(&[500; 300], 1, 22_050).unwrap()).unwrap();
+    let end = Event::Key { key: Key::End, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    w.frame_with(vec![end], vec![egui::DroppedFile { path: Some(short), ..Default::default() }]);
+    assert_eq!(w.app.model.selection, 300..300);
 }

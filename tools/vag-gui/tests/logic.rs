@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ps3dk_ui::wave::LoopEdge;
 use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
 use vag_gui::audio::MAX_RATE;
 use vag_gui::export::{existing, output_paths, write_files, write_files_with, write_synced};
@@ -219,6 +220,17 @@ fn the_loop_preview_starts_late_but_with_the_right_history() {
     // 4000 frames on: 812 to the end, once around (2520), 668 into the loop;
     // two more are already read.
     assert_eq!(progress.position(), 280 + 668 + 2);
+    assert_eq!(progress.start(), 1988);
+}
+
+#[test]
+fn a_preview_knows_its_place_before_the_first_buffer() {
+    let sound = Arc::new(vec![tone(2810, 0.11)]);
+    let progress = Arc::new(Progress::default());
+    let mut renderer = Renderer::new(Source::pcm_part(sound, 1000..2000), 22_050, 22_050, progress.clone()).unwrap();
+    assert_eq!((progress.start(), progress.position()), (1000, 1000));
+    renderer.render(&mut [0.0; 2 * 514], 2);
+    assert_eq!((progress.start(), progress.position()), (1000, 1516));
 }
 
 #[test]
@@ -240,6 +252,91 @@ fn the_model_plays_what_it_would_export() {
     let played = recorder.0.borrow();
     assert_eq!(played[1], want);
     assert_eq!(played[0][..200], (0..100).flat_map(|i| [tone(100, 0.11)[i], tone(100, 0.17)[i]]).collect::<Vec<_>>());
+}
+
+#[test]
+fn the_selection_plays_sample_by_sample() {
+    let dir = tempfile::tempdir().unwrap();
+    let recorder = Recorder::default();
+    let mut model = open(dir.path(), "a.wav", &wav(2), recorder.clone());
+    model.selection = 100..1300;
+    model.play(Mode::Selection);
+    assert_eq!(model.status.1, "Playing samples 100 to 1300");
+    model.selection = 2000..2000;
+    model.play(Mode::Selection);
+    assert_eq!(model.status.1, "Playing from sample 2000");
+    model.selection = 2810..2810;
+    model.play(Mode::Selection);
+    assert!(model.status.0 == Level::Bad && model.playing().is_none());
+    let (left, right) = (tone(2810, 0.11), tone(2810, 0.17));
+    let played = recorder.0.borrow();
+    assert_eq!(played.len(), 2);
+    for (played, part) in played.iter().zip([100..1300, 2000..2810]) {
+        let want: Vec<i16> = part.flat_map(|i| [left[i], right[i]]).collect();
+        assert_eq!(played[..want.len()], want);
+        assert!(played[want.len()..].iter().all(|&s| s == 0), "nothing behind the selection");
+    }
+}
+
+#[test]
+fn a_part_of_a_vag_file_plays_decoded() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = encode_vag_channel(&tone(2810, 0.11), 22_050, "", Some((280, 2800))).unwrap();
+    let decoded = decode_vag(&file).unwrap().0;
+    let recorder = Recorder::default();
+    let mut model = open(dir.path(), "a.vag", &file, recorder.clone());
+    model.selection = 50..90;
+    model.play(Mode::Selection);
+    let want: Vec<i16> = decoded[50..90].iter().flat_map(|&s| [s, s]).collect();
+    assert_eq!(recorder.0.borrow()[0][..80], want);
+}
+
+#[test]
+fn one_key_plays_and_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), Recorder::default());
+    model.play_or_stop();
+    assert_eq!(model.playing().unwrap().0, Mode::Selection);
+    model.play_or_stop();
+    assert!(model.playing().is_none());
+    // An export is not a preview: the key leaves it and its message alone.
+    model.export();
+    assert!(model.is_exporting());
+    let status = model.status.clone();
+    model.play_or_stop();
+    assert!(model.is_exporting() && model.status == status);
+    wait(&mut model);
+    assert!(dir.path().join("a.vag").exists());
+}
+
+#[test]
+fn a_dragged_loop_end_goes_to_the_next_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    model.move_loop(LoopEdge::End, 280);
+    assert_eq!(model.loop_end, "2800", "the loop is off");
+    model.loop_on = true;
+    let mut drag = |edge, to| {
+        model.move_loop(edge, to);
+        model.loop_range().unwrap().unwrap()
+    };
+    assert_eq!(drag(LoopEdge::Start, 293), (280, 2800));
+    assert_eq!(drag(LoopEdge::Start, 294), (308, 2800));
+    assert_eq!(drag(LoopEdge::End, 1000), (308, 1008));
+    assert_eq!(drag(LoopEdge::End, 0), (308, 336));
+    assert_eq!(drag(LoopEdge::Start, 2810), (308, 336));
+    assert_eq!(drag(LoopEdge::End, 2810), (308, 2800));
+    assert_eq!(drag(LoopEdge::Start, 0), (0, 2800));
+    // The nearest border can be behind the last whole block.
+    let mut longer = open(dir.path(), "c.wav", &write_wav(&tone(2820, 0.1), 1, 22_050).unwrap(), NoDevice);
+    longer.loop_on = true;
+    longer.move_loop(LoopEdge::End, 2820);
+    assert_eq!(longer.loop_range().unwrap(), Some((0, 2800)));
+    // The loop of a VAG file belongs to the file.
+    let file = encode_vag_channel(&tone(2810, 0.11), 22_050, "", Some((280, 2800))).unwrap();
+    let mut model = open(dir.path(), "b.vag", &file, NoDevice);
+    model.move_loop(LoopEdge::Start, 0);
+    assert_eq!(model.loop_range().unwrap(), Some((280, 2800)));
 }
 
 #[test]

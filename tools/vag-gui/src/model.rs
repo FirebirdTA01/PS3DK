@@ -1,14 +1,18 @@
 //! Everything the window can do, without the window.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ps3dk_ui::wave::{LoopEdge, Play};
+
 use crate::audio::{Output, Playing, Source};
 use crate::export::{existing, output_paths, write_files, Existing};
 use crate::sound::{check_loop, check_name, encode, last_loop_end, LoopError, Sound};
 
+const BLOCK: u64 = vagconv::VAG_SAMPLES_PER_BLOCK as u64;
 /// The device still plays its last buffers when the source has ended.
 const TAIL: Duration = Duration::from_millis(400);
 
@@ -16,6 +20,8 @@ const TAIL: Duration = Duration::from_millis(400);
 pub enum Mode {
     /// The opened WAV file.
     Source,
+    /// The selected samples as they are, or everything from the cursor on.
+    Selection,
     /// The encoded sound from its start, on through the loop.
     Encoded,
     /// The encoded sound from one second before the loop end, on through the
@@ -61,6 +67,8 @@ pub struct Model {
     pub loop_on: bool,
     pub loop_start: String,
     pub loop_end: String,
+    /// The selected samples.  An empty range is the cursor.
+    pub selection: Range<usize>,
     pub folder: PathBuf,
     /// The file name of the export without its extension.
     pub stem: String,
@@ -72,6 +80,8 @@ pub struct Model {
     pub export_errors: Vec<String>,
     output: Box<dyn Output>,
     preview: Option<Preview>,
+    /// How many previews were started.
+    runs: u64,
     encoded: Option<(Key, Encoded)>,
     job: Option<Job>,
 }
@@ -84,6 +94,7 @@ impl Model {
             loop_on: false,
             loop_start: String::new(),
             loop_end: String::new(),
+            selection: 0..0,
             folder: PathBuf::new(),
             stem: String::new(),
             status: (Level::Info, "Open a WAV or VAG file".into()),
@@ -91,6 +102,7 @@ impl Model {
             export_errors: Vec::new(),
             output,
             preview: None,
+            runs: 0,
             encoded: None,
             job: None,
         }
@@ -124,6 +136,7 @@ impl Model {
         self.loop_on = range.is_some();
         let (start, end) = range.unwrap_or((0, last_loop_end(sound.len())));
         (self.loop_start, self.loop_end) = (start.to_string(), end.to_string());
+        self.selection = 0..0;
         self.status = (Level::Good, format!("Opened {}", path.display()));
         self.sound = Some(sound);
     }
@@ -136,6 +149,34 @@ impl Model {
     pub fn loop_range(&self) -> Result<Option<(u64, u64)>, LoopError> {
         let Some(sound) = self.sound.as_ref().filter(|_| self.loop_on) else { return Ok(None) };
         check_loop(&self.loop_start, &self.loop_end, sound.len()).map(Some)
+    }
+
+    /// Move an end of the loop to the block border next to `to`.  The loop keeps
+    /// at least one block.
+    pub fn move_loop(&mut self, edge: LoopEdge, to: usize) {
+        let (Ok(Some((start, end))), false) = (self.loop_range(), self.is_vag()) else { return };
+        let last = last_loop_end(self.sound.as_ref().map_or(0, Sound::len));
+        let to = (to as u64 + BLOCK / 2) / BLOCK * BLOCK;
+        match edge {
+            LoopEdge::Start => self.loop_start = to.min(end - BLOCK).to_string(),
+            LoopEdge::End => self.loop_end = to.clamp(start + BLOCK, last).to_string(),
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        self.selection = 0..self.sound.as_ref().map_or(0, Sound::len);
+    }
+
+    /// Start with the selection or at the cursor, or stop what plays.
+    pub fn play_or_stop(&mut self) {
+        if self.is_exporting() {
+            return;
+        }
+        if self.preview.is_some() || self.is_busy() {
+            self.stop();
+        } else {
+            self.play(Mode::Selection);
+        }
     }
 
     pub fn is_vag(&self) -> bool {
@@ -171,6 +212,14 @@ impl Model {
             let source = Source::pcm(sound.channels.clone());
             return self.start(mode, source, None);
         }
+        if mode == Mode::Selection {
+            let part = if self.selection.is_empty() { self.selection.start..sound.len() } else { self.selection.clone() };
+            if part.is_empty() {
+                return self.fail("the cursor is at the end of the sound".into());
+            }
+            let source = Source::pcm_part(sound.channels.clone(), part);
+            return self.start(mode, source, None);
+        }
         if let Some(vag) = &sound.vag {
             let (files, range) = (vec![vag.bytes.clone()], vag.loop_range);
             return self.play_encoded(mode, &files, range);
@@ -200,10 +249,13 @@ impl Model {
             Ok(playing) => {
                 let what = match (mode, range) {
                     (Mode::Source, _) => "the source".into(),
+                    (Mode::Selection, _) if self.selection.is_empty() => format!("from sample {}", self.selection.start),
+                    (Mode::Selection, _) => format!("samples {} to {}", self.selection.start, self.selection.end),
                     (_, Some((start, end))) => format!("the encoded sound, loop {start} to {end}"),
                     (_, None) => "the encoded sound".to_string(),
                 };
                 let note = format!("Playing {what}");
+                self.runs += 1;
                 self.preview = Some(Preview { mode, playing, note: note.clone(), ended: None });
                 self.status = (Level::Info, note);
             }
@@ -222,6 +274,12 @@ impl Model {
     /// What is playing, and the sample it is at.
     pub fn playing(&self) -> Option<(Mode, usize)> {
         self.preview.as_ref().map(|p| (p.mode, p.playing.progress.position()))
+    }
+
+    /// The same for the waveform.
+    pub fn play_mark(&self) -> Option<Play> {
+        let progress = &self.preview.as_ref()?.playing.progress;
+        Some(Play { run: self.runs, start: progress.start(), at: progress.position() })
     }
 
     pub fn is_busy(&self) -> bool {
