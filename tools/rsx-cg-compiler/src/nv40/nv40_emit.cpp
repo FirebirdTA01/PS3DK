@@ -61,7 +61,10 @@ UcodeOutput emitFragmentProgram(const IRModule& module, const std::string& entry
         out.diagnostics.push_back("nv40: entry point '" + entry + "' not found in IR module");
         return out;
     }
-    return detail::lowerFragmentProgramGeneral(module, *fn, opts, nullptr);
+    out = detail::lowerFragmentProgramGeneral(module, *fn, opts, nullptr);
+    if (const auto joined = out.joined)
+        out = joined->ucode;
+    return out;
 }
 
 FpEmitResult emitFragmentProgramEx(const IRModule& module, const std::string& entry,

@@ -12,6 +12,7 @@
  */
 
 #include <cstdint>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -29,6 +30,12 @@ struct UcodeOutput
     std::vector<uint32_t>    words;
     std::vector<std::string> diagnostics;
     bool                     ok = false;
+    // A fragment program whose equal single-lane operations were joined
+    // (lowerFragmentProgramGeneral) comes in both forms: this one without the
+    // joins, and `joined`.  Whoever chooses between whole builds chooses by
+    // the forms without joins, so the step cannot turn such a choice, and
+    // takes the joined form of the build that won.
+    std::shared_ptr<const struct FpJoinedProgram> joined;
 
     bool hasOutput() const { return ok && !words.empty(); }
 };
@@ -95,6 +102,12 @@ struct FpAttributes
     // `out` / `inout` parameters are always added to this set since
     // they correspond to a StoreOutput in any well-formed shader.
     std::set<unsigned> referencedParamIndices;
+};
+
+struct FpJoinedProgram
+{
+    UcodeOutput  ucode;
+    FpAttributes attrs;
 };
 
 struct FpEmitResult

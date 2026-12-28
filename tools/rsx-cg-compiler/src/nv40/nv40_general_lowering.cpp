@@ -17424,8 +17424,9 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                     std::fprintf(stderr, "join-lanes-alone: %d %s\n", count, why.c_str());
             }
             if (!taken) continue;
-            out = std::move(trial);
-            attrs = std::move(other);
+            // Both forms go back: the caller chooses between whole builds by
+            // the one without joins (UcodeOutput::joined).
+            out.joined = std::make_shared<FpJoinedProgram>(FpJoinedProgram{std::move(trial), std::move(other)});
             break;
         }
     }

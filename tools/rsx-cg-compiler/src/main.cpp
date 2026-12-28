@@ -938,6 +938,15 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     plain.reset();
     }
 
+    // Equal single-lane operations joined: every choice above was made by the
+    // programs without the joins, as with the step left out; the build that
+    // won is now taken in its joined form.
+    if (const auto joined = ucode.joined)
+    {
+        fpAttrs = joined->attrs;
+        ucode   = joined->ucode;
+    }
+
     // Real IF blocks: once more for the program that won, since the choices
     // above compare lengths and a program with a block is longer.
     if (stage == ShaderStage::Fragment && ctx.compileOpts.ifBlocks != 0 && irModule && ucode.ok)
