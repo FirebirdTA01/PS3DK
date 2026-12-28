@@ -1205,3 +1205,24 @@ fn moved_blocks_are_named_before_an_effect() {
     assert!(w.app.model.is_treated());
     assert!(w.sees("An edit has moved the sound off the blocks") && !w.sees("An effect has changed samples"));
 }
+
+#[test]
+fn a_muted_fade_is_not_compressed_twice() {
+    for fade in ["Fade in", "Fade out"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = vag_window(dir.path());
+        let text = "compressed a second time";
+        w.press(fade);
+        w.frame(vec![]);
+        assert!(w.sees(text));
+        w.press("Mute");
+        w.frame(vec![]);
+        assert!(!w.sees(text) && w.app.model.undo_name() == Some("Mute"), "{fade}");
+        w.key(Key::Z, Modifiers::COMMAND);
+        w.frame(vec![]);
+        assert!(w.sees(text), "{fade}: undone");
+        w.key(Key::Y, Modifiers::COMMAND);
+        w.frame(vec![]);
+        assert!(!w.sees(text), "{fade}: done again");
+    }
+}

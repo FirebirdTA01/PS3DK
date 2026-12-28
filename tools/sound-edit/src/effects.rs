@@ -137,6 +137,9 @@ impl Editor {
     pub fn apply_effect(&mut self, effect: Effect, may_clip: bool) -> Result<Option<Done>, EditError> {
         let now = self.state();
         let part = if now.selection.is_empty() { 0..now.len() } else { now.selection.clone() };
+        if part.is_empty() {
+            return Ok(None);
+        }
         let parts: Vec<&[i16]> = now.channels.iter().map(|c| &c[part.clone()]).collect();
         let (new, clipped) = effect.run(&parts);
         if clipped > 0 && !may_clip {
@@ -144,8 +147,10 @@ impl Editor {
         }
         let Some(changed) = changed(&parts, &new).map(|r| part.start + r.start..part.start + r.end) else { return Ok(None) };
         let channels = now.channels.iter().zip(&new).map(|(old, new)| [&old[..part.start], new, &old[part.end..]].concat()).collect();
-        // What an effect has made of samples of the opened sound.  Silence is new.
-        let mut treated = moved_ranges(&now.treated, &changed, changed.len());
+        // What an effect has made of samples of the opened sound.  Silence is new, also
+        // where an effect had left a 0 before.
+        let gone = if effect == Effect::Mute { &part } else { &changed };
+        let mut treated = moved_ranges(&now.treated, gone, gone.len());
         if effect != Effect::Mute {
             let pieces = now.pieces.iter().filter_map(|p| p.within(changed.clone())).map(|p| p.at..p.at + p.len);
             let sources = pieces.chain(now.treated.iter().filter_map(|r| common(r, &changed)));

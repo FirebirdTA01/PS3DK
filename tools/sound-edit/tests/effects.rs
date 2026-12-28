@@ -363,3 +363,35 @@ fn an_offset_that_clips_can_leave_another_one() {
     assert_eq!(e.apply_effect(Effect::RemoveOffset, true).unwrap().unwrap().clipped, 1);
     assert!(e.apply_effect(Effect::RemoveOffset, true).unwrap().is_some());
 }
+
+#[test]
+fn an_empty_sound_has_nothing_to_change() {
+    for channels in [1, 2] {
+        for effect in ALL {
+            let mut e = editor(vec![vec![]; channels], None);
+            assert_eq!((e.apply_effect(effect, false), e.undo_name()), (Ok(None), None), "{effect}");
+        }
+    }
+}
+
+#[test]
+fn silence_has_no_mark_where_a_fade_was_zero_already() {
+    for fade in [Effect::FadeIn, Effect::FadeOut] {
+        let mut e = editor(vec![vec![1000; 56]], None);
+        e.apply_effect(fade, false).unwrap();
+        assert_eq!(e.state().treated, vec![0..56]);
+        // A part: the marks outside of it stay.
+        e.select(0..20);
+        e.apply_effect(Effect::Mute, false).unwrap();
+        assert_eq!(e.state().treated, vec![20..56], "{fade}");
+        e.undo();
+        e.select(0..0);
+        e.apply_effect(Effect::Mute, false).unwrap();
+        assert_eq!(e.state().treated, vec![], "{fade}");
+        assert_eq!(e.state().places, [Piece { at: 0, from: 0, len: 56 }]);
+        e.undo();
+        assert_eq!(e.state().treated, vec![0..56], "{fade}");
+        e.redo();
+        assert_eq!(e.state().treated, vec![], "{fade}");
+    }
+}
