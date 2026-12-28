@@ -33,7 +33,7 @@ static WATCH: Watch = Watch;
 
 #[test]
 fn a_refused_edit_takes_no_memory_first() {
-    let sound = State { channels: Arc::new(vec![vec![0; 10]; 2]), rate: 44_100, loop_range: None, selection: 0..0 };
+    let sound = State::new(Arc::new(vec![vec![0; 10]; 2]), 44_100, None);
     let mut e = Editor::new(sound).with_max_len(1000);
     let clips = [1, 2].map(|channels| Clip { channels: vec![vec![1; 100_000]; channels], rate: 44_100 });
     LARGEST.store(0, SeqCst);

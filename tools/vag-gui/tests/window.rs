@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape};
+use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, ViewportCommand, ViewportEvent, ViewportId};
 use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
 use vag_gui::gui::App;
 use vag_gui::model::{Level, Model};
@@ -25,6 +25,10 @@ struct Window {
     texts: Vec<(String, Rect)>,
     /// What was put into the clipboard last.
     copied: String,
+    /// The system asks the window to close in the next frame.
+    closing: bool,
+    /// What the window has told the system since then.
+    commands: Vec<ViewportCommand>,
     /// The waveforms that are drawn.
     lanes: usize,
     /// The first of them.
@@ -58,7 +62,7 @@ impl Window {
         ps3dk_ui::install(&ctx);
         let mut model = Model::new(Box::new(output));
         model.open(path);
-        let mut window = Window { ctx, app: App::new(model), texts: vec![], copied: String::new(), lanes: 0, wave: Rect::NOTHING, height: 1200.0, modifiers: Modifiers::NONE, time: 0.0 };
+        let mut window = Window { ctx, app: App::new(model), texts: vec![], copied: String::new(), closing: false, commands: vec![], lanes: 0, wave: Rect::NOTHING, height: 1200.0, modifiers: Modifiers::NONE, time: 0.0 };
         window.frame(vec![]);
         window.frame(vec![]);
         window
@@ -76,8 +80,14 @@ impl Window {
     fn frame_with(&mut self, events: Vec<Event>, dropped_files: Vec<egui::DroppedFile>) {
         self.time += 0.1;
         let size = egui::vec2(960.0, self.height);
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(self.time), events, dropped_files, modifiers: self.modifiers, ..Default::default() };
+        let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(self.time), events, dropped_files, modifiers: self.modifiers, ..Default::default() };
+        if std::mem::take(&mut self.closing) {
+            input.viewports.entry(ViewportId::ROOT).or_default().events.push(ViewportEvent::Close);
+        }
         let out = self.ctx.run(input, |ctx| self.app.show(ctx));
+        if let Some(window) = out.viewport_output.get(&ViewportId::ROOT) {
+            self.commands.extend(window.commands.iter().cloned());
+        }
         if !out.platform_output.copied_text.is_empty() {
             self.copied = out.platform_output.copied_text.clone();
         }
@@ -98,6 +108,17 @@ impl Window {
     fn at(&self, text: &str) -> Pos2 {
         let found = self.texts.iter().find(|(t, _)| t == text);
         found.unwrap_or_else(|| panic!("no {text:?} in {:?}", self.texts.iter().map(|t| &t.0).collect::<Vec<_>>())).1.center()
+    }
+
+    /// The user closes the window.  Gives whether it closes: eframe does that
+    /// unless it is told not to in the same frame.
+    fn close(&mut self) -> bool {
+        self.closing = true;
+        self.commands.clear();
+        self.frame(vec![]);
+        let closes = !self.commands.contains(&ViewportCommand::CancelClose);
+        self.frame(vec![]);
+        closes
     }
 
     fn click(&mut self, pos: Pos2) {
@@ -605,8 +626,156 @@ fn an_edited_vag_warns_about_its_quality() {
     assert_eq!(seen(&w), (true, false, true));
     // A WAV is encoded only once, edited or not.
     w.drop_file(&stereo(dir.path()));
+    w.frame(vec![]);
+    w.press("Discard and open");
     w.app.model.selection = 0..28;
     w.key(Key::Delete, Modifiers::NONE);
     assert!(w.app.model.is_edited());
     assert_eq!(seen(&w), (false, true, false));
+}
+
+#[test]
+fn closing_with_edits_asks_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    assert!(w.close(), "nothing was edited");
+    w.app.model.selection = 100..300;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(w.app.model.is_edited());
+    assert!(!w.close(), "the window closes and the edits are lost");
+}
+
+#[test]
+fn a_close_request_does_not_pass_the_replace_question() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("bell_L.vag"), b"old").unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    w.app.model.selection = 100..300;
+    w.key(Key::Delete, Modifiers::NONE);
+    w.press("Export");
+    assert!(w.sees("Replace this file?"));
+    assert!(!w.close(), "the window closes behind the question");
+    assert!(w.sees("Close the window?") && !w.sees("Replace this file?"), "one question at a time");
+    w.press("Cancel");
+    assert!(w.sees("Replace this file?") && !w.sees("Close the window?"));
+    assert!(!w.commands.contains(&ViewportCommand::Close));
+}
+
+#[test]
+fn the_window_closes_after_discard_or_an_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = stereo(dir.path());
+    let mut w = Window::open(&path);
+    // The switch is left of its label.
+    w.click(w.at("The sound repeats") - egui::vec2(75.0, 0.0));
+    assert!(!w.close() && w.sees("lost when you go on: the loop."));
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.sees("Close the window?") && w.app.model.loop_on);
+    w.press("Export");
+    w.wait();
+    assert!(w.close(), "exported");
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(!w.close() && w.sees("lost when you go on: the edits."));
+    w.press("Discard and close");
+    assert!(w.commands.contains(&ViewportCommand::Close));
+    assert!(w.close(), "it does not ask twice");
+}
+
+#[test]
+fn another_file_is_opened_only_after_the_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    let (other, wrong) = (dir.path().join("other.wav"), dir.path().join("wrong.wav"));
+    fs::write(&other, write_wav(&[500; 300], 1, 22_050).unwrap()).unwrap();
+    fs::write(&wrong, b"no sound").unwrap();
+    let len = |w: &Window| w.app.model.sound.as_ref().unwrap().len();
+    w.app.model.selection = 100..300;
+    w.key(Key::Delete, Modifiers::NONE);
+    w.drop_file(&other);
+    w.frame(vec![]);
+    assert!(w.sees("Open another sound?") && len(&w) == 2610);
+    // The keys do not reach the sound behind the question.
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(len(&w), 2610);
+    w.press("Cancel");
+    assert!(!w.sees("Open another sound?") && len(&w) == 2610);
+    // A file that cannot be read costs nothing.
+    w.drop_file(&wrong);
+    w.frame(vec![]);
+    w.press("Discard and open");
+    assert!(w.app.model.status.0 == Level::Bad && len(&w) == 2610 && w.app.model.undo_name().is_some());
+    w.drop_file(&other);
+    w.frame(vec![]);
+    w.press("Discard and open");
+    assert_eq!(len(&w), 300);
+    // Nothing is lost now.
+    w.drop_file(&dir.path().join("bell.wav"));
+    assert_eq!(len(&w), 2810);
+}
+
+#[test]
+fn the_question_goes_away_when_the_export_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    w.app.model.selection = 100..300;
+    w.key(Key::Delete, Modifiers::NONE);
+    // The model takes the result only in a frame, so the export is still open here.
+    w.app.model.export();
+    assert!(w.app.model.is_exporting());
+    let before = w.app.model.unsaved();
+    assert_eq!(before, Some("the edits"));
+    w.wait();
+    assert!(w.app.model.unsaved().is_none() && w.close());
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert!(!w.close() && w.sees("Close the window?"));
+    w.app.model.export();
+    w.app.model.answer(true);
+    w.wait();
+    assert!(!w.sees("Close the window?") && !w.commands.contains(&ViewportCommand::Close), "the window stays");
+}
+
+#[test]
+fn closing_names_the_sound_behind_the_loop_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    // The switch is left of its label.
+    w.click(w.at("The sound repeats") - egui::vec2(75.0, 0.0));
+    w.app.model.selection = 0..28;
+    w.frame(vec![Event::Copy]);
+    w.key(Key::End, Modifiers::NONE);
+    w.frame(vec![Event::Paste("anything".into())]);
+    w.press("Export");
+    w.wait();
+    assert!(w.sees("The 38 samples behind the end are not written.") && w.sees("Wrote"));
+    assert!(!w.close() && w.sees("the sound behind the loop end, which was not exported"));
+}
+
+#[test]
+fn a_clean_window_does_not_close_behind_the_replace_question() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("bell_L.vag"), b"old").unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    w.press("Export");
+    assert!(!w.close(), "the window closes behind the question");
+    assert!(w.sees("Replace this file?") && !w.sees("Close the window?"));
+    w.press("Cancel");
+    assert!(w.close(), "nothing is lost");
+}
+
+#[test]
+fn a_key_with_a_drop_does_not_change_the_sound_behind_the_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    let other = dir.path().join("other.wav");
+    fs::write(&other, write_wav(&[500; 300], 1, 22_050).unwrap()).unwrap();
+    w.app.model.selection = 100..300;
+    w.key(Key::Delete, Modifiers::NONE);
+    let undo = Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+    w.frame_with(vec![undo], vec![egui::DroppedFile { path: Some(other), ..Default::default() }]);
+    w.frame(vec![]);
+    assert!(w.app.model.is_edited() && w.sees("Open another sound?"));
+    w.press("Discard and open");
+    assert_eq!(w.app.model.sound.as_ref().unwrap().len(), 300);
 }
