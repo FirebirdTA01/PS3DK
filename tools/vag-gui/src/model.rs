@@ -7,10 +7,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ps3dk_ui::wave::{LoopEdge, Play};
+use sound_edit::{Clip, EditError, Editor, LoopChange, State};
 
 use crate::audio::{Output, Playing, Source};
 use crate::export::{existing, output_paths, write_files, Existing};
-use crate::sound::{check_loop, check_name, encode, last_loop_end, LoopError, Sound};
+use crate::sound::{check_loop, check_name, encode, last_loop_end, LoopError, Sound, Vag};
 
 const BLOCK: u64 = vagconv::VAG_SAMPLES_PER_BLOCK as u64;
 /// The device still plays its last buffers when the source has ended.
@@ -39,6 +40,7 @@ pub enum Level {
 /// The settings that an encoded sound was made with.
 type Key = (String, Option<(u64, u64)>);
 type Encoded = Arc<Vec<Vec<u8>>>;
+type Samples = Arc<Vec<Vec<i16>>>;
 
 /// What to do when the encoder is done.
 #[derive(Debug, Clone)]
@@ -78,6 +80,14 @@ pub struct Model {
     /// Exports that failed.  They stay until the user dismisses them, because
     /// they can name the only copy of an old file.
     pub export_errors: Vec<String>,
+    /// The samples that a click on "Insert silence" puts in.
+    pub silence: usize,
+    /// How many files were opened.
+    pub opened: u64,
+    editor: Option<Editor>,
+    /// The samples as they were opened, and the VAG file that holds them.
+    original: Option<(Samples, Option<Vag>)>,
+    clip: Option<Clip>,
     output: Box<dyn Output>,
     preview: Option<Preview>,
     /// How many previews were started.
@@ -100,6 +110,11 @@ impl Model {
             status: (Level::Info, "Open a WAV or VAG file".into()),
             confirm: None,
             export_errors: Vec::new(),
+            silence: 1000,
+            opened: 0,
+            editor: None,
+            original: None,
+            clip: None,
             output,
             preview: None,
             runs: 0,
@@ -137,6 +152,14 @@ impl Model {
         let (start, end) = range.unwrap_or((0, last_loop_end(sound.len())));
         (self.loop_start, self.loop_end) = (start.to_string(), end.to_string());
         self.selection = 0..0;
+        self.opened += 1;
+        self.original = Some((sound.channels.clone(), sound.vag.clone()));
+        self.editor = Some(Editor::new(State {
+            channels: sound.channels.clone(),
+            rate: sound.rate,
+            loop_range: range.map(|(start, end)| start as usize..end as usize),
+            selection: 0..0,
+        }));
         self.status = (Level::Good, format!("Opened {}", path.display()));
         self.sound = Some(sound);
     }
@@ -160,6 +183,176 @@ impl Model {
         match edge {
             LoopEdge::Start => self.loop_start = to.min(end - BLOCK).to_string(),
             LoopEdge::End => self.loop_end = to.clamp(start + BLOCK, last).to_string(),
+        }
+    }
+
+    /// The loop for an edit.  It need not be on whole blocks: an edit before it
+    /// can have moved it, and the user corrects that before the export.
+    fn typed_loop(&self) -> Result<Option<Range<usize>>, String> {
+        if !self.loop_on {
+            return Ok(None);
+        }
+        let len = self.sound.as_ref().map_or(0, Sound::len);
+        let read = |text: &str| text.trim().parse::<usize>().ok();
+        match (read(&self.loop_start), read(&self.loop_end)) {
+            (Some(start), Some(end)) if start < end && end <= len => Ok(Some(start..end)),
+            _ => Err("correct the loop first, or switch it off".into()),
+        }
+    }
+
+    /// Make a change to the samples.  `act` gives what the status says.
+    fn edit(&mut self, act: impl FnOnce(&mut Editor) -> Result<(String, LoopChange), EditError>) {
+        if self.is_exporting() {
+            return self.fail("still exporting; change the sound when that is done".into());
+        }
+        let range = match self.typed_loop() {
+            Ok(range) => range,
+            Err(e) => return self.fail(e),
+        };
+        let Some(editor) = &mut self.editor else { return };
+        editor.select(self.selection.clone());
+        editor.set_loop(range);
+        match act(editor) {
+            Ok((done, change)) => {
+                self.take_state();
+                let end = match change {
+                    LoopChange::Kept => "",
+                    LoopChange::Changed => ". The loop has changed with it",
+                    LoopChange::Removed => ". Nothing of the loop is left, so it is off",
+                };
+                self.status = (Level::Good, format!("{done}{end}"));
+            }
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    /// Show the state of the editor.
+    fn take_state(&mut self) {
+        let (Some(editor), Some(sound)) = (&self.editor, &mut self.sound) else { return };
+        let state = editor.state().clone();
+        // The samples of the opened file are those of its VAG blocks; all others
+        // must be encoded.
+        sound.vag = self.original.as_ref().filter(|(old, _)| Arc::ptr_eq(old, &state.channels)).and_then(|(_, vag)| vag.clone());
+        sound.channels = state.channels;
+        sound.rate = state.rate;
+        self.selection = state.selection;
+        self.loop_on = state.loop_range.is_some();
+        let range = state.loop_range.unwrap_or(0..last_loop_end(sound.len()) as usize);
+        (self.loop_start, self.loop_end) = (range.start.to_string(), range.end.to_string());
+        // They belong to the old samples.
+        self.preview = None;
+        self.job = None;
+        self.encoded = None;
+    }
+
+    /// Whether the samples differ from the opened file.
+    pub fn is_edited(&self) -> bool {
+        match (&self.sound, &self.original) {
+            (Some(sound), Some((old, _))) => !Arc::ptr_eq(&sound.channels, old),
+            _ => false,
+        }
+    }
+
+    /// Whether the opened file is a VAG, also when its samples were edited since.
+    pub fn from_vag(&self) -> bool {
+        self.original.as_ref().is_some_and(|(_, vag)| vag.is_some())
+    }
+
+    pub fn has_clip(&self) -> bool {
+        self.clip.is_some()
+    }
+
+    /// Gives whether something was copied.
+    pub fn copy(&mut self) -> bool {
+        let Some(editor) = &mut self.editor else { return false };
+        editor.select(self.selection.clone());
+        match editor.copy() {
+            Ok(clip) => {
+                self.status = (Level::Good, format!("Copied {} samples", clip.channels[0].len()));
+                self.clip = Some(clip);
+                true
+            }
+            Err(e) => {
+                self.fail(e.to_string());
+                false
+            }
+        }
+    }
+
+    /// Gives whether something was cut.
+    pub fn cut(&mut self) -> bool {
+        let mut cut = None;
+        self.edit(|editor| {
+            let (clip, change) = editor.cut()?;
+            let done = format!("Cut {} samples", clip.channels[0].len());
+            cut = Some(clip);
+            Ok((done, change))
+        });
+        let done = cut.is_some();
+        if done {
+            self.clip = cut;
+        }
+        done
+    }
+
+    pub fn paste(&mut self) {
+        let Some(clip) = self.clip.take() else { return self.fail("nothing was copied yet".into()) };
+        self.edit(|editor| Ok((format!("Pasted {} samples", clip.channels[0].len()), editor.paste(&clip)?)));
+        self.clip = Some(clip);
+    }
+
+    pub fn delete(&mut self) {
+        let count = self.selection.len();
+        self.edit(|editor| Ok((format!("Deleted {count} samples"), editor.delete()?)));
+    }
+
+    /// Keep only the selection.
+    pub fn trim(&mut self) {
+        let count = self.selection.len();
+        if count > 0 && self.sound.as_ref().is_some_and(|sound| self.selection == (0..sound.len())) {
+            // No edit: a VAG stays the file it is, and what plays goes on.
+            self.status = (Level::Info, "The whole sound is selected, nothing to trim".into());
+            return;
+        }
+        self.edit(|editor| Ok((format!("Kept {count} samples"), editor.trim()?)));
+    }
+
+    pub fn insert_silence(&mut self) {
+        let count = self.silence;
+        self.edit(|editor| Ok((format!("Inserted {count} samples of silence"), editor.insert_silence(count)?)));
+    }
+
+    /// The step that [`Model::undo`] takes back.
+    pub fn undo_name(&self) -> Option<&'static str> {
+        self.editor.as_ref()?.undo_name()
+    }
+
+    pub fn redo_name(&self) -> Option<&'static str> {
+        self.editor.as_ref()?.redo_name()
+    }
+
+    pub fn undo(&mut self) {
+        self.go("Undone", Editor::undo);
+    }
+
+    pub fn redo(&mut self) {
+        self.go("Done again", Editor::redo);
+    }
+
+    fn go(&mut self, what: &str, step: fn(&mut Editor) -> Option<&'static str>) {
+        if self.is_exporting() {
+            return self.fail("still exporting; change the sound when that is done".into());
+        }
+        let range = self.typed_loop();
+        let Some(editor) = &mut self.editor else { return };
+        // The way back must lead to what the user sees now.
+        editor.select(self.selection.clone());
+        if let Ok(range) = range {
+            editor.set_loop(range);
+        }
+        if let Some(name) = step(editor) {
+            self.take_state();
+            self.status = (Level::Info, format!("{what}: {name}"));
         }
     }
 
