@@ -498,7 +498,8 @@ fn the_edit_keys_and_buttons_work() {
     w.key(Key::Z, Modifiers::COMMAND);
     assert_eq!(len(&w), 2610, "before the paste");
     w.key(Key::Z, shift);
-    assert_eq!(len(&w), 2810);
+    // One more undo would give the same length.
+    assert_eq!((len(&w), w.app.model.undo_name()), (2810, Some("Paste")));
     w.key(Key::Y, Modifiers::COMMAND);
     assert_eq!(len(&w), 2610);
     w.app.model.selection = 0..500;
