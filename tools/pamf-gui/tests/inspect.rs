@@ -268,10 +268,25 @@ fn the_size_is_the_one_that_is_shown() {
     let video = pamf_gui::create::Video { data: stream, facts };
     assert_eq!(video.size().into_iter().map(|f| (f.label, f.value, f.known)).collect::<Vec<_>>(), want);
     // A header that does not fit the stream: the unit of its numbers is not known.
-    let mut other = data;
-    other[0x88 + 35] = 5;
-    let want = [("Coded size", "1920 x 1088".into(), true), ("Frame crop", "left 0, right 0, top 0, bottom 5".into(), false)];
-    assert_eq!(size(other), want);
+    for (bottom, text) in [(5, "left 0, right 0, top 0, bottom 5"), (0, "left 0, right 0, top 0, bottom 0")] {
+        let mut other = data.clone();
+        other[0x88 + 35] = bottom;
+        assert_eq!(size(other), [("Coded size", "1920 x 1088".into(), true), ("Frame crop", text.into(), false)]);
+    }
+    // The same without a cut: another coded size, and a stream that cannot be read.
+    let plain = create_pamf(&Video::default().stream(&pictures(2, 3, false, |_| 100)), None, &CreateOptions::default()).unwrap();
+    assert_eq!(size(plain.clone()), [("Size", "640 x 480".into(), true)]);
+    let raw = |width: &str| [("Coded size", format!("{width} x 480"), true), ("Frame crop", "left 0, right 0, top 0, bottom 0".into(), false)];
+    let mut wider = plain.clone();
+    wider[0x88 + 25] += 1;
+    assert_eq!(size(wider), raw("656"));
+    let mut unreadable = plain;
+    let sets: Vec<usize> = (2048..unreadable.len() - 4).filter(|&at| unreadable[at..at + 4] == [0, 0, 1, 0x67]).collect();
+    assert!(!sets.is_empty());
+    for at in sets {
+        unreadable[at + 4] = 66;
+    }
+    assert_eq!(size(unreadable), raw("640"));
     let all = pamf_gui::inspect::size_facts((64, 48), [2, 4, 6, 8]);
     assert_eq!((&*all[0].value, &*all[1].value), ("58 x 34", "64 x 48, cut off: 2 left, 4 right, 6 above, 8 below"));
 }

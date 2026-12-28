@@ -130,13 +130,11 @@ pub fn size_facts(coded: (u32, u32), cut: [u32; 4]) -> Vec<Fact> {
 }
 
 /// The size of an H.264 stream.  The header has the cut as numbers without a unit;
-/// the stream itself says how many pixels they are.
+/// the stream itself says how many pixels they are.  Without its word, a cut of 0
+/// is not known to be right either.
 fn avc_size(a: &AvcParams, data: &[u8]) -> Vec<Fact> {
     let coded = (a.width, a.height);
     let (left, right, top, bottom) = a.frame_crop;
-    if a.frame_crop == (0, 0, 0, 0) {
-        return size_facts(coded, [0; 4]);
-    }
     let same = |cut: &[u32; 4]| *cut == [left, right, top, bottom].map(|n| 2 * u32::from(n));
     match video_facts(data).ok().filter(|v| v.coded_size == coded && same(&v.cut_off)) {
         Some(v) => size_facts(coded, v.cut_off),
