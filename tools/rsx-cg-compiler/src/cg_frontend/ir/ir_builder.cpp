@@ -1520,6 +1520,7 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
             {
                 global.semanticName = varDecl->semantic.name;
                 global.rawSemanticName = varDecl->semantic.rawName;
+                global.bracketText = varDecl->semantic.bracket;
                 global.semanticIndex = varDecl->semantic.index;
             }
 
@@ -2392,6 +2393,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
         {
             irParam.semanticName    = param->semantic.name;
             irParam.rawSemanticName = param->semantic.rawName;
+            irParam.bracketText     = param->semantic.bracket;
             irParam.semanticIndex   = param->semantic.index;
             irParam.inferredSemantic = param->semantic.inferred;
         }
@@ -2909,6 +2911,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 inst->addOperand(merged);
                 inst->semanticName    = sem.name;
                 inst->rawSemanticName = sem.rawName;
+                inst->bracketText     = sem.bracket;
                 inst->semanticIndex   = sem.index;
                 currentBlock_->addInstruction(std::move(inst));
                 emitReturn(merged);
@@ -6806,6 +6809,7 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
             inst->addOperand(retValue);
             inst->semanticName    = sem.name;
             inst->rawSemanticName = sem.rawName;
+            inst->bracketText     = sem.bracket;
             inst->semanticIndex   = sem.index;
             currentBlock_->addInstruction(std::move(inst));
         }
@@ -7073,6 +7077,7 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                     inst->addOperand(fieldValue);
                     inst->semanticName    = sem.name;
                     inst->rawSemanticName = sem.rawName;
+                    inst->bracketText     = sem.bracket;
                     inst->inferredSemantic = sem.inferred;
                     inst->semanticIndex   = sem.index;
                     inst->fieldName       = fieldPath;
@@ -12291,6 +12296,7 @@ bool IRBuilder::emitInputMemberLoad(const ParamDecl* param, const std::string& m
         auto inst = std::make_unique<IRInstruction>(IROp::LoadAttribute, valueId, fieldType);
         inst->semanticName     = field.semantic.name;
         inst->rawSemanticName  = field.semantic.rawName;
+        inst->bracketText      = field.semantic.bracket;
         inst->inferredSemantic = field.semantic.inferred;
         inst->semanticIndex    = field.semantic.isEmpty()
             ? static_cast<int>(fieldIdx)
@@ -15690,6 +15696,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
                 inst->addOperand(value);
                 inst->semanticName    = defaultedOut ? "COLOR" : param->semantic.name;
                 inst->rawSemanticName = defaultedOut ? "COLOR" : param->semantic.rawName;
+                inst->bracketText     = defaultedOut ? "" : param->semantic.bracket;
                 inst->semanticIndex   = defaultedOut ? 0 : param->semantic.index;
                 inst->inferredSemantic = param->semantic.inferred;
                 currentBlock_->addInstruction(std::move(inst));
@@ -15933,6 +15940,8 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
                         defaultedOut ? std::string("COLOR") : param->semantic.name;
                     const std::string outSemRaw =
                         defaultedOut ? std::string("COLOR") : param->semantic.rawName;
+                    const std::string outSemBracket =
+                        defaultedOut ? std::string() : param->semantic.bracket;
                     const int outSemIndex =
                         defaultedOut ? 0 : param->semantic.index;
                     if ((param->storage == StorageQualifier::Out ||
@@ -15972,6 +15981,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
                         inst->addOperand(currentVec);
                         inst->semanticName    = outSemName;
                         inst->rawSemanticName = outSemRaw;
+                        inst->bracketText     = outSemBracket;
                         inst->semanticIndex   = outSemIndex;
                         inst->inferredSemantic = param->semantic.inferred;
                         currentBlock_->addInstruction(std::move(inst));
@@ -18442,6 +18452,7 @@ void IRBuilder::emitStructOutputs(ExprNode* structExpr, const std::vector<Struct
             inst->addOperand(fieldValue);
             inst->semanticName    = field.semantic.name;
             inst->rawSemanticName = field.semantic.rawName;
+            inst->bracketText     = field.semantic.bracket;
             inst->inferredSemantic = field.semantic.inferred;
             inst->semanticIndex   = field.semantic.index;
             inst->fieldName       = field.name;

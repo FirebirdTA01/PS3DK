@@ -3201,6 +3201,8 @@ jobs:
         run: bash tests/shader-compiler/large-integer-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Bit operators and their assignments on known whole numbers
         run: bash tests/shader-compiler/bit-assignment-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Names with brackets on samplers and uniforms, against the measured table
+        run: bash tests/shader-compiler/bracket-names-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Struct definitions where a type stands
         run: bash tests/shader-compiler/struct-definition-place-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Compact containers list arrays and structs as trees
