@@ -113,19 +113,31 @@ impl App {
 
     fn input(&mut self, ctx: &egui::Context) {
         // Before anything else: the window also closes while a question is open.
-        if ctx.input(|i| i.viewport().close_requested()) && !self.may_close && self.model.unsaved().is_some() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.ask = Some(Ask::Close);
+        if ctx.input(|i| i.viewport().close_requested()) && !self.may_close {
+            let lost = self.model.unsaved().is_some();
+            if lost {
+                self.ask = Some(Ask::Close);
+            }
+            if lost || self.model.confirm.is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
         }
         if self.model.confirm.is_some() || self.ask.is_some() {
             return;
         }
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone())) {
             self.open(path);
+            // The question is about the sound as it is now; no key may change it.
+            if self.ask.is_some() {
+                return;
+            }
         }
         use egui::{Key, KeyboardShortcut, Modifiers};
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O))) {
             self.open_dialog();
+            if self.ask.is_some() {
+                return;
+            }
         }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::S))) {
             self.model.export();

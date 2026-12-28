@@ -645,6 +645,80 @@ fn unsaved_names_what_would_be_lost() {
 }
 
 #[test]
+fn samples_behind_the_loop_end_are_not_exported() {
+    let dir = tempfile::tempdir().unwrap();
+    let export = |model: &mut Model| {
+        model.export();
+        model.answer(true);
+        wait(model);
+        assert!(model.status.1.starts_with("Wrote"), "{}", model.status.1);
+    };
+    let edited = |loop_on: bool| {
+        let bytes = write_wav(&tone(2800, 0.11), 1, 22_050).unwrap();
+        let mut model = open(dir.path(), "a.wav", &bytes, NoDevice);
+        (model.loop_on, model.loop_start, model.loop_end) = (loop_on, "28".into(), "2800".into());
+        model.selection = 0..28;
+        assert!(model.copy());
+        model.selection = 2800..2800;
+        model.paste();
+        model
+    };
+    let behind = Some("the sound behind the loop end, which was not exported");
+    let mut model = edited(true);
+    export(&mut model);
+    assert_eq!(vag_info(&fs::read(dir.path().join("a.vag")).unwrap()).unwrap().samples, 2800);
+    assert_eq!(model.unsaved(), behind);
+    model.loop_end = "1400".into();
+    assert_eq!(model.unsaved(), Some("the loop, and the sound behind the exported loop end"));
+    model.loop_end = "2800".into();
+    // Without them, everything is in the file.
+    model.undo();
+    assert_eq!(model.unsaved(), None);
+    model.redo();
+    assert_eq!(model.unsaved(), behind);
+    // The same after an edit in front, where the samples are not those of the file.
+    model.undo();
+    model.selection = 100..156;
+    model.delete();
+    model.selection = 2744..2744;
+    model.paste();
+    export(&mut model);
+    assert_eq!((model.loop_end.as_str(), model.unsaved()), ("2744", behind));
+    model.undo();
+    assert!(model.is_edited());
+    assert_eq!(model.unsaved(), None);
+    // Without a loop all samples are written.
+    let mut model = edited(false);
+    export(&mut model);
+    assert_eq!(model.unsaved(), None);
+    // More than that is an edit, also when the file holds how it begins.
+    model.selection = 2828..2828;
+    model.paste();
+    assert_eq!(model.sound.as_ref().unwrap().len(), 2856);
+    model.selection = 2828..2856;
+    model.delete();
+    export(&mut model);
+    model.undo();
+    assert_eq!(model.unsaved(), Some("the edits"));
+}
+
+#[test]
+fn an_end_that_the_opened_file_has_is_not_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = looped(dir.path(), "280", "1400");
+    model.selection = 0..28;
+    model.delete();
+    model.export();
+    wait(&mut model);
+    assert!(model.status.1.starts_with("Wrote") && model.loop_end == "1372", "{}", model.status.1);
+    assert_eq!(model.unsaved(), None);
+    // One sample of the end is changed: now it is in no file.
+    model.selection = 2000..2001;
+    model.delete();
+    assert_eq!(model.unsaved(), Some("the sound behind the loop end, which was not exported"));
+}
+
+#[test]
 fn an_export_that_writes_nothing_saves_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);

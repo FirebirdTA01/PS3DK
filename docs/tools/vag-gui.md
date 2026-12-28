@@ -37,8 +37,10 @@ is in the status bar and the open sound stays.
 
 Before another file is opened or the window closes, `vag-gui` asks when changes would
 be lost, and names them: the edits, the loop, or both.  It asks when the samples or a
-loop that you have set are neither those of the opened file nor those of the last
-export.  It does not ask for a changed name, or for a loop that has only moved with an edit.
+loop that you have set are neither in the opened file nor in the last export.  A
+VAG with a loop ends at the loop end: new sound behind it is not in the export, and
+the question says so.  It does not ask for a changed name, or for a loop that has
+only moved with an edit.
 
 ## Look at the waveform and select
 

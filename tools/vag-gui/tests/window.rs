@@ -735,3 +735,47 @@ fn the_question_goes_away_when_the_export_ends() {
     w.wait();
     assert!(!w.sees("Close the window?") && !w.commands.contains(&ViewportCommand::Close), "the window stays");
 }
+
+#[test]
+fn closing_names_the_sound_behind_the_loop_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    // The switch is left of its label.
+    w.click(w.at("The sound repeats") - egui::vec2(75.0, 0.0));
+    w.app.model.selection = 0..28;
+    w.frame(vec![Event::Copy]);
+    w.key(Key::End, Modifiers::NONE);
+    w.frame(vec![Event::Paste("anything".into())]);
+    w.press("Export");
+    w.wait();
+    assert!(w.sees("The 38 samples behind the end are not written.") && w.sees("Wrote"));
+    assert!(!w.close() && w.sees("the sound behind the loop end, which was not exported"));
+}
+
+#[test]
+fn a_clean_window_does_not_close_behind_the_replace_question() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("bell_L.vag"), b"old").unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    w.press("Export");
+    assert!(!w.close(), "the window closes behind the question");
+    assert!(w.sees("Replace this file?") && !w.sees("Close the window?"));
+    w.press("Cancel");
+    assert!(w.close(), "nothing is lost");
+}
+
+#[test]
+fn a_key_with_a_drop_does_not_change_the_sound_behind_the_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    let other = dir.path().join("other.wav");
+    fs::write(&other, write_wav(&[500; 300], 1, 22_050).unwrap()).unwrap();
+    w.app.model.selection = 100..300;
+    w.key(Key::Delete, Modifiers::NONE);
+    let undo = Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+    w.frame_with(vec![undo], vec![egui::DroppedFile { path: Some(other), ..Default::default() }]);
+    w.frame(vec![]);
+    assert!(w.app.model.is_edited() && w.sees("Open another sound?"));
+    w.press("Discard and open");
+    assert_eq!(w.app.model.sound.as_ref().unwrap().len(), 300);
+}
