@@ -161,7 +161,8 @@ The version stamped into builds is generated from the most recent
   `unsigned int` gives the same number.
 - **`rsx-cg-compiler`: constants of the `short` and `char` types are cut to 16 and 8 bits.**
   `short k = 70000;` is 4464 and `(unsigned char)300` is 44, as on the established compiler; both kept
-  the whole number.  Struct initializers accept members of these types.
+  the whole number.  `+ - * / %`, minus and `~` keep the type: `(unsigned char)200 + (unsigned char)100`
+  is 44, and `-(unsigned short)5` is 65531.  Struct initializers accept members of these types.
 - **`rsx-cg-compiler`: struct definitions wherever a type can stand.**  `static struct V { .. } g;`,
   `struct { .. } g;`, a struct inside a function or inside another struct, and one for a parameter or a
   function result were refused.  A tag from a block or a struct is known only there.

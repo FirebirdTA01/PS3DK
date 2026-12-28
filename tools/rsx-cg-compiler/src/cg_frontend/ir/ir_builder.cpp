@@ -1047,7 +1047,14 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
         if (!evaluateConstValueImpl(t->thenExpr.get(), a, as, module, context)) return false;
         if (!evaluateConstValueImpl(t->elseExpr.get(), c, bs, module, context)) return false;
         if (a.empty() || c.empty() || !combineShapes(as, bs, shape)) return false;
-        const BaseType common = commonBaseType(a[0], c[0]);
+        // An unsigned short or char is an int next to an int, and two arms of one
+        // small type keep it: (true ? -8 : (unsigned short)0) / 2 is -4.
+        const auto small = [](const ExprNode* x) { return x->resolvedType && isSmallInteger(x->resolvedType->baseType); };
+        const auto promoted = [&](const ExprNode* arm, const ConstEvalScalar& number) {
+            return small(arm) ? ConstEvalScalar::fromInt(number.asInt64()) : number;
+        };
+        const BaseType common = small(e) ? e->resolvedType->baseType
+            : commonBaseType(promoted(t->thenExpr.get(), a[0]), promoted(t->elseExpr.get(), c[0]));
         const ConstLanes& chosen = cond[0].isTruthy() ? a : c;
         const size_t n = static_cast<size_t>(shape.laneCount());
         for (size_t i = 0; i < n; ++i)
@@ -8833,7 +8840,17 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
         op == IROp::CmpGt || op == IROp::CmpGe)
     {
         const auto element = [](const IRTypeInfo& t) { return t.isVector() ? t.elementType : t.baseType; };
-        const IRType l = element(getExprType(expr->left.get())), r = element(getExprType(expr->right.get()));
+        IRType l = element(getExprType(expr->left.get())), r = element(getExprType(expr->right.get()));
+        // An unsigned short or char is compared as an int: -8 < (unsigned short)1.
+        const auto promote = [&](const ExprNode* side, IRType& type, IRValueID& value) {
+            if (!side->resolvedType || !isSmallInteger(side->resolvedType->baseType)) return;
+            type = IRType::Int32;
+            const auto* number = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value));
+            if (number && std::holds_alternative<uint32_t>(number->value))
+                value = createConstant(static_cast<int32_t>(std::get<uint32_t>(number->value)));
+        };
+        promote(expr->left.get(), l, leftValue);
+        promote(expr->right.get(), r, rightValue);
         // Two constants are compared here, as whole numbers: 4294967295 and
         // 4294967294 are the same float.
         if (const IRValueID known = compareIntegerConstants(op, resultType, l, r, leftValue, rightValue);
@@ -8853,9 +8870,15 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
         if (const IRValueID folded = foldBitOperation(op, expr->resolvedType.get(), expr, leftValue, rightValue);
             folded != InvalidIRValue)
             return folded;
+    // Two shorts give a short: (short)16384 + (short)16384 is -32768.
+    const auto cutSmall = [&](IRValueID number) {
+        const bool arithmetic = op == IROp::Add || op == IROp::Sub || op == IROp::Mul || op == IROp::Div || op == IROp::Mod;
+        return arithmetic && expr->resolvedType && isSmallInteger(expr->resolvedType->baseType)
+            ? smallIntegerConstant(expr->resolvedType.get(), number, false) : number;
+    };
     if (const IRValueID folded = foldIntegerNumbers(op, resultType, leftValue, rightValue);
         folded != InvalidIRValue)
-        return folded;
+        return cutSmall(folded);
     if ((resultType.isVector() ? resultType.elementType : resultType.baseType) == IRType::UInt32)
     {
         // k / -1 divides by 4294967295.  k + -1 stays k - 1, which is what
@@ -8889,7 +8912,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
     if (IRValueID folded = tryFoldBinaryOp(op, resultType, leftValue, rightValue);
         folded != InvalidIRValue)
     {
-        return folded;
+        return cutSmall(folded);
     }
 
     return emitBinaryOp(op, resultType, leftValue, rightValue, expr->loc);
@@ -8985,6 +9008,9 @@ IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
     if (folded == InvalidIRValue) folded = tryFoldUnaryOp(op, resultType, operandValue);
     if (folded != InvalidIRValue)
     {
+        // -(unsigned short)5 stays one: 65531.
+        if (op != IROp::LogicalNot && expr->resolvedType && isSmallInteger(expr->resolvedType->baseType))
+            return smallIntegerConstant(expr->resolvedType.get(), folded, false);
         return op == IROp::Neg ? foldNarrowConstantConversion(expr->resolvedType.get(), folded) : folded;
     }
 
