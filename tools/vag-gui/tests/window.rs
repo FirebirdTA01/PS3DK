@@ -560,3 +560,24 @@ fn an_edit_keeps_the_view() {
     w.key(Key::Z, Modifiers::COMMAND);
     assert_eq!(w.app.shown(), Some(0.0..2810.0));
 }
+
+#[test]
+fn an_edit_ends_a_drag() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    let wave = w.wave;
+    let pos = |sample: f32| egui::pos2(wave.left() + sample / 2810.0 * wave.width(), wave.center().y);
+    let button = |pressed| Event::PointerButton { pos: pos(1000.0), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    w.frame(vec![Event::PointerMoved(pos(2700.0))]);
+    w.frame(vec![Event::PointerButton { pos: pos(2700.0), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+    w.frame(vec![Event::PointerMoved(pos(1000.0))]);
+    let selected = w.app.model.selection.clone();
+    assert!(selected.len() > 1600, "{selected:?}");
+    // The button is still down.
+    w.key(Key::Delete, Modifiers::NONE);
+    w.frame(vec![Event::PointerMoved(pos(900.0))]);
+    assert_eq!(w.app.model.sound.as_ref().unwrap().len(), 2810 - selected.len());
+    assert_eq!(w.app.model.selection, selected.start..selected.start, "not from a place that is gone");
+    w.frame(vec![button(false)]);
+    assert_eq!(w.app.model.selection, selected.start..selected.start);
+}

@@ -127,11 +127,13 @@ impl WaveView {
     }
 
     /// The sound has another length now.  The view keeps its place and its zoom,
-    /// and one that showed everything still does.
+    /// and one that showed everything still does.  A drag ends, because the place
+    /// where it began belongs to the old samples.
     pub fn resize(&mut self, len: usize) {
         let all = self.visible >= self.len.max(1) as f64;
         self.len = len;
         self.played = None;
+        self.drag = None;
         self.set(self.start, if all { f64::INFINITY } else { self.visible });
     }
 

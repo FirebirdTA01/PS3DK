@@ -1,7 +1,7 @@
 # vag-gui
 
-`vag-gui` makes VAG sounds in a window: open a WAV file, set a loop, hear the
-encoded result, and export it.  It uses the encoder and decoder of
+`vag-gui` makes VAG sounds in a window: open a WAV file, cut it to size, set a
+loop, hear the encoded result, and export it.  It uses the encoder and decoder of
 [`vagconv`](vagconv.md), so both write the same files.  The format, the loop
 rules and the quality are described there.
 
@@ -29,11 +29,14 @@ it is, not the name:
 
 - **WAV**: PCM 16-bit, one or two channels.  It is encoded to VAG.
 - **VAG**: played, and exported as a WAV file.  It is not encoded again, so its
-  loop and name can be read but not changed.
+  loop and name can be read but not changed, until you [edit](#edit) its samples.
 
 The first card shows the channels, the sample rate, the length and the waveform
 of each channel.  When a file cannot be opened, the message
 is in the status bar and the open sound stays.
+
+Opening another file drops the edits of the one before it, without a question.
+Export first.
 
 ## Look at the waveform and select
 
@@ -52,7 +55,46 @@ seconds, and close up the numbers of the samples.  A selection from 100 to 200
 holds samples 100 to 199.  The line below the waveform names the sample under the
 pointer and its value.  Taller and flatter change only the picture.
 
-The waveform cannot be edited yet.
+## Edit
+
+| To | Do |
+|---|---|
+| Cut, copy | **Cut** or Ctrl+X, **Copy** or Ctrl+C |
+| Paste | **Paste** or Ctrl+V: in the place of the selection, or at the cursor |
+| Delete the selection | **Delete**, Del or Backspace |
+| Keep only the selection | **Trim** or Ctrl+T |
+| Put in silence | **Insert silence**, with the number of samples beside it: in the place of the selection, or at the cursor |
+| Undo, redo | **Undo** or Ctrl+Z, **Redo** or Ctrl+Y or Ctrl+Shift+Z |
+
+An edit changes all channels.  What was put in is selected afterwards.  At least
+one sample must stay.  While a text or number field has the focus, the keys work
+in that field and not on the sound.
+
+The opened file is never changed; **(edited)** behind its name says that the sound
+differs from it.  **Export** writes the edited sound.
+
+Copied samples stay when another file is opened, so they can be pasted there.  The
+sample rates must be the same, because the samples would play at another pitch;
+nothing is converted.  Mono samples go to both sides of a stereo sound, and stereo
+samples become the middle of both sides in a mono sound.  Other programs get only a
+short text from the clipboard, not the sound, and sound from them cannot be pasted.
+
+Undo also brings back the loop and the selection from before the step.  Setting a
+loop or a selection is no step of its own.  Up to 512 MB of old samples are kept;
+then the oldest steps are forgotten, but the last one can always be undone.
+
+The loop moves with its samples.  What is pasted exactly at one of its ends is
+outside of it.  The status bar says when samples inside the loop have changed, or
+when nothing of it is left and it was switched off.  After an edit the ends are often
+no multiples of 28 any more.  They are not rounded: the fields show the valid values
+as below, and until you choose one the waveform shows no loop and the export is
+off.  Further edits are possible meanwhile.  Only a loop that makes no sense, such as
+an end before the start, must be corrected or switched off before the next edit.
+
+An edited VAG is encoded again from its decoded samples, which costs some quality.
+Its loop and name can then be changed, and the export writes a VAG.  The file name must
+be another one, because the opened file is never written.  Undo back to the
+opened samples gives the file as it was.
 
 ## Set a loop
 
@@ -71,7 +113,7 @@ at least one block stays between them.
 |---|---|
 | Play selection | The selected samples as they are, once |
 | Play from cursor | The same from the cursor to the end, when nothing is selected |
-| Play source | The WAV file as it is |
+| Play source | The sound as it is, with your edits; not for an unedited VAG |
 | Play encoded | The encoded sound from its start, on through the loop until **Stop** |
 | Play loop join | The same, from one second before the loop end |
 
@@ -88,7 +130,8 @@ This is a preview in software.  What the PS3's sound hardware does at the jump w
 not measured.  The sound is also converted to the rate of the PC's sound device.
 
 Without a sound device the buttons give a message; everything else works.  An edit
-does not change a preview that is already playing; press the button again.
+of the samples stops the preview.  A new loop does not change a preview that is
+already playing; press the button again.
 
 ## Export
 
@@ -96,7 +139,7 @@ does not change a preview that is already playing; press the button again.
 
 - a mono WAV gives `NAME.vag`;
 - a stereo WAV gives `NAME_L.vag` and `NAME_R.vag`, with the same loop and name;
-- a VAG gives `NAME.wav`, one pass of the sound.
+- a VAG gives `NAME.wav`, one pass of the sound; an edited one gives `NAME.vag`.
 
 **Name in the file** is the name in the VAG header, up to 16 bytes.  A longer one is
 refused, not cut.

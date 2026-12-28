@@ -437,10 +437,11 @@ fn undo_goes_back_to_what_the_user_saw() {
         assert_eq!(model.status.0, Level::Good, "{}", model.status.1);
         assert!(model.is_edited());
     }
+    // What is set after the last step comes back with the redo.
+    model.loop_end = (model.loop_start.parse::<usize>().unwrap() + 28).to_string();
+    model.selection = 3..9;
     let last = seen(&model);
-    let mut after = Vec::new();
     for old in before.iter().rev() {
-        after.push(seen(&model));
         model.undo();
         assert_eq!(seen(&model), *old, "{}", model.status.1);
     }
