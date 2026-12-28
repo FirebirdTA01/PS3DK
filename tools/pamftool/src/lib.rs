@@ -1075,11 +1075,12 @@ pub enum MuxError {
 /// and the inputs must carry the same number of PES packets per stream and the
 /// same ES byte count per PES.  Same length alone cannot guarantee compatible
 /// media.
-pub fn mux_pamf(template: &[u8], inputs: &[Vec<u8>]) -> Result<Vec<u8>, MuxError> {
+pub fn mux_pamf(template: &[u8], inputs: &[impl AsRef<[u8]>]) -> Result<Vec<u8>, MuxError> {
     let file = parse_pamf(template).map_err(|e| MuxError::Parse(e))?;
     if inputs.len() != file.streams.len() {
         return Err(MuxError::StreamCountMismatch { template_streams: file.streams.len(), inputs: inputs.len() });
     }
+    let inputs: Vec<&[u8]> = inputs.iter().map(|input| input.as_ref()).collect();
     // A header-only template (no data packs) is refused: there is no schedule to
     // copy.
     if file.data.is_empty() {
@@ -1182,7 +1183,7 @@ pub fn mux_pamf(template: &[u8], inputs: &[Vec<u8>]) -> Result<Vec<u8>, MuxError
                         _ => file.streams.iter().position(|s| s.stream_id == stream_id),
                     };
                     let idx = idx.expect("the PES must belong to a stream");
-                    let input = &inputs[idx];
+                    let input = inputs[idx];
                     let cursor = cursors[idx];
                     let payload_start = off + header_len;
                     if is_bd {

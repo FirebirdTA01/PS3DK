@@ -208,6 +208,11 @@ impl Inspect {
         &self.pamf
     }
 
+    /// Whether `output` is the opened file, see [`Input::is_at`].
+    pub fn is_input(&self, output: &Path) -> bool {
+        self.pamf.is_at(output)
+    }
+
     fn changed(&mut self) {
         self.task.forget();
         self.failed = None;

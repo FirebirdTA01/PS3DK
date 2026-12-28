@@ -92,7 +92,8 @@ fn what_is_not_known_is_marked_and_not_guessed() {
 fn chosen_streams_keep_their_names() {
     let dir = tempfile::tempdir().unwrap();
     let (video, sound, data) = sample(20);
-    let (mut i, _) = opened(dir.path(), "a.pam", &data);
+    let (mut i, path) = opened(dir.path(), "a.pam", &data);
+    assert!(i.is_input(&path) && !i.is_input(&dir.path().join("stream-0.h264")));
     let out = dir.path().join("out");
     let extract = |i: &mut Inspect| {
         let named = i.outputs(&out);

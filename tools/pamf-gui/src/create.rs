@@ -129,12 +129,9 @@ impl Create {
         }
     }
 
-    /// Whether `output` is one of the input files, also under another path or, where
-    /// the system does not tell them apart, in other letters.  It must not be written.
+    /// Whether `output` is one of the input files, see [`Input::is_at`].
     pub fn is_input(&self, output: &Path) -> bool {
-        // A file that is not there yet is no input.
-        let Ok(output) = output.canonicalize() else { return false };
-        [self.video.path(), self.sound.path()].into_iter().flatten().any(|input| input.canonicalize().is_ok_and(|input| input == output))
+        self.video.is_at(output) || self.sound.is_at(output)
     }
 
     /// What is wrong with the inputs and settings, each at its place.  A file that is

@@ -48,6 +48,14 @@ impl<T: Send + Sync + 'static> Input<T> {
         self.task.is_running()
     }
 
+    /// Whether `output` is this file, also under another path or, where the system
+    /// does not tell them apart, in other letters.  It must not be written then.
+    pub fn is_at(&self, output: &Path) -> bool {
+        // A file that is not there yet is no input.
+        let same = |input: &Path| Some(input.canonicalize().ok()? == output.canonicalize().ok()?);
+        self.path().and_then(same).unwrap_or(false)
+    }
+
     /// What was read, when the file is good.
     pub fn ready(&self) -> Option<&Arc<T>> {
         self.read.as_ref()?.as_ref().ok()
