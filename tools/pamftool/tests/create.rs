@@ -4,6 +4,7 @@
 //! demultiplexer below, which shares no code with the tool.
 
 mod h264;
+mod program;
 
 use h264::*;
 use pamftool::{check_lpcm, create_pamf, video_facts, CreateError, CreateOptions, FrameRate, MAX_ENTRY_PICTURES};
@@ -734,7 +735,7 @@ fn temp_dir(test: &str) -> std::path::PathBuf {
 
 /// Run the tool in `dir`: exit status, standard output, standard error.
 fn tool(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_pamftool")).current_dir(dir).args(args).output().unwrap();
+    let out = Command::new(program::pamftool()).current_dir(dir).args(args).output().unwrap();
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     (out.status.code().unwrap(), text(&out.stdout), text(&out.stderr))
 }

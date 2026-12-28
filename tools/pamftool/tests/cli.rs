@@ -11,6 +11,8 @@
 //!   time; the file must still be refused or parsed, never panic and never
 //!   hang, and a flipped size/offset field must be refused.
 
+mod program;
+
 use std::process::Command;
 
 /// A fresh temp folder for one test run, named with the process id so that
@@ -23,7 +25,7 @@ fn temp_dir(test: &str) -> std::path::PathBuf {
 }
 
 fn pamftool() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_pamftool"))
+    Command::new(program::pamftool())
 }
 
 fn run(args: &[&str]) -> std::process::Output {
@@ -1941,7 +1943,7 @@ fn non_utf8_path_works() {
     std::fs::write(&full, [hdr, data].concat()).unwrap();
 
     // info on the existing file succeeds.
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pamftool"))
+    let out = std::process::Command::new(program::pamftool())
         .arg("info").arg(&full).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "info on a non-UTF-8 path must succeed, stderr: {}", String::from_utf8_lossy(&out.stderr));
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -1949,7 +1951,7 @@ fn non_utf8_path_works() {
 
     // info on a missing non-UTF-8 path exits 1 with a message.
     let missing = dir.join(OsString::from_vec(b"missing\xFF.pam".to_vec()));
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pamftool"))
+    let out = std::process::Command::new(program::pamftool())
         .arg("info").arg(&missing).output().unwrap();
     assert_eq!(out.status.code(), Some(1), "info on a missing non-UTF-8 path must exit 1");
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
