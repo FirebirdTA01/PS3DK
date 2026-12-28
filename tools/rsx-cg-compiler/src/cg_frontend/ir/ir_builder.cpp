@@ -136,8 +136,10 @@ bool bindUniformMember(IRGlobal& member, const StructField& field, const Semanti
         member.explicitRegisterBank = IRGlobal{}.explicitRegisterBank;
         member.explicitRegisterIndex = IRGlobal{}.explicitRegisterIndex;
     }
-    if (member.semanticName == "TEXUNIT" || member.semanticName == "texunit") return sampler;
-    if (member.semanticName != "C" && member.semanticName != "c") return true;
+    std::string name = member.semanticName;
+    for (char& letter : name) letter = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+    if (name == "TEXUNIT") return sampler;
+    if (name != "C") return true;
     const std::string& written = member.rawSemanticName;
     const bool numbered = !member.bracketText.empty() ||
         (!written.empty() && std::isdigit(static_cast<unsigned char>(written.back())));

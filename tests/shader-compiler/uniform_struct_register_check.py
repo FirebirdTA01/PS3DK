@@ -45,6 +45,13 @@ UNITS = [
     ('struct S { sampler2D s; }; uniform S p : register(s3); '
      'float4 main(float2 v : TEXCOORD0) : COLOR { return tex2D(p.s, v); }', 3),
 ]
+# Refused here with a message; the established compiler accepts them.
+REFUSED = [
+    ('vp', S + 'uniform S p[2] : C5; float4 main(float4 v : ATTR0) : POSITION { return v + p[int(v.x)].b; }',
+     'run-time index into uniform struct array'),
+    ('fp', S + 'uniform S p : C5; uniform float4 q : C6; '
+     'float4 main(float4 v : TEXCOORD0) : COLOR { return v + p.b + q; }', 'overlapping used FP constant bindings'),
+]
 
 
 def records(blob):
@@ -69,9 +76,11 @@ def texture_units(blob):
 def main(compiler):
     lines = Path(__file__).with_name('uniform-struct-register.txt').read_text().splitlines()
     rows = [line.split(' | ') for line in lines if line and line[0] != '#']
-    if len(rows) < 262:
+    if len(rows) < 460:
         raise SystemExit(f'FAIL: only {len(rows)} rows in the table')
     with tempfile.TemporaryDirectory(prefix='ps3dk-uniform-struct-') as temp:
+        messages = {}
+
         def build(number, profile, source):
             cg, out = Path(temp, f'{number}.cg'), Path(temp, f'{number}.bin')
             cg.write_text(source + '\n')
@@ -79,6 +88,7 @@ def main(compiler):
                                capture_output=True, text=True, timeout=30)
             if p.returncode == 0 and out.exists():
                 return out.read_bytes()
+            messages[number] = p.stderr
             return 'refused' if p.returncode == 1 and 'error' in p.stderr and not out.exists() else 'crash'
 
         jobs = [(n, *row) for n, row in enumerate(rows)]
@@ -103,6 +113,10 @@ def main(compiler):
             if got != {unit}:
                 wrong += 1
                 print(f'FAIL: {source}\n  got units {got}, want {unit}')
+        for number, (profile, source, text) in enumerate(REFUSED):
+            if build(f'r{number}', profile, source) != 'refused' or text not in messages[f'r{number}']:
+                wrong += 1
+                print(f'FAIL: {source}\n  want refused: {text}')
     print(f'uniform-struct-register: {"FAIL" if wrong else "PASS"}')
     return 1 if wrong else 0
 

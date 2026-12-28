@@ -267,3 +267,201 @@ fp | struct T { sampler2D s; float4 c; }; struct S { float4 a; T i; float4 b; };
 fp | struct S { float4 a; sampler2D s; }; uniform S p[2] : register(c5); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + tex2D(p[1].s,uv.xy); } | uv:c94@-1,TEXCOORD0,10 p[0].a:cb8@-1,C5,00 p[0].s:806@-1,C5,00 p[1].a:cb8@-1,C5,00 p[1].s:807@-1,C5,11 main:ac5@-1,COLOR,10
 fp | struct S { float4 a; bool b; int c; float4 d; }; uniform S p : register(c5); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a * p.c + p.d; } | uv:c94@-1,TEXCOORD0,10 p.a:882@5,C5,11 p.b:cb8@-1,C5,00 p.c:882@7,C5,11 p.d:882@8,C5,11 main:ac5@-1,COLOR,10
 vp | struct S { float4 a; bool b; int c; float4 d; }; uniform S p : register(c5); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a * p.c + p.d; } | uv:841@-1,ATTR0,10 p.a:882@5,C5,11 p.b:cb8@-1,C5,00 p.c:882@7,C5,11 p.d:882@8,C5,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; }; uniform S p : TexUnit2; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | refused
+vp | struct S { float4 a; }; uniform S p : TexUnit2; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | refused
+fp | struct S { float4 a : C9; }; uniform S p : TexUnit2; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@9,C9,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a : C9; }; uniform S p : TexUnit2; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@9,C9,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a : FOO; }; uniform S p : TexUnit2; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,FOO,10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a : FOO; }; uniform S p : TexUnit2; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@467,FOO,10 main:8c3@-1,POSITION,10
+fp | struct S { sampler2D s; }; uniform S p : TexUnit2; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + tex2D(p.s,uv.xy); } | uv:c94@-1,TEXCOORD0,10 p.s:802@-1,TEXUNIT2,10 main:ac5@-1,COLOR,10
+vp | struct S { sampler2D s; }; uniform S p : TexUnit2; float4 main(float4 uv : ATTR0) : POSITION { return uv + tex2Dlod(p.s,float4(uv.xy,0,0)); } | uv:841@-1,ATTR0,10 p.s:802@-1,TEXUNIT2,10 main:8c3@-1,POSITION,10 internal-constant-0:882@467,,10
+fp | struct S { sampler2D s; float4 a : C9; }; uniform S p : TexUnit2; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + tex2D(p.s,uv.xy) + p.a; } | uv:c94@-1,TEXCOORD0,10 p.s:802@-1,TEXUNIT2,10 p.a:882@9,C9,11 main:ac5@-1,COLOR,10
+vp | struct S { sampler2D s; float4 a : C9; }; uniform S p : TexUnit2; float4 main(float4 uv : ATTR0) : POSITION { return uv + tex2Dlod(p.s,float4(uv.xy,0,0)) + p.a; } | uv:841@-1,ATTR0,10 p.s:802@-1,TEXUNIT2,10 p.a:882@9,C9,11 main:8c3@-1,POSITION,10 internal-constant-0:882@467,,10
+fp | struct S { float4 a; }; uniform S p : TEXUNIT2; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | refused
+vp | struct S { float4 a; }; uniform S p : TEXUNIT2; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | refused
+fp | struct S { float4 a : C9; }; uniform S p : TEXUNIT2; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@9,C9,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a : C9; }; uniform S p : TEXUNIT2; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@9,C9,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a : FOO; }; uniform S p : TEXUNIT2; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,FOO,10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a : FOO; }; uniform S p : TEXUNIT2; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@467,FOO,10 main:8c3@-1,POSITION,10
+fp | struct S { sampler2D s; float4 a : C9; }; uniform S p : TEXUNIT2; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + tex2D(p.s,uv.xy) + p.a; } | uv:c94@-1,TEXCOORD0,10 p.s:802@-1,TEXUNIT2,10 p.a:882@9,C9,11 main:ac5@-1,COLOR,10
+vp | struct S { sampler2D s; float4 a : C9; }; uniform S p : TEXUNIT2; float4 main(float4 uv : ATTR0) : POSITION { return uv + tex2Dlod(p.s,float4(uv.xy,0,0)) + p.a; } | uv:841@-1,ATTR0,10 p.s:802@-1,TEXUNIT2,10 p.a:882@9,C9,11 main:8c3@-1,POSITION,10 internal-constant-0:882@467,,10
+fp | struct S { float4 a; }; uniform S p : TexUnit[2]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | refused
+vp | struct S { float4 a; }; uniform S p : TexUnit[2]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | refused
+fp | struct S { float4 a : C9; }; uniform S p : TexUnit[2]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@9,C9,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a : C9; }; uniform S p : TexUnit[2]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@9,C9,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a : FOO; }; uniform S p : TexUnit[2]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,FOO,10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a : FOO; }; uniform S p : TexUnit[2]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@467,FOO,10 main:8c3@-1,POSITION,10
+fp | struct S { sampler2D s; }; uniform S p : TexUnit[2]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + tex2D(p.s,uv.xy); } | uv:c94@-1,TEXCOORD0,10 p.s:802@-1,TEXUNIT[2],10 main:ac5@-1,COLOR,10
+vp | struct S { sampler2D s; }; uniform S p : TexUnit[2]; float4 main(float4 uv : ATTR0) : POSITION { return uv + tex2Dlod(p.s,float4(uv.xy,0,0)); } | uv:841@-1,ATTR0,10 p.s:802@-1,TEXUNIT[2],10 main:8c3@-1,POSITION,10 internal-constant-0:882@467,,10
+fp | struct S { sampler2D s; float4 a : C9; }; uniform S p : TexUnit[2]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + tex2D(p.s,uv.xy) + p.a; } | uv:c94@-1,TEXCOORD0,10 p.s:802@-1,TEXUNIT[2],10 p.a:882@9,C9,11 main:ac5@-1,COLOR,10
+vp | struct S { sampler2D s; float4 a : C9; }; uniform S p : TexUnit[2]; float4 main(float4 uv : ATTR0) : POSITION { return uv + tex2Dlod(p.s,float4(uv.xy,0,0)) + p.a; } | uv:841@-1,ATTR0,10 p.s:802@-1,TEXUNIT[2],10 p.a:882@9,C9,11 main:8c3@-1,POSITION,10 internal-constant-0:882@467,,10
+fp | struct S { float4 a; }; uniform S p : c5; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@5,C5,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; }; uniform S p : c5; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@5,C5,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a : C9; }; uniform S p : c5; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@9,C9,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a : C9; }; uniform S p : c5; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@9,C9,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a : FOO; }; uniform S p : c5; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,FOO,10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a : FOO; }; uniform S p : c5; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@467,FOO,10 main:8c3@-1,POSITION,10
+fp | struct S { sampler2D s; }; uniform S p : c5; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + tex2D(p.s,uv.xy); } | uv:c94@-1,TEXCOORD0,10 p.s:805@-1,C5,11 main:ac5@-1,COLOR,10
+fp | struct S { sampler2D s; float4 a : C9; }; uniform S p : c5; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + tex2D(p.s,uv.xy) + p.a; } | uv:c94@-1,TEXCOORD0,10 p.s:805@-1,C5,11 p.a:882@9,C9,11 main:ac5@-1,COLOR,10
+fp | struct S { float4 a; }; uniform S p : C5; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@5,C5,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; }; uniform S p : C5; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@5,C5,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a : C9; }; uniform S p : C5; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@9,C9,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a : C9; }; uniform S p : C5; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@9,C9,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a : FOO; }; uniform S p : C5; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,FOO,10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a : FOO; }; uniform S p : C5; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@467,FOO,10 main:8c3@-1,POSITION,10
+fp | struct S { sampler2D s; float4 a : C9; }; uniform S p : C5; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + tex2D(p.s,uv.xy) + p.a; } | uv:c94@-1,TEXCOORD0,10 p.s:805@-1,C5,11 p.a:882@9,C9,11 main:ac5@-1,COLOR,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C1023; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@1023,C1023,11 p.b:cb8@-1,C1023,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C1023; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C1023; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p : C1023; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C1023; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p : C1023; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | refused
+fp | struct S { float4 a; float4x4 m; }; uniform S p : C1023; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.m[0]; } | refused
+vp | struct S { float4 a; float4x4 m; }; uniform S p : C1023; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.m[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C1023; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[0]; } | refused
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C1023; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C1023; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[1]; } | refused
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C1023; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[1]; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p[2] : C1023; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p[1].a; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p[2] : C1023; float4 main(float4 uv : ATTR0) : POSITION { return uv + p[1].a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C[1023]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[1023],10 p.b:cb8@-1,C[1023],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C[1023]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C[1023]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p : C[1023]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C[1023]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p : C[1023]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | refused
+fp | struct S { float4 a; float4x4 m; }; uniform S p : C[1023]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.m[0]; } | refused
+vp | struct S { float4 a; float4x4 m; }; uniform S p : C[1023]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.m[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C[1023]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[0]; } | refused
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C[1023]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C[1023]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[1]; } | refused
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C[1023]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[1]; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p[2] : C[1023]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p[1].a; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p[2] : C[1023]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p[1].a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C1022; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@1022,C1022,11 p.b:cb8@-1,C1022,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C1022; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C1022; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C1022,00 p.b:882@1023,C1022,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C1022; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C1022; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:882@1022,C1022,11 p.b:882@1023,C1022,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C1022; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | refused
+fp | struct S { float4 a; float4x4 m; }; uniform S p : C1022; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.m[0]; } | refused
+vp | struct S { float4 a; float4x4 m; }; uniform S p : C1022; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.m[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C1022; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C1022,00 p.b[0]:882@1023,C1022,11 p.b[1]:cb8@-1,C1022,00 p.b[2]:cb8@-1,C1022,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C1022; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C1022; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[1]; } | refused
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C1022; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[1]; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p[2] : C1022; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p[1].a; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p[2] : C1022; float4 main(float4 uv : ATTR0) : POSITION { return uv + p[1].a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C[1022]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[1022],10 p.b:cb8@-1,C[1022],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C[1022]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C[1022]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[1022],00 p.b:cb8@-1,C[1022],10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C[1022]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C[1022]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[1022],10 p.b:cb8@-1,C[1022],10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C[1022]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | refused
+fp | struct S { float4 a; float4x4 m; }; uniform S p : C[1022]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.m[0]; } | refused
+vp | struct S { float4 a; float4x4 m; }; uniform S p : C[1022]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.m[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C[1022]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[1022],00 p.b[0]:cb8@-1,C[1022],10 p.b[1]:cb8@-1,C[1022],00 p.b[2]:cb8@-1,C[1022],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C[1022]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C[1022]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[1]; } | refused
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C[1022]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[1]; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p[2] : C[1022]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p[1].a; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p[2] : C[1022]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p[1].a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C255; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@255,C255,11 p.b:cb8@-1,C255,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C255; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@255,C255,11 p.b:cb8@-1,C255,00 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C255; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C255,00 p.b:882@256,C255,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C255; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C255; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:882@255,C255,11 p.b:882@256,C255,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C255; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | refused
+fp | struct S { float4 a; float4x4 m; }; uniform S p : C255; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.m[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C255,00 p.m:cb8@-1,C255,11 p.m[0]:882@256,C255,11 p.m[1]:882@257,C255,11 p.m[2]:882@258,C255,11 p.m[3]:882@259,C255,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4x4 m; }; uniform S p : C255; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.m[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C255; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C255,00 p.b[0]:882@256,C255,11 p.b[1]:cb8@-1,C255,00 p.b[2]:cb8@-1,C255,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C255; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C255; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[1]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C255,00 p.b[0]:cb8@-1,C255,00 p.b[1]:882@257,C255,11 p.b[2]:cb8@-1,C255,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C255; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[1]; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p[2] : C255; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p[1].a; } | uv:c94@-1,TEXCOORD0,10 p[0].a:cb8@-1,C255,00 p[0].b:cb8@-1,C255,00 p[1].a:882@257,C255,11 p[1].b:cb8@-1,C255,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p[2] : C255; float4 main(float4 uv : ATTR0) : POSITION { return uv + p[1].a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C[255]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[255],10 p.b:cb8@-1,C[255],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C[255]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@255,C[255],10 p.b:cb8@-1,C[255],00 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C[255]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[255],00 p.b:cb8@-1,C[255],10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C[255]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C[255]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[255],10 p.b:cb8@-1,C[255],10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C[255]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | refused
+fp | struct S { float4 a; float4x4 m; }; uniform S p : C[255]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.m[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[255],00 p.m:cb8@-1,C[255],10 p.m[0]:cb8@-1,C[255],10 p.m[1]:cb8@-1,C[255],10 p.m[2]:cb8@-1,C[255],10 p.m[3]:cb8@-1,C[255],10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4x4 m; }; uniform S p : C[255]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.m[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C[255]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[255],00 p.b[0]:cb8@-1,C[255],10 p.b[1]:cb8@-1,C[255],00 p.b[2]:cb8@-1,C[255],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C[255]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C[255]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[1]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[255],00 p.b[0]:cb8@-1,C[255],00 p.b[1]:cb8@-1,C[255],10 p.b[2]:cb8@-1,C[255],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C[255]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[1]; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p[2] : C[255]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p[1].a; } | uv:c94@-1,TEXCOORD0,10 p[0].a:cb8@-1,C[255],00 p[0].b:cb8@-1,C[255],00 p[1].a:cb8@-1,C[255],10 p[1].b:cb8@-1,C[255],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p[2] : C[255]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p[1].a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C254; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@254,C254,11 p.b:cb8@-1,C254,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C254; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@254,C254,11 p.b:cb8@-1,C254,00 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C254; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C254,00 p.b:882@255,C254,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C254; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b; } | uv:841@-1,ATTR0,10 p.a:cb8@-1,C254,00 p.b:882@255,C254,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C254; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:882@254,C254,11 p.b:882@255,C254,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C254; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | uv:841@-1,ATTR0,10 p.a:882@254,C254,11 p.b:882@255,C254,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4x4 m; }; uniform S p : C254; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.m[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C254,00 p.m:cb8@-1,C254,11 p.m[0]:882@255,C254,11 p.m[1]:882@256,C254,11 p.m[2]:882@257,C254,11 p.m[3]:882@258,C254,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4x4 m; }; uniform S p : C254; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.m[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C254; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C254,00 p.b[0]:882@255,C254,11 p.b[1]:cb8@-1,C254,00 p.b[2]:cb8@-1,C254,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C254; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[0]; } | uv:841@-1,ATTR0,10 p.a:cb8@-1,C254,00 p.b[0]:882@255,C254,11 p.b[1]:cb8@-1,C254,00 p.b[2]:cb8@-1,C254,00 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C254; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[1]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C254,00 p.b[0]:cb8@-1,C254,00 p.b[1]:882@256,C254,11 p.b[2]:cb8@-1,C254,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C254; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[1]; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p[2] : C254; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p[1].a; } | uv:c94@-1,TEXCOORD0,10 p[0].a:cb8@-1,C254,00 p[0].b:cb8@-1,C254,00 p[1].a:882@256,C254,11 p[1].b:cb8@-1,C254,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p[2] : C254; float4 main(float4 uv : ATTR0) : POSITION { return uv + p[1].a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : C[254]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[254],10 p.b:cb8@-1,C[254],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C[254]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@254,C[254],10 p.b:cb8@-1,C[254],00 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C[254]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[254],00 p.b:cb8@-1,C[254],10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C[254]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b; } | uv:841@-1,ATTR0,10 p.a:cb8@-1,C[254],00 p.b:882@255,C[254],10 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C[254]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[254],10 p.b:cb8@-1,C[254],10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C[254]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | uv:841@-1,ATTR0,10 p.a:882@254,C[254],10 p.b:882@255,C[254],10 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4x4 m; }; uniform S p : C[254]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.m[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[254],00 p.m:cb8@-1,C[254],10 p.m[0]:cb8@-1,C[254],10 p.m[1]:cb8@-1,C[254],10 p.m[2]:cb8@-1,C[254],10 p.m[3]:cb8@-1,C[254],10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4x4 m; }; uniform S p : C[254]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.m[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C[254]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[254],00 p.b[0]:cb8@-1,C[254],10 p.b[1]:cb8@-1,C[254],00 p.b[2]:cb8@-1,C[254],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C[254]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[0]; } | uv:841@-1,ATTR0,10 p.a:cb8@-1,C[254],00 p.b[0]:882@255,C[254],10 p.b[1]:cb8@-1,C[254],00 p.b[2]:cb8@-1,C[254],00 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : C[254]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[1]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C[254],00 p.b[0]:cb8@-1,C[254],00 p.b[1]:cb8@-1,C[254],10 p.b[2]:cb8@-1,C[254],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : C[254]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[1]; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p[2] : C[254]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p[1].a; } | uv:c94@-1,TEXCOORD0,10 p[0].a:cb8@-1,C[254],00 p[0].b:cb8@-1,C[254],00 p[1].a:cb8@-1,C[254],10 p[1].b:cb8@-1,C[254],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p[2] : C[254]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p[1].a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : register(c1023); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@1023,C1023,11 p.b:cb8@-1,C1023,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : register(c1023); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : register(c1023); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p : register(c1023); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : register(c1023); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p : register(c1023); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | refused
+fp | struct S { float4 a; float4x4 m; }; uniform S p : register(c1023); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.m[0]; } | refused
+vp | struct S { float4 a; float4x4 m; }; uniform S p : register(c1023); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.m[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : register(c1023); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[0]; } | refused
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : register(c1023); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : register(c1023); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[1]; } | refused
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : register(c1023); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[1]; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p[2] : register(c1023); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p[1].a; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p[2] : register(c1023); float4 main(float4 uv : ATTR0) : POSITION { return uv + p[1].a; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : register(c255); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a; } | uv:c94@-1,TEXCOORD0,10 p.a:882@255,C255,11 p.b:cb8@-1,C255,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : register(c255); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a; } | uv:841@-1,ATTR0,10 p.a:882@255,C255,11 p.b:cb8@-1,C255,00 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : register(c255); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C255,00 p.b:882@256,C255,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : register(c255); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p : register(c255); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:882@255,C255,11 p.b:882@256,C255,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : register(c255); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | refused
+fp | struct S { float4 a; float4x4 m; }; uniform S p : register(c255); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.m[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C255,00 p.m:cb8@-1,C255,11 p.m[0]:882@256,C255,11 p.m[1]:882@257,C255,11 p.m[2]:882@258,C255,11 p.m[3]:882@259,C255,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4x4 m; }; uniform S p : register(c255); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.m[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : register(c255); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[0]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C255,00 p.b[0]:882@256,C255,11 p.b[1]:cb8@-1,C255,00 p.b[2]:cb8@-1,C255,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : register(c255); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[0]; } | refused
+fp | struct S { float4 a; float4 b[3]; }; uniform S p : register(c255); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b[1]; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C255,00 p.b[0]:cb8@-1,C255,00 p.b[1]:882@257,C255,11 p.b[2]:cb8@-1,C255,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b[3]; }; uniform S p : register(c255); float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b[1]; } | refused
+fp | struct S { float4 a; float4 b; }; uniform S p[2] : register(c255); float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p[1].a; } | uv:c94@-1,TEXCOORD0,10 p[0].a:cb8@-1,C255,00 p[0].b:cb8@-1,C255,00 p[1].a:882@257,C255,11 p[1].b:cb8@-1,C255,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p[2] : register(c255); float4 main(float4 uv : ATTR0) : POSITION { return uv + p[1].a; } | refused
+vp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C6; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b + q; } | uv:841@-1,ATTR0,10 p.a:cb8@-1,C5,00 p.b:882@6,C5,11 q:882@6,C6,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C[6]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.b + q; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C5,00 p.b:882@6,C5,11 q:cb8@-1,C[6],10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C[6]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.b + q; } | uv:841@-1,ATTR0,10 p.a:cb8@-1,C5,00 p.b:882@6,C5,11 q:882@6,C[6],10 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C6; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + q; } | uv:c94@-1,TEXCOORD0,10 p.a:882@5,C5,11 p.b:cb8@-1,C5,00 q:882@6,C6,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C6; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + q; } | uv:841@-1,ATTR0,10 p.a:882@5,C5,11 p.b:cb8@-1,C5,00 q:882@6,C6,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C[6]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + q; } | uv:c94@-1,TEXCOORD0,10 p.a:882@5,C5,11 p.b:cb8@-1,C5,00 q:cb8@-1,C[6],10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C[6]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + q; } | uv:841@-1,ATTR0,10 p.a:882@5,C5,11 p.b:cb8@-1,C5,00 q:882@6,C[6],10 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C6; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:882@5,C5,11 p.b:882@6,C5,11 q:cb8@-1,C6,00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C6; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | uv:841@-1,ATTR0,10 p.a:882@5,C5,11 p.b:882@6,C5,11 q:cb8@-1,C6,00 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C[6]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + p.a + p.b; } | uv:c94@-1,TEXCOORD0,10 p.a:882@5,C5,11 p.b:882@6,C5,11 q:cb8@-1,C[6],00 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C[6]; float4 main(float4 uv : ATTR0) : POSITION { return uv + p.a + p.b; } | uv:841@-1,ATTR0,10 p.a:882@5,C5,11 p.b:882@6,C5,11 q:cb8@-1,C[6],00 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C6; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + q; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C5,00 p.b:cb8@-1,C5,00 q:882@6,C6,11 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C6; float4 main(float4 uv : ATTR0) : POSITION { return uv + q; } | uv:841@-1,ATTR0,10 p.a:cb8@-1,C5,00 p.b:cb8@-1,C5,00 q:882@6,C6,11 main:8c3@-1,POSITION,10
+fp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C[6]; float4 main(float4 uv : TEXCOORD0) : COLOR { return uv + q; } | uv:c94@-1,TEXCOORD0,10 p.a:cb8@-1,C5,00 p.b:cb8@-1,C5,00 q:cb8@-1,C[6],10 main:ac5@-1,COLOR,10
+vp | struct S { float4 a; float4 b; }; uniform S p : C5; uniform float4 q : C[6]; float4 main(float4 uv : ATTR0) : POSITION { return uv + q; } | uv:841@-1,ATTR0,10 p.a:cb8@-1,C5,00 p.b:cb8@-1,C5,00 q:882@6,C[6],10 main:8c3@-1,POSITION,10
