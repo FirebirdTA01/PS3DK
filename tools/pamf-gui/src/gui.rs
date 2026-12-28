@@ -19,6 +19,7 @@ pub const NOT_WRITTEN: &str = "This version cannot write files yet.";
 pub const CHECKED_WITH: &str = "Checked with H.264 video and LPCM sound. Other kinds are shown and copied, but were not tried with real files.";
 pub const NO_MARK: &str = "Raw sound has no mark that tells its kind. An ATRAC3plus file in the place of an AC-3 stream, for example, is not noticed.";
 pub const NOT_PLAYED: &str = "Playback of these files on a PS3 was not tested yet.";
+pub const ONE_PAMF: &str = "Drop one PAMF alone first, then the other files.";
 const RATE_NOTE: &str = "Whether the mux rate is high enough shows only when the file is made.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +41,7 @@ enum Pick {
 pub fn run(file: Option<PathBuf>) -> Result<(), String> {
     let mut app = App::default();
     if let Some(file) = file {
-        app.take(file);
+        app.take(vec![file]);
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -68,7 +69,7 @@ pub struct App {
     pub create: Create,
     pub inspect: Inspect,
     pub rebuild: Rebuild,
-    /// Said once in the status bar, until the user does something else.
+    /// Stands in the status bar until the user changes something.
     message: Option<String>,
     /// Where the next file dialog starts.
     folder: PathBuf,
@@ -99,9 +100,13 @@ impl App {
     /// Draw one frame and act on its input.
     pub fn show(&mut self, ctx: &egui::Context) {
         // Work goes on in the tasks that are not shown, too.
+        let reading = self.reading().is_some();
         self.create.poll();
         self.inspect.poll();
         self.rebuild.poll();
+        if reading && self.reading().is_none() {
+            self.message = None;
+        }
         self.input(ctx);
         self.window_title(ctx);
         self.bars(ctx);
@@ -129,8 +134,8 @@ impl App {
 
     fn input(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        for path in dropped {
-            self.take(path);
+        if !dropped.is_empty() {
+            self.take(dropped);
         }
         use egui::{Key, KeyboardShortcut, Modifiers};
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O))) {
@@ -141,26 +146,49 @@ impl App {
         }
     }
 
-    /// A file that was dropped or named at the start goes where it fits.
-    pub fn take(&mut self, path: PathBuf) {
-        self.message = None;
-        self.remember(&path);
-        let is = |names: &[&str]| path.extension().is_some_and(|e| names.iter().any(|n| e.eq_ignore_ascii_case(n)));
-        let pamf = is(&["pam", "pamf"]);
-        match self.tab {
-            Tab::Create if !pamf && is(&["wav", "pcm", "lpcm"]) => self.create.choose_sound(path),
-            Tab::Create if !pamf => self.create.choose_video(path),
-            Tab::Rebuild if pamf => self.rebuild.open(path),
-            Tab::Rebuild if self.rebuild.template().ready().is_none() => self.message = Some("Open a template first, then its files.".into()),
-            Tab::Rebuild => match self.rebuild.missing().first() {
-                Some(&stream) => self.rebuild.choose(stream, path),
-                None => self.message = Some("Every stream has a file already. Remove one first.".into()),
-            },
-            Tab::Create | Tab::Inspect => {
-                self.tab = Tab::Inspect;
-                self.inspect.open(path);
-            }
+    /// Files that were dropped together, or the one named at the start, go where they
+    /// fit.  Either all of them are taken, or nothing changes.
+    pub fn take(&mut self, paths: Vec<PathBuf>) {
+        if let Err(why) = self.place(&paths) {
+            self.message = Some(why);
+        } else if let Some(path) = paths.first() {
+            self.message = None;
+            self.remember(path);
         }
+    }
+
+    fn place(&mut self, paths: &[PathBuf]) -> Result<(), String> {
+        let is = |path: &Path, names: &[&str]| path.extension().is_some_and(|e| names.iter().any(|n| e.eq_ignore_ascii_case(n)));
+        let pamf = |path: &PathBuf| is(path, &["pam", "pamf"]);
+        if paths.iter().any(pamf) || self.tab == Tab::Inspect {
+            let [path] = paths else { return Err(ONE_PAMF.into()) };
+            if self.tab == Tab::Rebuild {
+                self.rebuild.open(path.clone());
+            } else {
+                self.tab = Tab::Inspect;
+                self.inspect.open(path.clone());
+            }
+        } else if self.tab == Tab::Create {
+            let (sounds, videos): (Vec<&PathBuf>, Vec<&PathBuf>) = paths.iter().partition(|path| is(path, &["wav", "pcm", "lpcm"]));
+            if sounds.len() > 1 || videos.len() > 1 {
+                return Err("Drop at most one video and one sound.".into());
+            }
+            videos.into_iter().for_each(|path| self.create.choose_video(path.clone()));
+            sounds.into_iter().for_each(|path| self.create.choose_sound(path.clone()));
+        } else {
+            if self.rebuild.template().ready().is_none() {
+                return Err("Open a template first, then its files.".into());
+            }
+            let rows = self.rebuild.missing();
+            if rows.is_empty() {
+                return Err("Every stream has a file already. Remove one first.".into());
+            }
+            if paths.len() > rows.len() {
+                return Err(format!("{} files were dropped, but only {} can be taken. Nothing was changed.", paths.len(), rows.len()));
+            }
+            rows.into_iter().zip(paths).for_each(|(stream, path)| self.rebuild.choose(stream, path.clone()));
+        }
+        Ok(())
     }
 
     fn remember(&mut self, path: &Path) {
@@ -170,7 +198,6 @@ impl App {
     }
 
     fn ask_file(&mut self, name: &str, extensions: &[&str]) -> Option<PathBuf> {
-        self.message = None;
         let mut dialog = rfd::FileDialog::new().add_filter(name, extensions).add_filter("All files", &["*"]);
         if self.folder.is_dir() {
             dialog = dialog.set_directory(&self.folder);
@@ -189,6 +216,7 @@ impl App {
     }
 
     fn pick_video(&mut self, pick: Pick) {
+        self.message = None;
         if pick == Pick::Remove {
             self.create.remove_video();
         } else if let Some(path) = self.ask_file("H.264 video", &["h264", "264", "avc", "H264"]) {
@@ -197,6 +225,7 @@ impl App {
     }
 
     fn pick_sound(&mut self, pick: Pick) {
+        self.message = None;
         if pick == Pick::Remove {
             self.create.remove_sound();
         } else if let Some(path) = self.ask_file("Sound", &["wav", "pcm", "lpcm", "WAV", "PCM"]) {
@@ -205,6 +234,7 @@ impl App {
     }
 
     fn pick_pamf(&mut self, pick: Pick) {
+        self.message = None;
         if pick == Pick::Remove {
             self.inspect.close();
         } else if let Some(path) = self.ask_file("PAMF", &["pam", "pamf", "PAM"]) {
@@ -213,6 +243,7 @@ impl App {
     }
 
     fn pick_template(&mut self, pick: Pick) {
+        self.message = None;
         if pick == Pick::Remove {
             self.rebuild.close();
         } else if let Some(path) = self.ask_file("PAMF", &["pam", "pamf", "PAM"]) {
@@ -221,6 +252,7 @@ impl App {
     }
 
     fn pick_stream(&mut self, stream: usize, pick: Pick) {
+        self.message = None;
         if pick == Pick::Remove {
             self.rebuild.remove(stream);
         } else if let Some(path) = self.ask_file("Stream", &["h264", "264", "m2v", "at3", "pcm", "lpcm", "ac3", "bin"]) {
@@ -376,7 +408,10 @@ impl App {
                     }
                 });
             });
-            self.create.set_frame_rate(rate);
+            if rate != self.create.frame_rate() {
+                self.message = None;
+                self.create.set_frame_rate(rate);
+            }
             show_problems(ui, Place::FrameRate);
             let mut mux = self.create.mux_rate();
             ui.horizontal(|ui| {
@@ -384,7 +419,10 @@ impl App {
                 ui.add(egui::DragValue::new(&mut mux).range(1..=MAX_MUX_RATE).speed(100.0).update_while_editing(false));
                 ui.label(format!("{} bytes per second", self.create.bytes_per_second()));
             });
-            self.create.set_mux_rate(mux);
+            if mux != self.create.mux_rate() {
+                self.message = None;
+                self.create.set_mux_rate(mux);
+            }
             show_problems(ui, Place::MuxRate);
             ui::field_message(ui, ui::Tone::Neutral, RATE_NOTE);
         });
@@ -435,7 +473,10 @@ impl App {
             ui::badge(ui, stream.kind, ui::Tone::Neutral);
             ui.label(format!("{} bytes", stream.size));
         });
-        self.inspect.choose(index, on);
+        if on != self.inspect.is_chosen(index) {
+            self.message = None;
+            self.inspect.choose(index, on);
+        }
         facts(ui, &stream.facts);
         if !stream.entries.is_empty() {
             let title = format!("Entry points ({})", stream.entries.len());

@@ -34,8 +34,12 @@ goes to the task that is shown: a `.wav`, `.pcm` or `.lpcm` file becomes the sou
 row that has none.  A `.pam` or `.pamf` file is the template in **Rebuild**, and
 otherwise opens in **Inspect and extract**.  Files are only read.
 
+Several files can be dropped together: a video and a sound, or the streams of a
+template that is open.  Drop a PAMF alone.  When the files do not fit, the status bar
+says why, and nothing changes.
+
 Large files are read beside the window.  The status bar names the file, and
-**Cancel** ends the reading.  The other tasks can be used meanwhile.  Opening a PAMF
+**Cancel** throws the result away; a read that has begun may still finish unseen.  The other tasks can be used meanwhile.  Opening a PAMF
 needs a little more than twice its size in memory for a moment, and its size
 afterwards.  When a large part of that cannot be had, the card says so and the window
 goes on.

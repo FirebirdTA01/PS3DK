@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape};
 use h264::*;
-use pamf_gui::gui::{App, Tab, CHECKED_WITH, NOT_PLAYED, NOT_WRITTEN, NO_MARK};
+use pamf_gui::gui::{App, Tab, CHECKED_WITH, NOT_PLAYED, NOT_WRITTEN, NO_MARK, ONE_PAMF};
 use pamf_gui::rebuild::SAME_SIZE_NOTE;
 use pamftool::{create_pamf, CreateOptions, FrameRate};
 
@@ -256,4 +256,98 @@ fn reading_is_shown_and_goes_on_in_another_tab() {
     w.app.create.remove_video();
     w.frame(vec![]);
     assert!(!w.app.is_busy() && w.app.create.video().ready().is_none() && !w.sees("film.h264"));
+}
+
+/// A message gives way to the state as soon as something is changed.
+#[test]
+fn a_message_goes_with_the_next_change() {
+    const FULL: &str = "Every stream has a file already.";
+    let dir = tempfile::tempdir().unwrap();
+    let (film, sound, old) = (file(dir.path(), "v.h264", &video()), file(dir.path(), "a.pcm", &pcm(200)), file(dir.path(), "o.pam", &pamf()));
+    let mut w = Window::new();
+    let save = |w: &mut Window| {
+        w.frame(vec![Event::Key { key: Key::S, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
+        w.frame(vec![]);
+        assert_eq!(w.count(NOT_WRITTEN), 2);
+    };
+    w.press("Rebuild");
+    w.drop_files(&[&old]);
+    // The third button belongs to the sound, the first to the template.
+    for (button, state) in [(2, "One stream needs a file."), (0, "Open or drop a PAMF as the template.")] {
+        w.drop_files(&[&film, &sound]);
+        w.drop_files(&[&film]);
+        assert!(w.sees(FULL), "{:?}", w.all());
+        w.press_nth("Remove", button);
+        assert!(!w.sees(FULL) && w.sees(state), "{:?}", w.all());
+        w.app.rebuild.remove(0);
+    }
+    w.press("Create");
+    w.drop_files(&[&film]);
+    save(&mut w);
+    w.press("From the video");
+    w.press("25");
+    assert_eq!((w.count(NOT_WRITTEN), w.count("The video states 29.97")), (1, 2), "{:?}", w.all());
+    save(&mut w);
+    w.press("Remove");
+    assert!(w.count(NOT_WRITTEN) == 1 && w.sees("Choose or drop an H.264 file."));
+    w.press("Inspect and extract");
+    w.drop_files(&[&old]);
+    save(&mut w);
+    w.press("stream-0.h264");
+    assert!(w.count(NOT_WRITTEN) == 1 && w.sees("2 streams, all packs read."));
+    save(&mut w);
+    w.press("Remove");
+    assert!(w.count(NOT_WRITTEN) == 0 && w.sees("Open or drop a PAMF."));
+}
+
+/// Whether files that come together can be used is decided before anything changes.
+#[test]
+fn files_dropped_together_are_all_taken_or_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str, data: &[u8]| file(dir.path(), name, data);
+    let (film, sound, old) = (at("v.h264", &video()), at("a.pcm", &pcm(200)), at("o.pam", &pamf()));
+    let (film2, sound2, old2) = (at("v2.h264", &video()), at("a2.pcm", &pcm(200)), at("o2.pamf", &pamf()));
+    let mut w = Window::new();
+    for both in [[&*film, &*sound], [&*sound, &*film]] {
+        w.app.create.remove_video();
+        w.app.create.remove_sound();
+        w.drop_files(&both);
+        assert!(w.app.create.is_ready() && w.sees("v.h264") && w.sees("a.pcm"), "{:?}", w.all());
+    }
+    let refused = |w: &mut Window, tab: Tab, files: &[&Path], why: &str| {
+        let paths = |w: &Window| {
+            let rows: Vec<_> = w.app.rebuild.files().iter().map(|f| f.path().map(Path::to_owned)).collect();
+            let one = [w.app.create.video().path(), w.app.create.sound().path(), w.app.inspect.pamf().path(), w.app.rebuild.template().path()];
+            (one.map(|p| p.map(Path::to_owned)), rows)
+        };
+        let before = paths(w);
+        w.drop_now(files);
+        assert!(!w.app.is_busy() && w.app.tab == tab && paths(w) == before, "{files:?}");
+        assert!(w.sees(why), "{files:?}: {:?}", w.all());
+    };
+    for files in [[&*old2, &*sound2], [&*sound2, &*old2], [&*old, &*old2]] {
+        refused(&mut w, Tab::Create, &files, ONE_PAMF);
+    }
+    refused(&mut w, Tab::Create, &[&film2, &film], "at most one video and one sound");
+    refused(&mut w, Tab::Create, &[&sound2, &film2, &sound], "at most one video and one sound");
+
+    w.press("Rebuild");
+    refused(&mut w, Tab::Rebuild, &[&old, &film, &sound], ONE_PAMF);
+    w.drop_files(&[&old]);
+    refused(&mut w, Tab::Rebuild, &[&film, &sound, &film2], "3 files were dropped, but only 2 can be taken.");
+    w.drop_files(&[&film, &sound]);
+    assert!(w.app.rebuild.is_ready());
+    for files in [[&*old2, &*film2, &*sound2], [&*film2, &*sound2, &*old2]] {
+        refused(&mut w, Tab::Rebuild, &files, ONE_PAMF);
+    }
+    w.press("Inspect and extract");
+    w.drop_files(&[&old]);
+    refused(&mut w, Tab::Inspect, &[&old2, &sound], ONE_PAMF);
+
+    // While the template is read, there are no rows yet; afterwards that is not said any more.
+    w.press("Rebuild");
+    w.app.rebuild.open(old2);
+    w.app.take(vec![film]);
+    w.drop_files(&[]);
+    assert!(!w.sees("Open a template first") && w.sees("2 streams need a file."), "{:?}", w.all());
 }
