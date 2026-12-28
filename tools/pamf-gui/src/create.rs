@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use pamftool::{create_pamf, video_facts, CreateError, CreateOptions, FrameRate, VideoFacts, DEFAULT_MUX_RATE, FRAME_RATES, MAX_ENTRY_PICTURES, MAX_MUX_RATE};
 
 use crate::input::Input;
+use crate::inspect::{size_facts, Fact};
 use crate::sound::Sound;
 use crate::task::Task;
 
@@ -13,6 +14,13 @@ use crate::task::Task;
 pub struct Video {
     pub data: Vec<u8>,
     pub facts: VideoFacts,
+}
+
+impl Video {
+    /// The size of the picture, in the words that an opened PAMF is shown with.
+    pub fn size(&self) -> Vec<Fact> {
+        size_facts(self.facts.coded_size, self.facts.cut_off)
+    }
 }
 
 /// Where in the window a problem is shown.
@@ -90,7 +98,7 @@ impl Create {
 
     pub fn choose_video(&mut self, path: PathBuf) {
         self.changed();
-        self.video.choose(path, |data| {
+        self.video.choose(path, |data, _| {
             let facts = video_facts(&data).map_err(|e| explain(&e.into()).text)?;
             Ok(Video { data, facts })
         });
@@ -99,7 +107,7 @@ impl Create {
     pub fn choose_sound(&mut self, path: PathBuf) {
         self.changed();
         let named_wav = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"));
-        self.sound.choose(path, move |data| Sound::read(data, named_wav));
+        self.sound.choose(path, move |data, _| Sound::read(data, named_wav));
     }
 
     pub fn remove_sound(&mut self) {

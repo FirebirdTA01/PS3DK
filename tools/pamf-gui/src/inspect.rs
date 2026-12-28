@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use pamftool::{extract_streams, parse_pamf, PamfFile, Stream, VideoParams, FRAME_RATES};
+use pamftool::{extract_streams, parse_pamf, video_facts, AvcParams, PamfFile, Stream, StreamType, VideoParams, FRAME_RATES};
 
-use crate::input::Input;
+use crate::input::{still, Input};
 use crate::task::Task;
 
 /// One line about the file or a stream.
@@ -47,12 +47,26 @@ pub struct Pamf {
 }
 
 impl Pamf {
-    pub fn read(data: Vec<u8>) -> Result<Pamf, String> {
+    /// Read a file, as long as it is `wanted`.
+    pub fn read(data: Vec<u8>, wanted: &dyn Fn() -> bool) -> Result<Pamf, String> {
         let file = parse_pamf(&data).map_err(|e| e.to_string())?;
-        let sizes = extract_streams(&file).map_err(|e| e.to_string())?.into_iter().map(|s| s.len() as u64);
-        let streams = sizes.enumerate().map(|(i, size)| stream_info(&file, i, size)).collect();
+        still(wanted)?;
+        let mut streams = Vec::new();
+        for (i, stream) in extract_streams(&file).map_err(|e| e.to_string())?.into_iter().enumerate() {
+            still(wanted)?;
+            streams.push(stream_info(&file, i, &stream));
+        }
         let facts = file_facts(&file);
         Ok(Pamf { data, facts, streams })
+    }
+
+    /// The streams that are `chosen`, with their paths in `folder`.
+    pub fn files(&self, chosen: &[bool], folder: &Path, wanted: &dyn Fn() -> bool) -> Result<Files, String> {
+        let file = parse_pamf(&self.data).map_err(|e| e.to_string())?;
+        still(wanted)?;
+        let streams = extract_streams(&file).map_err(|e| e.to_string())?;
+        let named = streams.into_iter().zip(&self.streams).zip(chosen).filter(|(_, &on)| on);
+        Ok(named.map(|((data, info), _)| (folder.join(&info.file_name), data)).collect())
     }
 }
 
@@ -85,7 +99,7 @@ fn file_facts(file: &PamfFile) -> Vec<Fact> {
     facts
 }
 
-fn stream_info(file: &PamfFile, index: usize, size: u64) -> StreamInfo {
+fn stream_info(file: &PamfFile, index: usize, data: &[u8]) -> StreamInfo {
     let stream = &file.streams[index];
     let header = u64::from(file.header_size_2048) * 2048;
     let entry = |e: &pamftool::EntryPoint| Entry {
@@ -96,21 +110,55 @@ fn stream_info(file: &PamfFile, index: usize, size: u64) -> StreamInfo {
         kind: stream.stream_type.name(),
         is_video: stream.stream_type.is_video(),
         file_name: stream.file_name(index),
-        size,
-        facts: stream_facts(stream),
+        size: data.len() as u64,
+        facts: stream_facts(stream, data),
         entries: file.entry_points[index].iter().map(entry).collect(),
     }
 }
 
-fn stream_facts(stream: &Stream) -> Vec<Fact> {
+/// The size that is shown, and the coded one when a part of it is cut off.  `cut` is
+/// in pixels: left, right, top, bottom.  A picture must be left.
+pub fn size_facts(coded: (u32, u32), cut: [u32; 4]) -> Vec<Fact> {
+    let [left, right, top, bottom] = cut;
+    let mut facts = vec![known("Size", format!("{} x {}", coded.0 - left - right, coded.1 - top - bottom))];
+    let sides = [(left, "left"), (right, "right"), (top, "above"), (bottom, "below")];
+    let sides: Vec<_> = sides.iter().filter(|(n, _)| *n > 0).map(|(n, side)| format!("{n} {side}")).collect();
+    if !sides.is_empty() {
+        facts.push(known("Coded size", format!("{} x {}, cut off: {}", coded.0, coded.1, sides.join(", "))));
+    }
+    facts
+}
+
+/// The size of an H.264 stream.  The header has the cut as numbers without a unit;
+/// the stream itself says how many pixels they are.
+fn avc_size(a: &AvcParams, data: &[u8]) -> Vec<Fact> {
+    let coded = (a.width, a.height);
+    let (left, right, top, bottom) = a.frame_crop;
+    if a.frame_crop == (0, 0, 0, 0) {
+        return size_facts(coded, [0; 4]);
+    }
+    let same = |cut: &[u32; 4]| *cut == [left, right, top, bottom].map(|n| 2 * u32::from(n));
+    match video_facts(data).ok().filter(|v| v.coded_size == coded && same(&v.cut_off)) {
+        Some(v) => size_facts(coded, v.cut_off),
+        None => vec![
+            known("Coded size", format!("{} x {}", a.width, a.height)),
+            Fact { label: "Frame crop", value: format!("left {left}, right {right}, top {top}, bottom {bottom}"), known: false },
+        ],
+    }
+}
+
+fn stream_facts(stream: &Stream, data: &[u8]) -> Vec<Fact> {
     let unit = if stream.pstd_buffer >> 13 & 1 == 1 { 1024 } else { 128 };
     let mut facts = vec![
         known("Stream id", format!("{:02x}, private {:02x}", stream.stream_id, stream.private_id)),
         known("Buffer", format!("{} bytes", u32::from(stream.pstd_buffer & 0x1FFF) * unit)),
     ];
+    if let StreamType::Unknown(byte) = stream.stream_type {
+        facts.insert(0, Fact { label: "Stream type", value: format!("{byte:02x}"), known: false });
+    }
     match &stream.params.video {
         Some(VideoParams::Avc(a)) => {
-            facts.push(known("Size", format!("{} x {}", a.width, a.height)));
+            facts.extend(avc_size(a, data));
             facts.push(known("Profile and level", format!("{}, {}.{}", a.profile, a.level / 10, a.level % 10)));
             // The codes of AVC are those of the list, from 1 on.
             facts.push(match usize::from(a.frame_rate_code).checked_sub(1).and_then(|i| FRAME_RATES.get(i)) {
@@ -202,12 +250,7 @@ impl Inspect {
         let Some(pamf) = self.pamf.ready().cloned().filter(|_| self.is_ready()) else { return };
         self.changed();
         let (chosen, folder) = (self.chosen.clone(), folder.to_owned());
-        self.task.start(move |_| {
-            let file = parse_pamf(&pamf.data).map_err(|e| e.to_string())?;
-            let streams = extract_streams(&file).map_err(|e| e.to_string())?;
-            let named = streams.into_iter().zip(&pamf.streams).zip(chosen).filter(|(_, on)| *on);
-            Ok(named.map(|((data, info), _)| (folder.join(&info.file_name), data)).collect())
-        });
+        self.task.start(move |wanted| pamf.files(&chosen, &folder, wanted));
     }
 
     /// The finished files, once, for writing.

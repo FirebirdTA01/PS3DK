@@ -47,7 +47,7 @@ fn fact<'a>(facts: &'a [Fact], label: &str) -> &'a Fact {
 #[test]
 fn the_facts_are_those_of_the_file() {
     let (video, sound, data) = sample(200);
-    let pamf = Pamf::read(data.clone()).unwrap();
+    let pamf = Pamf::read(data.clone(), &|| true).unwrap();
     let value = |label| fact(&pamf.facts, label).value.clone();
     // 30 pictures at 29.97 last 1.001 s, 200 units of 5 ms 1 s.
     assert_eq!((value("Version"), value("Length")), ("0041".into(), "1.001 s".into()));
@@ -77,7 +77,7 @@ fn what_is_not_known_is_marked_and_not_guessed() {
     data[entry + 19] = 9;
     data[entry + 20] = 0x55;
     data[0x88 + 18] = data[0x88 + 18] & 0xF0 | 0x0C;
-    let pamf = Pamf::read(data).unwrap();
+    let pamf = Pamf::read(data, &|| true).unwrap();
     let raw = |facts: &[Fact], label: &str| (fact(facts, label).value.clone(), fact(facts, label).known);
     assert!(!fact(&pamf.facts, "Bytes 0x10 to 0x4F").known);
     assert_eq!(raw(&pamf.streams[0].facts, "Frame rate code"), ("12".into(), false));
@@ -164,17 +164,17 @@ fn another_file_or_choice_throws_the_old_result_away() {
 fn a_damaged_file_gives_a_reason_and_no_panic() {
     let video = Video::default().stream(&pictures(2, 3, false, |_| 40));
     let data = create_pamf(&video, Some(&pcm(3)), &CreateOptions::default()).unwrap();
-    assert!(Pamf::read(data.clone()).is_ok());
+    assert!(Pamf::read(data.clone(), &|| true).is_ok());
     // Cut off anywhere, also in the middle of a pack.
     for len in (0..0x200).chain((0x200..data.len()).step_by(61)) {
-        assert!(!Pamf::read(data[..len].to_vec()).unwrap_err().is_empty(), "{len}");
+        assert!(!Pamf::read(data[..len].to_vec(), &|| true).unwrap_err().is_empty(), "{len}");
     }
     // Any byte wrong: it is refused with a reason or can still be shown.
     for at in (0..0x200).chain((0x200..data.len()).step_by(7)) {
         for value in [0, 1, 0x7F, 0x80, 0xFF] {
             let mut bad = data.clone();
             bad[at] = value;
-            if let Err(why) = Pamf::read(bad) {
+            if let Err(why) = Pamf::read(bad, &|| true) {
                 assert!(!why.is_empty(), "{at:#x} {value:#x}");
             }
         }
@@ -184,7 +184,7 @@ fn a_damaged_file_gives_a_reason_and_no_panic() {
     let end = data.windows(6).position(|w| w == &(start + 18018).to_be_bytes()[2..]).unwrap();
     let mut bad = data.clone();
     bad[end..end + 6].fill(0);
-    assert!(Pamf::read(bad).unwrap_err().contains("before the start"));
+    assert!(Pamf::read(bad, &|| true).unwrap_err().contains("before the start"));
 }
 
 #[test]
@@ -199,4 +199,108 @@ fn no_two_streams_have_the_same_name() {
             assert_eq!(stream.file_name(i).rsplit_once('.').unwrap().0, format!("stream-{i}"));
         }
     }
+}
+
+/// The sample with another kind of stream in the table entry `index`.
+fn of_kind(index: usize, kind: u8, params: &[(usize, &[u8])]) -> (Inspect, Vec<u8>, tempfile::TempDir) {
+    let (video, sound, mut data) = sample(20);
+    let entry = 0x88 + 48 * index;
+    data[entry] = kind;
+    data[entry + 16..entry + 48].fill(0);
+    for (at, bytes) in params {
+        data[entry + at..entry + at + bytes.len()].copy_from_slice(bytes);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut i, _) = opened(dir.path(), "a.pam", &data);
+    i.extract(dir.path());
+    wait(&mut i);
+    assert!(i.pamf().refusal().is_none() && i.failure().is_none());
+    (i, if index == 0 { video } else { sound }, dir)
+}
+
+fn check_kind(index: usize, kind: u8, params: &[(usize, &[u8])], name: &str, file_name: &str, want: &[(&str, &str, bool)]) {
+    let (mut i, bytes, dir) = of_kind(index, kind, params);
+    let files = i.take_files().unwrap();
+    assert!(files[index].0 == dir.path().join(file_name) && files[index].1 == bytes, "{:?}", files[index].0);
+    let stream = &i.pamf().ready().unwrap().streams[index];
+    assert_eq!((stream.kind, stream.is_video, &*stream.file_name), (name, index == 0, file_name));
+    for (label, value, known) in want {
+        let f = fact(&stream.facts, label);
+        assert_eq!((f.value.as_str(), f.known), (*value, *known), "{label}");
+    }
+}
+
+#[test]
+fn mpeg_2_video_is_shown_and_named() {
+    let params: [(usize, &[u8]); 3] = [(16, &[0x44]), (18, &[0x45, 4]), (28, &[0x05, 0, 0x02, 0xD0])];
+    let want = [("Size", "1280 x 720", true), ("Profile and level", "44", false), ("Frame rate code", "5", false)];
+    check_kind(0, 0x02, &params, "MPEG-2 video", "stream-0.m2v", &want);
+}
+
+#[test]
+fn atrac3plus_is_shown_and_named() {
+    let want = [("Channels", "6", true), ("Sample rate", "48000 Hz", true)];
+    check_kind(1, 0xDC, &[(18, &[6, 1])], "ATRAC3plus", "stream-1.at3", &want);
+}
+
+#[test]
+fn ac_3_is_shown_and_named() {
+    let want = [("Channels", "2", true), ("Sample rate code", "3", false)];
+    check_kind(1, 0x81, &[(18, &[2, 3])], "AC-3", "stream-1.ac3", &want);
+}
+
+/// 120 x 68 macroblocks are 1920 x 1088, and 4 pairs of rows are cut off below.
+#[test]
+fn the_size_is_the_one_that_is_shown() {
+    let v = Video { profile: 100, level: 41, width_mbs: 120, height_mbs: 68, crop: Some([0, 0, 0, 4]), ..Video::default() };
+    let stream = v.stream(&pictures(2, 3, false, |_| 100));
+    let data = create_pamf(&stream, None, &CreateOptions::default()).unwrap();
+    let size = |data: Vec<u8>| -> Vec<(&str, String, bool)> {
+        let pamf = Pamf::read(data, &|| true).unwrap();
+        let of = |f: &&Fact| ["Size", "Coded size", "Frame crop"].contains(&f.label);
+        pamf.streams[0].facts.iter().filter(of).map(|f| (f.label, f.value.clone(), f.known)).collect()
+    };
+    let want = [("Size", "1920 x 1080".into(), true), ("Coded size", "1920 x 1088, cut off: 8 below".into(), true)];
+    assert_eq!(size(data.clone()), want);
+    // Create says the same about the stream alone.
+    let facts = pamftool::video_facts(&stream).unwrap();
+    assert_eq!((facts.shown_size, facts.cut_off), ((1920, 1080), [0, 0, 0, 8]));
+    let video = pamf_gui::create::Video { data: stream, facts };
+    assert_eq!(video.size().into_iter().map(|f| (f.label, f.value, f.known)).collect::<Vec<_>>(), want);
+    // A header that does not fit the stream: the unit of its numbers is not known.
+    let mut other = data;
+    other[0x88 + 35] = 5;
+    let want = [("Coded size", "1920 x 1088".into(), true), ("Frame crop", "left 0, right 0, top 0, bottom 5".into(), false)];
+    assert_eq!(size(other), want);
+    let all = pamf_gui::inspect::size_facts((64, 48), [2, 4, 6, 8]);
+    assert_eq!((&*all[0].value, &*all[1].value), ("58 x 34", "64 x 48, cut off: 2 left, 4 right, 6 above, 8 below"));
+}
+
+/// The broken pack is only found when the streams are taken out, so the other
+/// reason shows that this was not begun.
+#[test]
+fn work_that_is_not_wanted_stops_before_the_streams_are_taken_out() {
+    let (.., good) = sample(4);
+    let mut bad = good.clone();
+    let last = bad.len() - 2048;
+    bad[last] = 9;
+    assert!(Pamf::read(bad.clone(), &|| true).unwrap_err().contains("no pack header"));
+    assert_eq!(Pamf::read(bad.clone(), &|| false).unwrap_err(), "no longer wanted");
+    let mut pamf = Pamf::read(good, &|| true).unwrap();
+    pamf.data = bad;
+    let folder = Path::new("x");
+    assert!(pamf.files(&[true, true], folder, &|| true).unwrap_err().contains("no pack header"));
+    assert_eq!(pamf.files(&[true, true], folder, &|| false).unwrap_err(), "no longer wanted");
+}
+
+#[test]
+fn an_unknown_kind_shows_its_byte_and_can_be_taken_out() {
+    let (mut i, bytes, dir) = of_kind(0, 0xFE, &[]);
+    let files = i.take_files().unwrap();
+    assert!(files[0].0 == dir.path().join("stream-0.bin") && files[0].1 == bytes, "{:?}", files[0].0);
+    let streams = &i.pamf().ready().unwrap().streams;
+    assert_eq!((streams[0].kind, streams[0].is_video), ("unknown", false));
+    let f = fact(&streams[0].facts, "Stream type");
+    assert_eq!((f.value.as_str(), f.known), ("fe", false));
+    assert!(streams[1].facts.iter().all(|f| f.label != "Stream type"), "a known kind has a name");
 }

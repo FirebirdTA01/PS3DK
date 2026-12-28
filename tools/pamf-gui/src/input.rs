@@ -19,7 +19,7 @@ impl<T> Default for Input<T> {
 }
 
 impl<T: Send + Sync + 'static> Input<T> {
-    pub(crate) fn choose(&mut self, path: PathBuf, take: impl FnOnce(Vec<u8>) -> Result<T, String> + Send + 'static) {
+    pub(crate) fn choose(&mut self, path: PathBuf, take: impl FnOnce(Vec<u8>, &dyn Fn() -> bool) -> Result<T, String> + Send + 'static) {
         self.read = None;
         self.path = Some(path.clone());
         self.task.start(move |wanted| read(&path, wanted, take));
@@ -59,12 +59,20 @@ impl<T: Send + Sync + 'static> Input<T> {
     }
 }
 
-fn read<T>(path: &Path, wanted: &dyn Fn() -> bool, take: impl FnOnce(Vec<u8>) -> Result<T, String>) -> Result<T, String> {
-    let data = read_file(path)?;
-    if !wanted() {
-        return Err("another file was chosen".into());
+/// Asked between the parts of long work.  The text is never shown: nobody waits for
+/// this result any more.
+pub(crate) fn still(wanted: &dyn Fn() -> bool) -> Result<(), String> {
+    if wanted() {
+        Ok(())
+    } else {
+        Err("no longer wanted".into())
     }
-    take(data)
+}
+
+fn read<T>(path: &Path, wanted: &dyn Fn() -> bool, take: impl FnOnce(Vec<u8>, &dyn Fn() -> bool) -> Result<T, String>) -> Result<T, String> {
+    let data = read_file(path)?;
+    still(wanted)?;
+    take(data, wanted)
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, String> {
@@ -95,7 +103,7 @@ mod tests {
         let (release, wait) = channel::<()>();
         let mut input = Input::<u8>::default();
         let first = begun.clone();
-        input.choose(file(), move |_| {
+        input.choose(file(), move |_, _| {
             first.send(1).unwrap();
             wait.recv_timeout(LONG).unwrap();
             Ok(1)
@@ -103,7 +111,7 @@ mod tests {
         assert_eq!(begins.recv_timeout(LONG), Ok(1));
         input.clear();
         assert!(input.path().is_none() && !input.is_reading() && input.ready().is_none());
-        input.choose(file(), move |_| {
+        input.choose(file(), move |_, _| {
             begun.send(2).unwrap();
             Ok(2)
         });
@@ -118,7 +126,7 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_wanted_any_more_is_not_looked_at() {
-        assert_eq!(read(&file(), &|| true, |data| Ok(data.len() > 9)), Ok(true));
-        assert!(read(&file(), &|| false, |_| -> Result<(), String> { panic!("looked at") }).is_err());
+        assert_eq!(read(&file(), &|| true, |data, _| Ok(data.len() > 9)), Ok(true));
+        assert!(read(&file(), &|| false, |_, _| -> Result<(), String> { panic!("looked at") }).is_err());
     }
 }

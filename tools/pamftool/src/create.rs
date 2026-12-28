@@ -393,6 +393,8 @@ pub struct VideoFacts {
     pub level: u8,
     /// The coded width and height, whole macroblocks.
     pub coded_size: (u32, u32),
+    /// The pixels that the frame crop cuts off: left, right, top, bottom.
+    pub cut_off: [u32; 4],
     /// Width and height after the frame crop.
     pub shown_size: (u32, u32),
     /// The fixed frame rate that the video states, as a fraction.  A PAMF cannot
@@ -415,7 +417,9 @@ impl VideoFacts {
     fn new(video: &AvcStream, entries: &[Entry]) -> VideoFacts {
         let sps = &video.sps;
         let coded_size = (16 * sps.width_mbs, 16 * sps.height_mbs);
-        let [left, right, top, bottom] = sps.crop;
+        // The offsets count pairs of pixels (4:2:0, progressive).
+        let cut_off = sps.crop.map(|pairs| 2 * pairs);
+        let [left, right, top, bottom] = cut_off;
         let sizes = || video.pictures.iter().map(|p| p.size).enumerate();
         // The first one of the largest.
         let largest = |a: (usize, usize), b: (usize, usize)| if b.1 > a.1 { b } else { a };
@@ -423,8 +427,9 @@ impl VideoFacts {
             profile: sps.profile,
             level: sps.level,
             coded_size,
+            cut_off,
             // The parser has checked that the crop leaves a picture.
-            shown_size: (coded_size.0 - 2 * (left + right), coded_size.1 - 2 * (top + bottom)),
+            shown_size: (coded_size.0 - left - right, coded_size.1 - top - bottom),
             // Two ticks per frame.  Without the fixed flag the numbers are only a
             // time base, so they say nothing about the rate.
             stated_rate: match sps.timing {
