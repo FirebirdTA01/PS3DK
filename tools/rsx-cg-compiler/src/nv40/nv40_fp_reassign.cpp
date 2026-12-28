@@ -732,13 +732,49 @@ private:
         const int n = static_cast<int>(code_.size());
         std::vector<char> straight(n + 1, 1);
         for (int i = 0; i < n; ++i) {
+            // A jump ends the piece where it lands and behind itself: the
+            // last instruction of a loop goes back to its top, so the
+            // instruction behind the loop runs once and that one in every pass.
             for (int s : code_[i].succ)
-                if (s != i + 1) straight[s] = 0;
+                if (s != i + 1) straight[s] = straight[i + 1] = 0;
             if (words_[code_[i].word + 2] >> 31) straight[i + 1] = straight[i] = 0;
         }
         std::vector<int> from(n + 1, 0);
         for (int k = 1; k <= n; ++k) from[k] = straight[k] ? from[k - 1] : k;
         return from;
+    }
+    // The cell and every cell of the other view of the same bits: H2r and
+    // H2r+1 lie in Rr.
+    static std::vector<int> sameStorage(int c)
+    {
+        std::vector<int> r{c};
+        const int reg = cellReg(c);
+        for (int l = 0; l < 4; ++l) {
+            if (cellHalf(c)) r.push_back(cellOf(false, reg / 2, l));
+            else if (2 * reg + 1 < kRegs) { r.push_back(cellOf(true, 2 * reg, l)); r.push_back(cellOf(true, 2 * reg + 1, l)); }
+        }
+        return r;
+    }
+    // Cell c holds at `later` the value it holds at `earlier`, both in one
+    // straight piece: the same writes reach both places, and no instruction
+    // from `earlier` up to the one before `later` writes it, under a test or
+    // not, in either view of its bits.  The writes that reach a place are not
+    // enough inside a loop: a write under a test between the two reaches the
+    // earlier place as well, through the next pass, and still the earlier one
+    // sees the value of the pass before.
+    bool sameValue(int earlier, int later, int c) const
+    {
+        if (reach_[static_cast<size_t>(earlier)][static_cast<size_t>(c)] != reach_[static_cast<size_t>(later)][static_cast<size_t>(c)])
+            return false;
+        const std::vector<int> cells = sameStorage(c);
+        for (int k = earlier; k < later; ++k) {
+            const Instr& K = code_[static_cast<size_t>(k)];
+            if (!K.writes) continue;
+            for (int l = 0; l < 4; ++l)
+                if ((K.mask & (1 << l)) && std::find(cells.begin(), cells.end(), cellOf(K.half, K.reg, l)) != cells.end())
+                    return false;
+        }
+        return true;
     }
     static bool isConstant(uint32_t src)
     {
@@ -800,15 +836,7 @@ private:
         std::vector<char> changed(n, 0);
         constexpr uint32_t maskBits = 0xFu << NVFX_FP_OP_OUTMASK_SHIFT, swizzles = 0xFFu << NVFX_FP_REG_SWZ_X_SHIFT;
         constexpr uint32_t testSwizzles = 0xFFu << NVFX_FP_OP_COND_SWZ_X_SHIFT;
-        const auto shared = [](int c) {
-            std::vector<int> r{c};
-            const int reg = cellReg(c);
-            for (int l = 0; l < 4; ++l) {
-                if (cellHalf(c)) r.push_back(cellOf(false, reg / 2, l));
-                else if (2 * reg + 1 < kRegs) { r.push_back(cellOf(true, 2 * reg, l)); r.push_back(cellOf(true, 2 * reg + 1, l)); }
-            }
-            return r;
-        };
+        const auto shared = [](int c) { return sameStorage(c); };
         int removed = 0;
         for (int a = 0; a < n; ++a) {
             const Instr& A = code_[a];
@@ -836,7 +864,7 @@ private:
                 if (hasBlock(A) && uniformOf(B) != uniform) continue;
                 bool ok = true;
                 for (int s = 0; s < B.info.arity && ok; ++s)
-                    for (int c : B.reads[s]) ok = ok && reach_[b][c] == reach_[a][c];
+                    for (int c : B.reads[s]) ok = ok && sameValue(a, b, c);
                 Bits between = none;
                 for (int p = a + 1; p <= b; ++p) setBit(between, p);
                 for (int l = 0; l < 4 && ok; ++l) {
@@ -1269,7 +1297,7 @@ private:
     // it in between, or d alone did.
     bool staysWithout(int d, int k, int c) const
     {
-        if (reach_[d][c] == reach_[k][c]) return true;
+        if (sameValue(d, k, c)) return true;
         const auto& w = writesAt(k, c);
         return w.size() == 1 && w.front() == d;
     }
@@ -1519,7 +1547,7 @@ private:
                 const Bits later = ok ? span(w + 1, i) : none;
                 for (int s = 0; s < 3 && ok; ++s)
                     for (int c : p.reads[s])
-                        ok = ok && reach_[i][c] == reach_[w][c] && !clashes(added, c, later) &&
+                        ok = ok && sameValue(w, i, c) && !clashes(added, c, later) &&
                              !touched[valueOf(p.value[s])];
                 if (ok) {
                     uint32_t* hw = &words_[p.word];
@@ -1549,7 +1577,7 @@ private:
                     ok = ok && writesAt(k, c).size() == 1 && writesAt(k, c).front() == i;
                 // A fetch that names a lane nobody wrote keeps its copy.
                 ok = ok && (!code_[k].info.optional || code_[k].reads[s].size() == distinctLanes(words_[code_[k].word + s + 1]));
-                for (int c : m.reads[0]) ok = ok && reach_[k][c] == reach_[i][c];
+                for (int c : m.reads[0]) ok = ok && sameValue(i, k, c);
             }
             if (!ok) continue;
             const Bits later = span(i + 1, last);

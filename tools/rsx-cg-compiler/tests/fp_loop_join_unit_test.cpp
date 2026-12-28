@@ -37,9 +37,11 @@ struct Program
     std::vector<uint32_t> words;     // as the hardware reads them
     // One instruction; `input` is the input its sources of type input read;
     // `test` is the condition it is written under.
-    void add(int op, int reg, int mask, int input, uint32_t s0, uint32_t s1 = r(0, "xyzw"), int test = NVFX_FP_OP_COND_TR)
+    void add(int op, int reg, int mask, int input, uint32_t s0, uint32_t s1 = r(0, "xyzw"), int test = NVFX_FP_OP_COND_TR,
+             bool half = false)
     {
         words.push_back((static_cast<uint32_t>(op) << NVFX_FP_OP_OPCODE_SHIFT) | (static_cast<uint32_t>(reg) << NVFX_FP_OP_OUT_REG_SHIFT) |
+                        (half ? NVFX_FP_OP_OUT_REG_HALF : 0u) |
                         (static_cast<uint32_t>(mask) << NVFX_FP_OP_OUTMASK_SHIFT) |
                         (static_cast<uint32_t>(input) << NVFX_FP_OP_INPUT_SRC_SHIFT));
         words.push_back(s0 | (static_cast<uint32_t>(test) << NVFX_FP_OP_COND_SHIFT) | (0xE4u << NVFX_FP_OP_COND_SWZ_X_SHIFT));
@@ -77,14 +79,15 @@ void expect(const char* name, const Program& p, bool joins)
     failures += !ok;
 }
 // The two products of the cases; `between` goes between them.
-Program inLoop(bool between, int test)
+Program inLoop(bool between, int test, bool half = false)
 {
     Program p;
     p.add(MOV, 3, X, B, in("w"));                       // 0  R3.x = b.w
     p.add(MOV, 0, X | Y | Z | W, B, in("w"));           // 1  R0 = b.w
     p.loop(between ? 7 : 6);                            // 2
     p.add(MUL, 2, X, A, in("x"), r(3, "x"));            // 3  R2.x = a.x * R3.x
-    if (between) p.add(MOV, 3, X, B, in("x"), r(0, "xyzw"), test);   // 4  R3.x = b.x, under the test or always
+    // 4  R3.x = b.x, under the test or always; or H6.x, which lies in R3
+    if (between) p.add(MOV, half ? 6 : 3, X, B, in("x"), r(0, "xyzw"), test, half);
     p.add(MUL, 2, Y, A, in("y"), r(3, "x"));            //    R2.y = a.y * R3.x
     p.add(ADD, 0, X | Y | Z | W, 0, r(0, "xyzw"), r(2, "xyxy"));     //    R0 += R2.xyxy, the last of the loop
     p.add(ADD, 0, X | Y | Z | W, 0, r(0, "xyzw"), r(0, "xyzw"));     //    behind the loop
@@ -102,6 +105,8 @@ int main()
     expect("2 a write under a test to their source between them", inLoop(true, NVFX_FP_OP_COND_NE), false);
     // 2b: the same write without a test: other writes reach the second.
     expect("2b a write to their source between them", inLoop(true, NVFX_FP_OP_COND_TR), false);
+    // 2c: the write under a test goes to H6.x, the same bits as R3.x.
+    expect("2c a write under a test to the half register in their source between them", inLoop(true, NVFX_FP_OP_COND_NE, true), false);
     // 3: the first is the last instruction of a loop, the second stands behind
     // it and runs once.  Joined into the loop, R2.y would be written in every
     // pass, and the ADD at the top reads R2.y in the second pass.
@@ -117,6 +122,6 @@ int main()
         p.add(ADD, 0, X | Y | Z | W, 0, r(0, "x"), r(2, "xyxy"));   // 7
         expect("3 the second stands behind the end of the loop", p, false);
     }
-    std::cout << "fp-loop-join-unit: 4 programs, " << failures << " failures\n";
+    std::cout << "fp-loop-join-unit: 5 programs, " << failures << " failures\n";
     return failures ? 1 : 0;
 }
