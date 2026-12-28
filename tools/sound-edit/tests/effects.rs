@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use sound_edit::{clips, level, loudest_volume, Done, EditError, Editor, Effect, LoopChange, State};
+use sound_edit::{clips, level, loudest_volume, Done, EditError, Editor, Effect, LoopChange, Piece, State};
 
 const ALL: [Effect; 8] = [Effect::Volume(-7.3), Effect::Normalize(-1.0), Effect::FadeIn, Effect::FadeOut, Effect::Reverse, Effect::Mute, Effect::RemoveOffset, Effect::Invert];
 
@@ -107,10 +107,10 @@ fn the_volume_that_just_fits() {
     assert_eq!((level(0, 0), loudest_volume(0, 0)), (None, None), "silence");
     assert_eq!(level(i16::MIN, 5), Some(0.0));
     assert!((level(-100, 16_384).unwrap() + 6.0206).abs() < 0.001);
-    for (low, high) in [(-1, 0), (0, 1), (-3000, 200), (-200, 3000), (-16_384, 16_384), (-32_768, 0), (0, 32_767), (5, 9000), (-9000, -5)] {
+    for (low, high) in [(-1, 0), (0, 1), (-3000, 200), (-200, 3000), (-16_384, 16_384), (-32_768, 0), (0, 32_767), (5, 9000), (-9000, -5), (0, 32_392), (-32_393, 0)] {
         let db = loudest_volume(low, high).unwrap();
         assert!(!clips(low, high, db), "{low} {high} {db}");
-        assert!(db == 24.0 || clips(low, high, db + 0.11), "{low} {high} {db}");
+        assert!(db == 24.0 || clips(low, high, (db * 10.0 + 1.0).round() / 10.0), "{low} {high} {db}: the next tenth");
         let mut e = editor(vec![vec![low, high]], None);
         assert!(e.apply_effect(Effect::Volume(db), false).is_ok(), "{low} {high} {db}");
     }
@@ -223,6 +223,18 @@ fn changed_samples_of_the_opened_sound_are_known() {
     // What was put in is not of the opened sound.
     act(1400..1400, &|e| assert!(e.insert_silence(28).is_ok()));
     assert_eq!(act(1386..1442, &invert).0, [280..420, 448..840, 1386..1400, 1428..1442]);
+    // Silence that is not in the middle: only Reverse moves the places.
+    let mut e = editor(vec![(1..=56).collect()], None);
+    e.select(10..30);
+    mute(&mut e);
+    e.select(0..0);
+    for effect in ALL.into_iter().filter(|e| ![Effect::Mute, Effect::Reverse].contains(e)) {
+        assert!(e.apply_effect(effect, true).unwrap().is_some());
+        let treated = &e.state().treated;
+        // An offset gives the silence a value, but it is still not of the opened sound.
+        assert!(treated.first().is_some_and(|r| r.end == 10) && treated[1..] == [30..treated[1].end] && treated[1].end >= 55, "{effect} {treated:?}");
+        e.undo();
+    }
 }
 
 #[test]
@@ -248,4 +260,106 @@ fn an_effect_after_an_undo_drops_the_redo_steps() {
     assert_eq!(e.redo_name(), Some("Invert"));
     e.apply_effect(Effect::FadeIn, false).unwrap();
     assert_eq!((e.undo_name(), e.redo_name()), (Some("Fade in"), None));
+}
+
+#[test]
+fn the_loudest_volume_counts_the_rounding() {
+    // 32392 becomes 32767.08 with 0.1 dB more, which is still 32767.
+    assert_eq!((loudest_volume(0, 32_392), loudest_volume(-32_393, 0)), (Some(0.1), Some(0.1)));
+    // Every peak, on both sides.
+    for peak in (1..=32_767).step_by(7) {
+        for (low, high) in [(0, peak), (-peak, 0)] {
+            let db = loudest_volume(low, high).unwrap();
+            assert!(!clips(low, high, db) && (db == 24.0 || clips(low, high, (db * 10.0 + 1.0).round() / 10.0)), "{low} {high} {db}");
+        }
+    }
+}
+
+#[test]
+fn an_offset_is_removed_once() {
+    // The mean is at most one half: nothing to do, also when it would clip.
+    for old in [vec![0, 1], vec![-1, 0], vec![i16::MIN, i16::MAX], vec![5, -5, 1, 0]] {
+        let mut e = editor(vec![old], None);
+        assert_eq!((e.apply_effect(Effect::RemoveOffset, false), e.undo_name()), (Ok(None), None));
+    }
+    for (old, new) in [([1, 2], [0, 1]), ([-1, -2], [0, -1]), ([10, 11], [0, 1]), ([-10, -11], [0, -1]), ([3, 3], [0, 0])] {
+        let mut e = editor(vec![old.to_vec()], None);
+        assert!(e.apply_effect(Effect::RemoveOffset, false).unwrap().is_some());
+        assert_eq!(e.state().channels[0], new);
+        assert_eq!(e.apply_effect(Effect::RemoveOffset, false), Ok(None), "the second time");
+        assert_eq!((e.undo(), e.undo()), (Some("Remove DC offset"), None));
+    }
+}
+
+#[test]
+fn reversed_samples_are_known_at_their_new_place() {
+    let trimmed = |e: &mut Editor, part: Range<usize>| {
+        e.select(part);
+        e.trim().unwrap();
+        let treated = e.state().treated.clone();
+        e.undo();
+        treated
+    };
+    let samples: Vec<i16> = (1..=56).collect();
+    let mut e = editor(vec![samples.clone()], None);
+    e.select(28..56);
+    e.apply_effect(Effect::Mute, false).unwrap();
+    e.select(0..0);
+    e.apply_effect(Effect::Reverse, false).unwrap();
+    assert_eq!(e.state().treated, vec![28..56]);
+    assert_eq!((trimmed(&mut e, 0..28), trimmed(&mut e, 28..56)), (vec![], vec![0..28]), "silence, then the sound");
+    e.undo();
+    assert_eq!((e.undo_name(), &e.state().treated), (Some("Mute"), &vec![]));
+    e.redo();
+    assert_eq!(e.state().treated, vec![28..56]);
+    // Again, now with samples that an effect had changed before.
+    e.select(0..0);
+    e.apply_effect(Effect::Reverse, false).unwrap();
+    assert_eq!(e.state().treated, vec![0..28]);
+    // In a part of the sound: only what is in it.
+    let mut e = editor(vec![samples], None);
+    e.select(10..20);
+    e.apply_effect(Effect::Mute, false).unwrap();
+    e.select(0..5);
+    e.apply_effect(Effect::Invert, false).unwrap();
+    e.select(3..23);
+    e.apply_effect(Effect::Reverse, false).unwrap();
+    // 3..5 inverted, 5..10 and 20..23 opened, 10..20 silent, mirrored in 3..23.
+    assert_eq!(e.state().treated, vec![0..6, 16..23]);
+}
+
+#[test]
+fn an_effect_takes_a_sample_but_not_its_place() {
+    let mut e = editor(sound(2800), None);
+    for effect in ALL {
+        e.select(280..560);
+        e.apply_effect(effect, true).unwrap();
+        assert_eq!(e.state().places, [Piece { at: 0, from: 0, len: 2800 }], "{effect}");
+        assert!(e.state().pieces.iter().all(|p| p.at + p.len <= 281 || p.at >= 559), "{effect}");
+    }
+    // The places go with other edits.
+    e.select(100..300);
+    e.delete().unwrap();
+    assert_eq!(e.state().places, [Piece { at: 0, from: 0, len: 100 }, Piece { at: 100, from: 300, len: 2500 }]);
+    e.select(50..150);
+    e.trim().unwrap();
+    assert_eq!(e.state().places, [Piece { at: 0, from: 50, len: 50 }, Piece { at: 50, from: 300, len: 50 }]);
+}
+
+#[test]
+fn a_ratio_is_not_rounded_before_the_sample() {
+    // Seven tenths of 45 are 31.5; with 0.7 first it is a little less.
+    for sign in [1, -1] {
+        assert_eq!(on(&[45 * sign; 10], Effect::FadeIn)[7], 32 * sign);
+        assert_eq!(on(&[45 * sign; 10], Effect::FadeOut)[2], 32 * sign);
+        assert_eq!(on(&[98 * sign, 21 * sign], Effect::Normalize(0.0)), [32_767 * sign, 7022 * sign]);
+    }
+}
+
+#[test]
+fn an_offset_that_clips_can_leave_another_one() {
+    // Not promised: what is cut off moves the mean.
+    let mut e = editor(vec![vec![32_767, -30_000, -30_000]], None);
+    assert_eq!(e.apply_effect(Effect::RemoveOffset, true).unwrap().unwrap().clipped, 1);
+    assert!(e.apply_effect(Effect::RemoveOffset, true).unwrap().is_some());
 }

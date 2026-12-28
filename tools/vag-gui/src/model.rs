@@ -889,7 +889,7 @@ impl Model {
                 if let (Some(sound), Some(editor)) = (&self.sound, &mut self.editor) {
                     editor.mark_saved(range.clone());
                     let written = range.as_ref().map_or(sound.len(), |range| range.end);
-                    let next = first_opened(&editor.state().pieces, written);
+                    let next = first_opened(&editor.state().places, written);
                     self.exported = Some(Exported { samples: sound.channels.clone(), rate: sound.rate, loop_range: range, next });
                     self.compared = RefCell::new(None);
                 }

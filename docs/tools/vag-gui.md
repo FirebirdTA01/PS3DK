@@ -139,9 +139,14 @@ and the place of the loop, and is one step to undo.
 | Normalize | the loudest sample gets the level beside the button; the balance of the channels stays |
 
 The card shows how loud the sound is now and with the chosen volume; 0 dB is the
-loudest that 16 bits can hold.  What would be too loud is refused, until you take a
-lower value, press **Loudest without clipping**, which puts in the highest value that
-fits, or switch on **Allow clipping**.
+loudest that 16 bits can hold.  While the chosen volume is too loud, the card warns and
+**Change volume** is grey.  Take a lower value, press **Loudest without clipping**, which
+puts in the highest value that fits, or switch on **Allow clipping**.
+
+**Remove DC offset** can also make samples too loud.  Then it is refused after the click,
+with the number of these samples, and nothing changes.  With **Allow clipping** on, the
+status bar says how many samples were cut off.  Without clipping, a second click finds
+nothing to remove.
 
 An effect on an opened VAG compresses the changed samples a second time, and they lose
 some quality; the window says so.  Use the source WAV for it if you have one.  The

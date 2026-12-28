@@ -67,30 +67,33 @@ impl Effect {
             clipped += usize::from(limited != value);
             limited as i16
         };
-        let mut scale = |by: &dyn Fn(usize) -> f64| -> Vec<Vec<i16>> {
-            parts.iter().map(|part| part.iter().enumerate().map(|(i, &s)| limit(f64::from(s) * by(i))).collect()).collect()
+        // Multiplied before it is divided: a product of whole numbers is exact, so one
+        // half stays one half.
+        let mut scale = |by: &dyn Fn(usize) -> f64, over: f64| -> Vec<Vec<i16>> {
+            parts.iter().map(|part| part.iter().enumerate().map(|(i, &s)| limit(f64::from(s) * by(i) / over)).collect()).collect()
         };
         let len = parts[0].len();
         let new = match *self {
             Effect::Volume(db) => {
                 let by = factor(db);
-                scale(&|_| by)
+                scale(&|_| by, 1.0)
             }
             Effect::Normalize(db) => {
                 let loudest = parts.iter().flat_map(|part| part.iter()).map(|s| s.unsigned_abs()).max().unwrap_or(0);
                 let target = (f64::from(i16::MAX) * factor(db)).round();
                 // Silence stays silence.
-                let by = if loudest == 0 { 1.0 } else { target / f64::from(loudest) };
-                scale(&|_| by)
+                scale(&|_| target, f64::from(loudest.max(1)))
             }
-            Effect::FadeIn => scale(&|i| i as f64 / len as f64),
-            Effect::FadeOut => scale(&|i| (len - 1 - i) as f64 / len as f64),
+            Effect::FadeIn => scale(&|i| i as f64, len as f64),
+            Effect::FadeOut => scale(&|i| (len - 1 - i) as f64, len as f64),
             Effect::Reverse => parts.iter().map(|part| part.iter().rev().copied().collect()).collect(),
             Effect::Mute => vec![vec![0; len]; parts.len()],
             Effect::RemoveOffset => {
                 let mut without = |part: &&[i16]| {
-                    let mean = (part.iter().map(|&s| i64::from(s)).sum::<i64>() as f64 / len as f64).round();
-                    part.iter().map(|&s| limit(f64::from(s) - mean)).collect()
+                    let (sum, len) = (part.iter().map(|&s| i64::from(s)).sum::<i64>(), len as i64);
+                    // One half goes towards 0, or the next time would move it back.
+                    let mean = sum.signum() * ((2 * sum.abs() + len - 1) / (2 * len));
+                    part.iter().map(|&s| limit((i64::from(s) - mean) as f64)).collect()
                 };
                 parts.iter().map(&mut without).collect()
             }
@@ -123,11 +126,9 @@ pub fn clips(lowest: i16, highest: i16, db: f64) -> bool {
 /// The loudest volume in tenths of a dB that cuts nothing off.  Silence has none.
 pub fn loudest_volume(lowest: i16, highest: i16) -> Option<f64> {
     level(lowest, highest)?;
-    let room = |limit: i16, s: i16| if s == 0 { f64::INFINITY } else { f64::from(limit) / f64::from(s) };
-    let up = if highest > 0 { room(i16::MAX, highest) } else { f64::INFINITY };
-    let down = if lowest < 0 { room(i16::MIN, lowest) } else { f64::INFINITY };
-    let tenths = (200.0 * up.min(down).log10()).floor();
-    Some((tenths / 10.0).clamp(*VOLUME_DB.start(), *VOLUME_DB.end()))
+    // 0 dB always fits.
+    let most = (*VOLUME_DB.end() * 10.0) as i32;
+    (0..=most).rev().map(|tenths| f64::from(tenths) / 10.0).find(|&db| !clips(lowest, highest, db))
 }
 
 impl Editor {
@@ -146,8 +147,12 @@ impl Editor {
         // What an effect has made of samples of the opened sound.  Silence is new.
         let mut treated = moved_ranges(&now.treated, &changed, changed.len());
         if effect != Effect::Mute {
-            treated.extend(now.pieces.iter().filter_map(|p| p.within(changed.clone())).map(|p| p.at..p.at + p.len));
-            treated.extend(now.treated.iter().filter_map(|r| common(r, &changed)));
+            let pieces = now.pieces.iter().filter_map(|p| p.within(changed.clone())).map(|p| p.at..p.at + p.len);
+            let sources = pieces.chain(now.treated.iter().filter_map(|r| common(r, &changed)));
+            // Reversed samples are at the mirrored place.  What changes is as far from
+            // both ends of the part, so its middle is the middle of the part.
+            let mirrored = |r: Range<usize>| changed.start + changed.end - r.end..changed.start + changed.end - r.start;
+            treated.extend(sources.map(|r| if effect == Effect::Reverse { mirrored(r) } else { r }));
             treated = joined(treated);
         }
         let change = if now.loop_range.as_ref().is_some_and(|r| common(r, &changed).is_some()) { LoopChange::Changed } else { LoopChange::Kept };

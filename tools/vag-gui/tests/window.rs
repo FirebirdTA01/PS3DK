@@ -1190,3 +1190,18 @@ fn silence_in_a_vag_is_not_compressed_twice() {
     w.frame(vec![]);
     assert!(!w.sees("compressed a second time"));
 }
+
+#[test]
+fn moved_blocks_are_named_before_an_effect() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    w.app.model.set_whole_blocks(false);
+    w.app.model.selection = 100..105;
+    w.key(Key::Delete, Modifiers::NONE);
+    w.app.model.selection = 1000..2000;
+    w.frame(vec![]);
+    w.press("Invert");
+    w.frame(vec![]);
+    assert!(w.app.model.is_treated());
+    assert!(w.sees("An edit has moved the sound off the blocks") && !w.sees("An effect has changed samples"));
+}

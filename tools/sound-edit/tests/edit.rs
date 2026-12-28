@@ -289,6 +289,7 @@ fn the_pieces_are_the_samples_of_the_opened_sound() {
             }
         }
         assert_eq!(e.state().pieces, expected, "step {n}");
+        assert_eq!(e.state().places, expected, "step {n}: no effect");
     }
     assert!(e.state().pieces.len() > 5);
     // What has split a piece is taken out again.
