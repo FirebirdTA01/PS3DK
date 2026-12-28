@@ -570,6 +570,7 @@ private:
     bool exactLanes(IRValueID id, std::vector<double>& out) const;
     IRValueID foldSmallIntegers(IROp op, const IRTypeInfo& type, IRValueID lhs, IRValueID rhs);
     IRValueID smallIntegerConstant(TypeNode* target, IRValueID value, bool fromFloat);
+    IRValueID constantAsSmall(const ExprNode* side, BaseType common, IRValueID value);
     IRValueID wholeConstantVector(IRType element, const IRTypeInfo& type, IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc,
                                bool fromFloat = false);
