@@ -85,6 +85,12 @@ int main()
     predicated.predicate = 1;
     VInstr setsCc = second();
     setsCc.ccUpdate = true;
+    // In a program the saturate and the cast to half are still copies of their
+    // own behind a plain MUL when the step runs, so no program reaches these two.
+    VInstr saturated = second();
+    saturated.sat = true;
+    VInstr halfTarget = second();
+    halfTarget.dst.fp16 = true;
     VInstr ccBetween = ins(VOp::Mov, R + 1, 1, in(2));
     ccBetween.ccUpdate = true;
     // The earlier one reads its own target, as MAX H0.z, H0.z, H1.z does; the
@@ -106,6 +112,8 @@ int main()
     // Neither partner reads or writes the condition code, so one that is set
     // between them does not hold the later one back.
     run("6d another instruction sets the condition code between", {first(), ccBetween, second(), reader()}, true);
-    std::cout << "fp-join-lanes-unit: 11 lists, " << failures << " failures\n";
+    run("7 the later one is saturated", {first(), saturated, reader()}, false);
+    run("8 the later one has a half target", {first(), halfTarget, reader()}, false);
+    std::cout << "fp-join-lanes-unit: 13 lists, " << failures << " failures\n";
     return failures ? 1 : 0;
 }

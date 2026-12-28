@@ -17404,10 +17404,13 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // tried alone.  RSX_FP_JOIN_LANES=0 turns the step off, =2 reports.
     // A trial, not decided: =3 reports and builds the joined program only in
     // the packing and order the program without joins was taken from.
+    // For listings only: =4 reports and takes the joined program whatever its
+    // counts, so that one that is thrown away can be looked at.
     const char* joinSetting = std::getenv("RSX_FP_JOIN_LANES");
     if (out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(joinSetting && joinSetting[0] == '0') &&
         joinLanesRequest.found > 0) {
-        const bool report = joinSetting && (joinSetting[0] == '2' || joinSetting[0] == '3');
+        const bool force = joinSetting && joinSetting[0] == '4';
+        const bool report = joinSetting && (joinSetting[0] == '2' || joinSetting[0] == '3' || force);
         const int only = joinSetting && joinSetting[0] == '3' ? orderChosen : -1;
         const double before = seconds();
         std::map<std::string, int> reasons;
@@ -17420,11 +17423,12 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             FpAttributes other;
             bool ignored = false;
             UcodeOutput trial = buildFragmentProgram(module, entry, opts, &other, splitChosen, shareChosen, ignored);
-            const bool taken = trial.ok && other.registerCount <= attrs.registerCount &&
-                               other.instructionCount < attrs.instructionCount;
+            const bool better = trial.ok && other.registerCount <= attrs.registerCount &&
+                                other.instructionCount < attrs.instructionCount;
+            const bool taken = better || (force && trial.ok);
             if (report)
                 std::fprintf(stderr, "join-lanes: distance %zu, %s: %u instructions in %d registers, without %u in %d\n",
-                             distance, !trial.ok ? "failed" : taken ? "taken" : "thrown away",
+                             distance, !trial.ok ? "failed" : better ? "taken" : taken ? "taken for the listing" : "thrown away",
                              other.instructionCount, other.registerCount, attrs.instructionCount,
                              attrs.registerCount);
             if (report && distance == 48) {
