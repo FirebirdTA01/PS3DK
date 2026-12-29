@@ -3197,6 +3197,11 @@ jobs:
           cmake --build tools/rsx-cg-compiler/build --target fp-join-move-unit-test --parallel 2
           tools/rsx-cg-compiler/build/fp-join-move-unit-test
           bash tests/shader-compiler/fp-join-swap-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Equal operations on single lanes join into one instruction
+        run: |
+          cmake --build tools/rsx-cg-compiler/build --target fp-join-lanes-unit-test --parallel 2
+          tools/rsx-cg-compiler/build/fp-join-lanes-unit-test
+          bash tests/shader-compiler/fp-join-lanes-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "File and line after #line and other lines with #"
         run: bash tests/shader-compiler/line-directive-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Qualifiers in any order, and struct S as a type

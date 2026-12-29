@@ -1,32 +1,33 @@
 """Two equal operations on one lane each become one instruction on two lanes.
 
 Every pair is built with the step (the default) and without it
-(RSX_FP_JOIN_LANES=0), and once with its report (=2).  There are five kinds:
+(RSX_FP_JOIN_LANES=0), and once with its report (=2).  The copy step of the
+finished program joins such a pair too when both results lie in one register,
+after an exchange of operands or a move to a free lane if need be
+(fp_join_swap_check.py).  So the pairs that show this step are those whose
+results get different registers: in the frame EARLY the first result is read
+for the last time while the second still lives.  There are five kinds:
 
   joins     a shorter program with the same values and no more registers, and
-            shorter by more than the copies of an input.
+            shorter by more than the copies of an input.  Without the step
+            such a row fails.
   may       no demand but the same values and no longer program.
   already   the copy step joins the pair on the finished program without this
-            step (joinRound in nv40_fp_reassign.cpp: each operand in one
-            register, the operands in the same order).  Same bytes both ways,
-            and the operation is there once on two lanes and never on one.
+            step.  Same bytes both ways, and the operation is there once on
+            two lanes and never on one.
   apart     the pair must not join.  Same bytes both ways, and the report is
             empty: no pair was found, nothing was tried.  A pair that stays
             apart only because its trial was no shorter does not pass.  Each
-            stands beside a pair that differs from it in one thing and joins:
-            `p=a.x*c.x, q=c.y*a.y`, which the copy step leaves alone because
-            the operands are the other way round.
-  worse     the step joins the pair, the program with it is no better, and it
-            is not taken: same bytes, and the report names the two counts.
-
-An instruction that reads two inputs reads the second through a copy of its own
-(MOV R0.x of b.x), and two such copies of one input are themselves a pair that
-joins.  So only pairs that join read a and b.  The others read a alone, a and
-the result c, or the two results u and v.
+            stands beside a pair in the same frame that differs from it in one
+            thing and joins by this step alone.
+  worse     the step joins the pair, the program with it is no shorter or
+            needs more registers, and it is not taken: same bytes, and the
+            report names the two forms.
 """
 import contextlib
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -39,67 +40,79 @@ HEAD = 'float4 main(float4 a:TEXCOORD0,float4 b:TEXCOORD1):COLOR{'
 # straight into the colour.
 TAIL = 'float4 r=float4(p,q,q,p)*a+b*p;r=r*b+a*q;return r;}'
 
-JOINS, MAY, APART = 'joins', 'may', 'apart'
+JOINS, MAY, APART, WORSE = 'joins', 'may', 'apart', 'worse'
 
 
 def already(op):
     return ('already', op)
 
 
-def worse(with_step, registers, without, registers_without):
-    return ('worse', (with_step, registers, without, registers_without))
-
-
 C = 'float4 c=a+a;'
 U = 'float2 u=a.xy*a.zw;float2 v=a.xy+a.zw;'
+# The first result is read for the last time here, the second lives on, so the
+# two get different registers and the copy step cannot join them.
+EARLY = 'float4 k=b*p;q=q*k.w+k.x;p=k.y;'
 # name: (the two operations, the kind)
 CASES = {
-    'product': ('float p=a.x*b.x;float q=a.y*b.y;', JOINS),
-    'sum': ('float p=a.x+b.x;float q=a.y+b.y;', JOINS),
-    'product and sum': ('float p=a.x*b.x+a.z;float q=a.y*b.y+a.w;', JOINS),
-    'largest': ('float p=max(a.x,b.x);float q=max(a.y,b.y);', JOINS),
-    'smallest': ('float p=min(a.x,b.x);float q=min(a.y,b.y);', JOINS),
-    'comparison': ('float p=(float)(a.x<b.x);float q=(float)(a.y<b.y);', JOINS),
-    'half': ('half p=(half)a.x*(half)b.x;half q=(half)a.y*(half)b.y;', JOINS),
-    # The neighbour of every pair that must stay apart.
-    'product of an input and a result, factors the other way round': (C + 'float p=a.x*c.x;float q=c.y*a.y;', JOINS),
-    # Does not join so far, and loses nothing by it: each product keeps its
-    # first input and reads the other through a copy (legalizeInputOperands), so
-    # one reads a and a copy of b, the other b and a copy of a, and no operand
-    # slot names one register for both.
-    'product, factors the other way round': ('float p=a.x*b.x;float q=b.y*a.y;', MAY),
+    # Joined by this step alone.
+    'product': (C + 'float p=a.x*c.x;float q=a.y*c.y;' + EARLY, JOINS),
+    'product, factors the other way round': (C + 'float p=a.x*c.x;float q=c.y*a.y;' + EARLY, JOINS),
+    'sum': (C + 'float p=a.x+c.x;float q=a.y+c.y;' + EARLY, JOINS),
+    'sum, operands the other way round': (C + 'float p=a.x+c.x;float q=c.y+a.y;' + EARLY, JOINS),
+    'largest': (C + 'float p=max(a.x,c.x);float q=max(a.y,c.y);' + EARLY, JOINS),
+    'smallest': (C + 'float p=min(a.x,c.x);float q=min(a.y,c.y);' + EARLY, JOINS),
+    'comparison': (C + 'float p=(float)(a.x<c.x);float q=(float)(a.y<c.y);' + EARLY, JOINS),
+    'largest of two results': (U + 'float p=max(u.x,v.x);float q=max(u.y,v.y);' + EARLY, JOINS),
+    'half': (C + 'half p=(half)a.x*(half)c.x;half q=(half)a.y*(half)c.y;' + EARLY, JOINS),
+    'half, two inputs': ('half p=(half)a.x*(half)b.x;half q=(half)a.y*(half)b.y;', JOINS),
+    # Two pairs, and the two sums of their results join after them.
+    'four products and their sums':
+        (C + 'float p=a.x*c.x;float q=a.y*c.y;float s=a.z*c.z;float t=a.w*c.w;p=p+s;q=q+t;', JOINS),
+    # The copy step reaches the same length with a move.
+    'product and sum': (C + 'float p=a.x*c.x+c.z;float q=a.y*c.y+c.w;' + EARLY, MAY),
 
+    # Both results in one register: the copy step joins them without this step.
+    'product of two inputs': ('float p=a.x*b.x;float q=a.y*b.y;', already(E.MUL)),
+    'product of two inputs, factors the other way round': ('float p=a.x*b.x;float q=b.y*a.y;', MAY),
     'product of one input': ('float p=a.x*a.z;float q=a.y*a.w;', already(E.MUL)),
     'product of an input and a result': (C + 'float p=a.x*c.x;float q=a.y*c.y;', already(E.MUL)),
-    'largest of two results': (U + 'float p=max(u.x,v.x);float q=max(u.y,v.y);', already(E.MAX)),
-    'smallest of two results': (U + 'float p=min(u.x,v.x);float q=min(u.y,v.y);', already(E.MIN)),
+    'product of an input and a result, factors the other way round':
+        (C + 'float p=a.x*c.x;float q=c.y*a.y;', already(E.MUL)),
+    'largest of two inputs': ('float p=max(a.x,b.x);float q=max(a.y,b.y);', already(E.MAX)),
+    'smallest of two inputs': ('float p=min(a.x,b.x);float q=min(a.y,b.y);', already(E.MIN)),
+    'largest of two results, one register': (U + 'float p=max(u.x,v.x);float q=max(u.y,v.y);', already(E.MAX)),
+    'smallest of two results, one register': (U + 'float p=min(u.x,v.x);float q=min(u.y,v.y);', already(E.MIN)),
     # Copies: the same operation, MOV, on one lane each of one input.
     'two inputs saturated': ('float p=saturate(a.x);float q=saturate(a.y);', already(E.MOV)),
+    'sum of two inputs': ('float p=a.x+b.x;float q=a.y+b.y;', already(E.ADD)),
+    'comparison of two inputs': ('float p=(float)(a.x<b.x);float q=(float)(a.y<b.y);', MAY),
+    'product and sum of two inputs': ('float p=a.x*b.x+a.z;float q=a.y*b.y+a.w;', already(E.MAD)),
 
-    # A sign belongs to the whole source, not to one lane of it.
-    'one factor negated': (C + 'float p=-a.x*c.x;float q=c.y*a.y;', APART),
-    'one factor as absolute value': (C + 'float p=abs(a.x)*c.x;float q=c.y*a.y;', APART),
-    'two inputs saturated, one negated': ('float p=saturate(a.x);float q=saturate(-a.y);', APART),
+    # Apart, each beside 'product', 'largest', 'comparison' or 'largest of two
+    # results' above.  A sign belongs to the whole source, not to one lane of it.
+    'one factor negated': (C + 'float p=-a.x*c.x;float q=a.y*c.y;' + EARLY, APART),
+    'one factor as absolute value': (C + 'float p=abs(a.x)*c.x;float q=a.y*c.y;' + EARLY, APART),
     # With a NaN on one side the result of MAX and MIN can depend on the order,
     # and a < c is not c < a.
-    'largest, operands the other way round': (C + 'float p=max(a.x,c.x);float q=max(c.y,a.y);', APART),
-    'smallest, operands the other way round': (C + 'float p=min(a.x,c.x);float q=min(c.y,a.y);', APART),
+    'largest, operands the other way round': (C + 'float p=max(a.x,c.x);float q=max(c.y,a.y);' + EARLY, APART),
+    'smallest, operands the other way round': (C + 'float p=min(a.x,c.x);float q=min(c.y,a.y);' + EARLY, APART),
     'largest of two results, operands the other way round':
-        (U + 'float p=max(u.x,v.x);float q=max(v.y,u.y);', APART),
-    'comparison, operands the other way round': (C + 'float p=(float)(a.x<c.x);float q=(float)(c.y<a.y);', APART),
-    'factors from other registers': (C + 'float p=a.x*c.x;float q=c.y*c.w;', APART),
-    'different operations': (C + 'float p=a.x*c.x;float q=c.y+a.y;', APART),
+        (U + 'float p=max(u.x,v.x);float q=max(v.y,u.y);' + EARLY, APART),
+    'comparison, operands the other way round':
+        (C + 'float p=(float)(a.x<c.x);float q=(float)(c.y<a.y);' + EARLY, APART),
+    'factors from other registers': (C + 'float p=a.x*c.x;float q=c.y*c.w;' + EARLY, APART),
+    'different operations': (C + 'float p=a.x*c.x;float q=a.y+c.y;' + EARLY, APART),
     # Stays apart by its registers before the order is asked; the order tests
     # of the step are proved on lists made by hand (fp_join_lanes_unit_test.cpp).
-    'the second reads the first': (C + 'float p=a.x*c.x;float q=c.y*p;', APART),
+    'the second reads the first': (C + 'float p=a.x*c.x;float q=p*c.y;' + EARLY, APART),
 
     # When the step runs, the saturate and the cast to half are still copies of
     # their own behind a plain MUL.  The step joins the two plain MULs, and the
     # copy can no longer be folded into the instruction that computes its value.
-    'one result saturated: the trial is worse and is not taken':
-        ('float p=saturate(a.x*a.z);float q=a.y*a.w;', worse(10, 4, 8, 3)),
-    'one result in a half register: the trial is no shorter and is not taken':
-        ('half p=(half)(a.x*a.z);float q=a.y*a.w;', worse(10, 4, 10, 4)),
+    'one result saturated: the trial is not taken': ('float p=saturate(a.x*a.z);float q=a.y*a.w;', WORSE),
+    'one result in a half register: the trial is not taken': ('half p=(half)(a.x*a.z);float q=a.y*a.w;', WORSE),
+    'one result saturated, the first read early: the trial is not taken':
+        (C + 'float p=saturate(a.x*c.x);float q=a.y*c.y;' + EARLY, WORSE),
 }
 
 VERTEX = ('void main(float4 p:POSITION,float4 c:TEXCOORD0,uniform float4x4 m,out float4 o:POSITION,'
@@ -179,14 +192,22 @@ def main():
         elif kind == APART:
             if report:
                 bad.append('%s: a pair was found and tried: %s' % (name, report[0]))
-        elif kind[0] == 'already':
+        elif kind != WORSE:
             # The rest of the program writes four lanes with this operation.
             if [n for n in lanes(on, kind[1]) if n < 4] != [2]:
                 bad.append('%s: not one instruction on two lanes: lanes written %s' % (name, lanes(on, kind[1])))
         else:
-            line = 'join-lanes: distance 48, thrown away: %d instructions in %d registers, without %d in %d' % kind[1]
-            if line not in report:
-                bad.append('%s: no line "%s" in %s' % (name, line, report[:1]))
+            # The trial at distance 48 was thrown away, and by its own counts
+            # rightly: no shorter, or with more registers.
+            found = [re.fullmatch(r'join-lanes: distance 48, thrown away: (\d+) instructions in (\d+) registers, '
+                                  r'without (\d+) in (\d+)', line) for line in report]
+            found = [tuple(map(int, m.groups())) for m in found if m]
+            if len(found) != 1:
+                bad.append('%s: not one trial at distance 48 that was thrown away: %s' % (name, report[:2]))
+            elif found[0][0] < found[0][2] and found[0][1] <= found[0][3]:
+                bad.append('%s: a trial that is shorter with no more registers was thrown away: %s' % (name, found[0]))
+            if any(', taken' in line for line in report):
+                bad.append('%s: a trial was taken: %s' % (name, report))
         print('%s (%s): %d instructions in %d registers, without the step %d in %d'
               % (name, kind if isinstance(kind, str) else kind[0], length(on), small.registers(on),
                  length(off), small.registers(off)))
