@@ -100,6 +100,9 @@ CASES = {
         (U + 'float p=max(u.x,v.x);float q=max(v.y,u.y);' + EARLY, APART),
     'comparison, operands the other way round':
         (C + 'float p=(float)(a.x<c.x);float q=(float)(c.y<a.y);' + EARLY, APART),
+    # The same registers as in the first, on other lanes and the other way round:
+    # it joins, and the row behind it differs from it in one register only.
+    'product, factors from other lanes': (C + 'float p=a.x*c.x;float q=c.y*a.w;' + EARLY, JOINS),
     'factors from other registers': (C + 'float p=a.x*c.x;float q=c.y*c.w;' + EARLY, APART),
     'different operations': (C + 'float p=a.x*c.x;float q=a.y+c.y;' + EARLY, APART),
     # Stays apart by its registers before the order is asked; the order tests
