@@ -1100,7 +1100,46 @@ fn an_export_need_not_read_its_own_files() {
     use std::os::unix::fs::PermissionsExt;
     const FOLDER: &str = "VAG_GUI_TEST_FOLDER";
     const FAIL_AT: &str = "VAG_GUI_TEST_FAIL_AT";
+    const SWAP_L: &str = "VAG_GUI_TEST_SWAP_L";
     if let Some(folder) = std::env::var_os(FOLDER) {
+        if std::env::var_os(SWAP_L).is_some() {
+            // While R is installed, L is removed and replaced by a foreign file of the same
+            // length within the same clock tick.  Holding the write-only L open keeps its inode
+            // from being reused, so the foreign L is always detected and left alone.
+            for round in 0..100 {
+                for fail_right in [false, true] {
+                    let sub = tempfile::tempdir_in(&folder).unwrap();
+                    let [left, right] = ["a_L.vag", "a_R.vag"].map(|n| sub.path().join(n));
+                    fs::write(&left, b"old left").unwrap();
+                    fs::write(&right, b"old right").unwrap();
+                    fs::set_permissions(&left, fs::Permissions::from_mode(0o600)).unwrap();
+                    fs::set_permissions(&right, fs::Permissions::from_mode(0o600)).unwrap();
+                    let old = existing(&[left.clone(), right.clone()]).unwrap();
+                    let files = [(left.clone(), b"new left".to_vec()), (right.clone(), b"new right".to_vec())];
+                    let mut count = 0;
+                    let result = write_files_with(&files, &old, &mut write_synced, &mut |from, to| {
+                        count += 1;
+                        if count == 4 {
+                            fs::remove_file(&left)?;
+                            fs::write(&left, b"not ours")?;
+                            if fail_right {
+                                return Err(io::Error::other("made to fail"));
+                            }
+                        }
+                        fs::rename(from, to)
+                    });
+                    let err = result.expect_err(&format!("round {round} fail_right={fail_right}: swapped L must not pass for ours"));
+                    assert!(err.contains("left alone"), "round {round} fail_right={fail_right}: {err}");
+                    if !fail_right {
+                        assert!(err.contains("changed while the export was finished"), "round {round}: {err}");
+                    }
+                    fs::set_permissions(&left, fs::Permissions::from_mode(0o600)).unwrap();
+                    assert_eq!(fs::read(&left).unwrap(), b"not ours", "round {round} fail_right={fail_right}");
+                    assert_eq!(fs::read(&right).unwrap(), b"old right", "round {round} fail_right={fail_right}");
+                }
+            }
+            return;
+        }
         let fail_at: usize = std::env::var(FAIL_AT).unwrap().parse().unwrap();
         let [left, right] = ["a_L.vag", "a_R.vag"].map(|n| Path::new(&folder).join(n));
         let old = existing(&[left.clone(), right.clone()]).unwrap();
@@ -1137,6 +1176,16 @@ fn an_export_need_not_read_its_own_files() {
         let which = if fail_at == 0 { "new" } else { "old" };
         assert_eq!((read("a_L.vag"), read("a_R.vag")), (format!("{which} left").into_bytes(), format!("{which} right").into_bytes()));
     }
+    let dir = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new("sh")
+        .args(["-c", "umask 0444 && exec \"$0\" --exact an_export_need_not_read_its_own_files"])
+        .arg(std::env::current_exe().unwrap())
+        .env(FOLDER, dir.path())
+        .env(SWAP_L, "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "swap L: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
 }
 
 #[test]

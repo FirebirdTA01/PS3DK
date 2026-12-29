@@ -120,10 +120,26 @@ fn look_and_hold(path: &Path) -> io::Result<Option<FileId>> {
 }
 
 /// Hold the file at `path` again after a rename, if it is the one with this id.
-/// Without the right to read it, the id has to do.
+/// When reading is refused (for example under `umask 0444`), open write-only
+/// without creating or truncating, and prove the opened file is ours by its id.
 fn hold_again(path: &Path, id: &FileId) -> FileId {
-    match look_and_hold(path) {
-        Ok(Some(now)) if now == *id => now,
+    let file = match look(path) {
+        Ok(Some(meta_id)) if meta_id == *id => File::open(path).or_else(|e| {
+            if e.kind() == io::ErrorKind::PermissionDenied {
+                OpenOptions::new().write(true).create(false).truncate(false).open(path)
+            } else {
+                Err(e)
+            }
+        }),
+        _ => return id.clone(),
+    };
+    match file.and_then(|file| {
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other("it is not a regular file"));
+        }
+        id_of(file)
+    }) {
+        Ok(now) if now == *id => now,
         _ => id.clone(),
     }
 }
