@@ -188,6 +188,9 @@ The version stamped into builds is generated from the most recent
   before.  In fragment programs `C[5]` and `C` no longer name a register, a uniform the program does not use
   records none, and a used `register(C1024)` or higher is refused.  `sampler2D tex : C[3];` in a uniform
   struct sampled the wrong texture.
+- **`rsx-cg-compiler`: the names of shader inputs and outputs in the container.**  They are recorded in
+  capitals and with their bracket: `texcoord1` gives `TEXCOORD1`, `TEXCOORD[01]` gives `TEXCOORD[1]`.  A vertex
+  input without a semantic has an empty name, no longer `ATTR0`.  Registers and microcode are the same.
 - **`rsx-cg-compiler`: `uniform S p : C5;` and `register(c5)` on a struct.**  The register was dropped without a
   message: the members got automatic registers, and a sampler in it used unit 0.  They count up from the given number now.
   A member keeps its own (`float4 b : C9;`), and names like `TEXUNIT2` reach the samplers.  `TEXUNIT` on a struct with
