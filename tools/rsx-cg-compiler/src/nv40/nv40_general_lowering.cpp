@@ -16975,11 +16975,6 @@ struct JoinLanesRequest
     // The report (RSX_FP_JOIN_LANES=2): the first build that joins says why
     // the other single-lane instructions stayed alone.
     std::map<std::string, int>* reasons = nullptr;
-    // The packing and order the program without joins was taken from (bit 0
-    // packed, bit 1 lowered order), noted by every build; `only` asks for a
-    // build of that one alone, -1 for all of them.
-    int chosen = 0;
-    int only = -1;
 };
 static thread_local JoinLanesRequest joinLanesRequest;
 
@@ -17357,10 +17352,6 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
     // program's register count limits how many fragments the hardware keeps
     // in flight, so a register is worth more than the instruction or two the
     // schedule can save.
-    if (joinLanesRequest.apply && joinLanesRequest.only >= 0 && opts.opt != rsx_cg::OptLevel::O0) {
-        Candidate one = make((joinLanesRequest.only & 1) != 0, (joinLanesRequest.only & 2) != 0, nullptr);
-        return finish(one, {});
-    }
     bool plainLoweredFewer = false;
     Candidate plainSched = make(false, false, &plainLoweredFewer);
     Candidate plainLowered;
@@ -17411,8 +17402,6 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
     Candidate* best = pick(all, {});
     if (!best)
         best = plainBest;
-    joinLanesRequest.chosen = (best == &packedSched || best == &packedLowered ? 1 : 0) |
-                              (best == &plainLowered || best == &packedLowered ? 2 : 0);
     return finish(*best, {&plainSched, &plainLowered, &packedSched, &packedLowered});
 }
 
@@ -17438,7 +17427,6 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     };
     UcodeOutput out = buildFragmentProgram(module, entry, opts, &attrs, false, false, split);
-    int orderChosen = joinLanesRequest.chosen;
     const char* setting = std::getenv("RSX_FP_SPLIT_PRODUCTS");
     if (split && out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
         const uint32_t instructions = attrs.instructionCount;
@@ -17455,7 +17443,6 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 attrs = std::move(other);
                 splitChosen = true;
                 shareChosen = shareInputs;
-                orderChosen = joinLanesRequest.chosen;
             }
         }
     }
@@ -17470,7 +17457,6 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         FpJoinPending pending;
         pending.splitProducts = splitChosen;
         pending.shareInputs = shareChosen;
-        pending.order = orderChosen;
         pending.seconds = seconds();
         out.joinPending = std::make_shared<FpJoinPending>(pending);
     }
@@ -17484,8 +17470,6 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
 // shorter and needs no more registers.  Joining moves the second result up,
 // which can cost a register; then pairs that lie close together are tried
 // alone.  RSX_FP_JOIN_LANES=0 turns the step off, =2 reports.
-// A trial, not decided: =3 reports and builds the joined program only in
-// the packing and order the program without joins was taken from.
 // For listings only: =4 reports and takes the joined program whatever its
 // counts, so that one that is thrown away can be looked at.
 void joinFragmentProgramLanes(const IRModule& module, const IRFunction& entry,
@@ -17498,14 +17482,12 @@ void joinFragmentProgramLanes(const IRModule& module, const IRFunction& entry,
     if (!pending || out.joined || !out.ok || opts.opt == rsx_cg::OptLevel::O0 || (joinSetting && joinSetting[0] == '0'))
         return;
     const bool force = joinSetting && joinSetting[0] == '4';
-    const bool report = joinSetting && (joinSetting[0] == '2' || joinSetting[0] == '3' || force);
-    const int only = joinSetting && joinSetting[0] == '3' ? pending->order : -1;
+    const bool report = joinSetting && (joinSetting[0] == '2' || force);
     std::map<std::string, int> reasons;
     for (const size_t distance : {size_t{48}, size_t{8}}) {
         joinLanesRequest = JoinLanesRequest{};
         joinLanesRequest.apply = true;
         joinLanesRequest.distance = distance;
-        joinLanesRequest.only = only;
         joinLanesRequest.reasons = report && distance == 48 ? &reasons : nullptr;
         FpAttributes other;
         bool ignored = false;

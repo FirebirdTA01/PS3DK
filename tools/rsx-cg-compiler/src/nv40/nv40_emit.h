@@ -131,7 +131,6 @@ struct FpJoinPending
 {
     bool   splitProducts = false;   // the build without joins took the split products,
     bool   shareInputs = false;     // with one copy of an input for all of them
-    int    order = 0;               // its packing and order (bit 0 packed, bit 1 lowered order)
     double seconds = 0;             // what the lowering without joins took, for the report
 };
 
