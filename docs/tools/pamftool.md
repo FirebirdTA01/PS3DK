@@ -337,10 +337,10 @@ The commands (extract, create and mux, not the parser) additionally refuse:
   for video, the pair (BD, private id) for private streams): the first entry
   would take all of the data and the second an empty file, with no message,
 - an output path that exists and is not a regular file (directory, symlink,
-  device), with or without `--force`; a dangling symlink is refused too, and
+  device), with or without `--force`; a dangling symlink is refused too,
+- an output that is one of the inputs, also as a hard link to it, with or without
+  `--force`, and
 - an existing output file without `--force`.
-
-`create` also refuses an output that is one of its inputs.
 
 With `--force` the old file is removed before the new one is written, so if the
 writing fails (disk full, no permission to create the file) the old output is

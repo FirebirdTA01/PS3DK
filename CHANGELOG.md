@@ -166,6 +166,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`pamftool mux --force` and `extract --force` no longer write over their own input.**  With the
+  template or a stream as the output of `mux`, or an input in the output folder that has the name of a
+  stream, the source was lost without a message.  All commands now refuse an output that is one of
+  their inputs, also when it is a hard link to it.
+
 - **`rsx-cg-compiler`: wrong values in fragment loops with a write under a condition.**  In a fragment
   program with a loop whose bound is known only at run time, a variable written under a condition
   inside the loop could be read too early or too late: the step that takes copies out joined two

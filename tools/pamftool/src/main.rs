@@ -241,6 +241,27 @@ fn check_output_path(path: &std::path::Path, force: bool) -> Result<(), ExitCode
     }
 }
 
+/// Check that no output is one of the files that it is made from, whatever names or links
+/// lead to it.  An existing file that cannot be told from them is refused too.  Used by
+/// extract, create and mux, before anything is written.
+fn check_sources<'a>(outputs: impl IntoIterator<Item = &'a std::path::Path>, sources: &[&std::path::Path]) -> Result<(), ExitCode> {
+    for output in outputs {
+        match std::fs::symlink_metadata(output) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(fail(format!("cannot write {}: {e}", output.display()))),
+            Ok(_) => {}
+        }
+        for source in sources {
+            match same_file::is_same_file(output, source) {
+                Ok(false) => {}
+                Ok(true) => return Err(fail(format!("{} is an input and the output: it is the same file as {}", output.display(), source.display()))),
+                Err(e) => return Err(fail(format!("cannot tell whether {} is {}: {e}", output.display(), source.display()))),
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Open an output path for writing: with --force an existing regular file is
 /// removed and a new one written in its place (so a hard link to it is not
 /// written into); without it the file must not exist (create_new).
@@ -344,8 +365,12 @@ fn extract_cmd(args: &[std::ffi::OsString]) -> ExitCode {
     }
     // Every pack checked out and every output path free: only now is the output
     // directory created, so a refused file leaves no empty directory behind.
+    // A path like "in/new/.." leads to "in" only now, so the outputs are compared here.
     if let Err(e) = std::fs::create_dir_all(outdir) {
         return fail(format!("cannot create {}: {e}", outdir.display()));
+    }
+    if let Err(code) = check_sources(out_paths.iter().map(|p| p.as_path()), &[std::path::Path::new(&positional[0])]) {
+        return code;
     }
     // Write the files.  A real write error halfway (disk full) may leave a part
     // of the files behind; that is the one case where partial output can appear.
@@ -443,11 +468,9 @@ fn create_cmd(args: &[std::ffi::OsString]) -> ExitCode {
         return code;
     }
     // --force must not replace one of the inputs.
-    for input in [Some(video), lpcm].into_iter().flatten() {
-        let same = std::fs::canonicalize(input).ok().zip(std::fs::canonicalize(out_path).ok());
-        if same.is_some_and(|(a, b)| a == b) {
-            return fail(format!("create: {} is an input and the output", out_path.display()));
-        }
+    let sources: Vec<&std::path::Path> = [Some(video), lpcm].into_iter().flatten().map(std::path::Path::new).collect();
+    if let Err(code) = check_sources([out_path], &sources) {
+        return code;
     }
     let video = match read_input(std::path::Path::new(video)) {
         Ok(d) => d,
@@ -541,6 +564,10 @@ fn mux_cmd(args: &[std::ffi::OsString]) -> ExitCode {
     // directory, not any other non-regular file.  Checked with the same helper
     // extract uses, before anything is written.
     if let Err(code) = check_output_path(out_path, force) {
+        return code;
+    }
+    let sources: Vec<&std::path::Path> = std::iter::once(&like).chain(&positional[1..]).map(std::path::Path::new).collect();
+    if let Err(code) = check_sources([out_path], &sources) {
         return code;
     }
     let out = match pamftool::mux_pamf(&template, &inputs) {

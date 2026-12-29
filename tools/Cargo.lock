@@ -2322,6 +2322,7 @@ name = "pamftool"
 version = "0.0.0"
 dependencies = [
  "ps3dk-version",
+ "same-file",
  "thiserror 1.0.69",
 ]
 

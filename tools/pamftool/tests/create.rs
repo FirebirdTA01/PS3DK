@@ -974,6 +974,52 @@ fn an_existing_output_is_safe() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// create, mux and extract, with --force, by the same name and by a hard link.
+#[test]
+fn a_source_is_never_replaced() {
+    let dir = temp_dir("sources");
+    std::fs::write(dir.join("v.h264"), Video::default().stream(&pictures(1, 5, false, |_| 100))).unwrap();
+    std::fs::write(dir.join("a.pcm"), lpcm(4)).unwrap();
+    std::fs::write(dir.join("other.pcm"), vec![0; 4 * 960]).unwrap();
+    let good = |args: &[&str]| assert_eq!(tool(&dir, args).0, 0, "{args:?}");
+    good(&["create", "--video", "v.h264", "--lpcm", "a.pcm", "t.pam"]);
+    // Extracting this one would write a stream under its own name.
+    std::fs::create_dir(dir.join("x")).unwrap();
+    std::fs::copy(dir.join("t.pam"), dir.join("x/stream-1.pcm")).unwrap();
+    for (source, link) in [("t.pam", "t2.pam"), ("v.h264", "v2.pam"), ("a.pcm", "a2.pam"), ("x/stream-1.pcm", "in.pam")] {
+        std::fs::hard_link(dir.join(source), dir.join(link)).unwrap();
+    }
+    let all = ["t.pam", "v.h264", "a.pcm", "other.pcm", "x/stream-1.pcm"];
+    let read = || all.map(|name| std::fs::read(dir.join(name)).unwrap());
+    let before = read();
+    let mut cases = Vec::new();
+    for out in ["t.pam", "./t.pam", "t2.pam"] {
+        cases.push((vec!["mux", "--like", "t.pam", "--force", out, "v.h264", "other.pcm"], out, "t.pam"));
+    }
+    for (out, source) in [("v.h264", "v.h264"), ("v2.pam", "v.h264"), ("a.pcm", "a.pcm"), ("a2.pam", "a.pcm")] {
+        cases.push((vec!["mux", "--like", "t.pam", "--force", out, "v.h264", "a.pcm"], out, source));
+        cases.push((vec!["create", "--force", "--video", "v.h264", "--lpcm", "a.pcm", out], out, source));
+    }
+    for input in ["x/stream-1.pcm", "in.pam"] {
+        for folder in ["x", "x/new/.."] {
+            let _ = std::fs::remove_dir(dir.join("x/new"));
+            let (code, _, err) = tool(&dir, &["extract", "--force", input, folder]);
+            assert!(code == 1 && err.contains("stream-1.pcm is an input and the output") && err.contains(input), "{folder}: {err}");
+            // Nothing is written before all outputs are checked.
+            assert!(read() == before && !dir.join("x/stream-0.h264").exists());
+        }
+    }
+    for (args, out, source) in cases {
+        let (code, _, err) = tool(&dir, &args);
+        assert!(code == 1 && err.contains(&format!("{out} is an input and the output: it is the same file as {source}")), "{args:?}: {err}");
+        assert!(read() == before, "{args:?}");
+    }
+    // Any other file is replaced as before.
+    good(&["mux", "--like", "t.pam", "--force", "other.pcm", "v.h264", "a.pcm"]);
+    assert!(std::fs::read(dir.join("other.pcm")).unwrap() == before[0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn mistyped_commands_are_refused() {
     let dir = temp_dir("options");
