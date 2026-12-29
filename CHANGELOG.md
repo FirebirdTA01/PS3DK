@@ -207,6 +207,10 @@ The version stamped into builds is generated from the most recent
   A member keeps its own (`float4 b : C9;`), and names like `TEXUNIT2` reach the samplers.  `TEXUNIT` on a struct with
   numbers in it is refused.
 
+- **`rsx-cg-compiler`: one output semantic used twice through a struct is refused (C5121).**  Two members with
+  `POSITION`, or a member and an `out` parameter, compiled without a message, and one of the values was lost.
+- **`rsx-cg-compiler`: `out S a, out S b` with a struct inside `S`.**  Members without a semantic got the same
+  output in both, and one of the values was lost.
 - **`rsx-cg-compiler`: `return (int)x;` from a vertex program fills all four components.**  Only the first
   one had the number.
 - **`rsx-cg-compiler`: lost writes to a `static` variable.**  With a parameter or a local of the same name

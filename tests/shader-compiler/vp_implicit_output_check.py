@@ -22,6 +22,7 @@ from vp_pow_vector_check import evaluate
 TEXCOORD0, UNASSIGNED, TYPE_OUT = 3220, 3256, 0x1002
 D = 'struct D { float2 t; float4 u; float s; }; '
 T = 'struct T { float4 t; float4 u; }; '
+N = T + 'struct E { T n; }; '
 HELPERS = ('void ho(float4 q, out float4 r) { r = q * 2; } void hi(inout float4 r) { r = r * 3; } '
            'void hn(float4 q, out float4 r) { ho(q, r); } void h2(float2 q, out float2 r) { r = q; } ')
 mul = lambda a, k: [x * k for x in a]
@@ -63,6 +64,14 @@ CASES = {
                      {0: lambda a, b: a[:2] + [None, None], 1: lambda a, b: b, 2: lambda a, b: [1.0, None, None, None],
                       3: lambda a, b: b[:2] + [None, None], 4: lambda a, b: a, 5: lambda a, b: [2.0, None, None, None]},
                      {'d.t': 0, 'd.u': 1, 'd.s': 2, 'e.t': 3, 'e.u': 4, 'e.s': 5}),
+    # The inner structs of two parameters: each has its own slots.
+    'nested_twice': (N, 'out E d, out E e', 'd.n.t = a; d.n.u = b; e.n.t = a * 2; e.n.u = b * 2;',
+                     {0: lambda a, b: a, 1: lambda a, b: b, 2: lambda a, b: mul(a, 2), 3: lambda a, b: mul(b, 2)},
+                     {'d.n.t': 0, 'd.n.u': 1, 'e.n.t': 2, 'e.n.u': 3}),
+    'nested_twice_parts': (N, 'out E d, out E e', 'd.n.u = a; e.n.t = b;',
+                           {0: lambda a, b: a, 1: lambda a, b: b}, {'d.n.u': 0, 'e.n.t': 1}),
+    'nested_deep_twice': (N + 'struct F { E m; }; ', 'out F d, out F e', 'd.m.n.t = a; e.m.n.t = b;',
+                          {0: lambda a, b: a, 1: lambda a, b: b}, {'d.m.n.t': 0, 'e.m.n.t': 1}),
     # What counts as written: w is behind v, so a wrong answer moves its index.
     'helper_out': (HELPERS, 'out float4 v, out float4 w', 'ho(a, v); w = b;',
         {0: lambda a, b: mul(a, 2), 1: lambda a, b: b}, {'v': 0, 'w': 1}),
