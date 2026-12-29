@@ -1100,7 +1100,61 @@ fn an_export_need_not_read_its_own_files() {
     use std::os::unix::fs::PermissionsExt;
     const FOLDER: &str = "VAG_GUI_TEST_FOLDER";
     const FAIL_AT: &str = "VAG_GUI_TEST_FAIL_AT";
+    const SWAP_L: &str = "VAG_GUI_TEST_SWAP_L";
     if let Some(folder) = std::env::var_os(FOLDER) {
+        if std::env::var_os(SWAP_L).is_some() {
+            // While R is installed, L is removed and replaced by a foreign file of the same
+            // length within the same clock tick.  Holding the write-only L open keeps its inode
+            // from being reused, so the foreign L is always detected and left alone.
+            for round in 0..10 {
+                for fail_right in [false, true] {
+                    let sub = tempfile::tempdir_in(&folder).unwrap();
+                    fs::set_permissions(sub.path(), fs::Permissions::from_mode(0o700)).unwrap();
+                    let [left, right] = ["a_L.vag", "a_R.vag"].map(|n| sub.path().join(n));
+                    fs::write(&left, b"old left").unwrap();
+                    fs::write(&right, b"old right").unwrap();
+                    fs::set_permissions(&left, fs::Permissions::from_mode(0o600)).unwrap();
+                    fs::set_permissions(&right, fs::Permissions::from_mode(0o600)).unwrap();
+                    let old = existing(&[left.clone(), right.clone()]).unwrap();
+                    let files = [(left.clone(), b"new left".to_vec()), (right.clone(), b"new right".to_vec())];
+                    let mut count = 0;
+                    let result = write_files_with(&files, &old, &mut write_synced, &mut |from, to| {
+                        count += 1;
+                        if count == 4 {
+                            #[cfg(target_os = "linux")]
+                            {
+                                use std::os::unix::fs::MetadataExt;
+                                let live = fs::metadata(&left).unwrap();
+                                let want = (live.dev(), live.ino());
+                                let held = fs::read_dir("/proc/self/fd")
+                                    .unwrap()
+                                    .flatten()
+                                    .any(|entry| fs::metadata(entry.path()).ok().is_some_and(|m| (m.dev(), m.ino()) == want));
+                                assert!(
+                                    held,
+                                    "round {round} fail_right={fail_right}: a_L.vag ({want:?}) is not held open in /proc/self/fd"
+                                );
+                            }
+                            fs::remove_file(&left)?;
+                            fs::write(&left, b"not ours")?;
+                            if fail_right {
+                                return Err(io::Error::other("made to fail"));
+                            }
+                        }
+                        fs::rename(from, to)
+                    });
+                    let err = result.expect_err(&format!("round {round} fail_right={fail_right}: swapped L must not pass for ours"));
+                    assert!(err.contains("left alone"), "round {round} fail_right={fail_right}: {err}");
+                    if !fail_right {
+                        assert!(err.contains("changed while the export was finished"), "round {round}: {err}");
+                    }
+                    fs::set_permissions(&left, fs::Permissions::from_mode(0o600)).unwrap();
+                    assert_eq!(fs::read(&left).unwrap(), b"not ours", "round {round} fail_right={fail_right}");
+                    assert_eq!(fs::read(&right).unwrap(), b"old right", "round {round} fail_right={fail_right}");
+                }
+            }
+            return;
+        }
         let fail_at: usize = std::env::var(FAIL_AT).unwrap().parse().unwrap();
         let [left, right] = ["a_L.vag", "a_R.vag"].map(|n| Path::new(&folder).join(n));
         let old = existing(&[left.clone(), right.clone()]).unwrap();
@@ -1137,6 +1191,16 @@ fn an_export_need_not_read_its_own_files() {
         let which = if fail_at == 0 { "new" } else { "old" };
         assert_eq!((read("a_L.vag"), read("a_R.vag")), (format!("{which} left").into_bytes(), format!("{which} right").into_bytes()));
     }
+    let dir = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new("sh")
+        .args(["-c", "umask 0444 && exec \"$0\" --exact an_export_need_not_read_its_own_files"])
+        .arg(std::env::current_exe().unwrap())
+        .env(FOLDER, dir.path())
+        .env(SWAP_L, "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "swap L: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
 }
 
 #[test]
@@ -1992,5 +2056,351 @@ fn an_effect_behind_the_exported_loop_is_not_mistaken_for_a_cut() {
         assert_eq!(model.unsaved(), behind, "{effect}: after the export");
         model.undo();
         assert_eq!(model.unsaved(), None, "{effect}");
+    }
+}
+
+#[test]
+fn a_crossfade_repairs_the_second_pass_of_the_encoded_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    // At its highest at the loop start and near its lowest at the end.
+    let samples: Vec<i16> = (0..2940).map(|i| (10_000.0 * ((f64::from(i) - 2800.0) * 0.11).cos()) as i16).collect();
+    let mut model = open(dir.path(), "a.wav", &write_wav(&samples, 1, 22_050).unwrap(), NoDevice);
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "2800".into(), "2940".into());
+    // The decoder takes its last two samples along to the loop start.  When the end
+    // does not fit there, the second pass begins wrong, which is the click.
+    let wrong = |model: &Model| {
+        let sound = model.sound.as_ref().unwrap();
+        let file = encode_vag_channel(&sound.channels[0], sound.rate, "a", Some((2800, 2940))).unwrap();
+        let played: Vec<i16> = VagPlayer::new(&file).unwrap().take(110).flatten().collect();
+        (0..28).map(|i| (i32::from(played[2940 + i]) - i32::from(played[2800 + i])).abs()).max().unwrap()
+    };
+    let before = wrong(&model);
+    assert!(before > 5000, "{before}");
+    model.set_crossfade(141);
+    model.crossfade_loop();
+    assert!(model.status.0 == Level::Bad && model.status.1.contains("1 to 140"), "{}", model.status.1);
+    model.set_crossfade(84);
+    model.crossfade_loop();
+    assert_eq!(model.status.1, "Crossfade of 84 samples at the join. The loop has changed with it");
+    let after = wrong(&model);
+    assert!(after * 10 < before, "{after} of {before}");
+    assert_eq!(model.loop_range(), Ok(Some((2800, 2940))));
+}
+
+#[test]
+fn mono_is_exported_as_one_file_and_is_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(2), NoDevice);
+    assert_eq!((model.outputs().unwrap().len(), model.crossfade()), (2, 220));
+    model.to_mono();
+    assert_eq!((model.status.1.as_str(), model.unsaved()), ("Stereo to mono", Some("the edits")));
+    assert_eq!(model.outputs().unwrap().len(), 1);
+    model.to_mono();
+    assert_eq!(model.status, (Level::Info, "Nothing changed".into()));
+    // The opened file does not have the end in one channel.
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "28".into(), "1400".into());
+    model.export();
+    wait(&mut model);
+    assert_eq!(model.unsaved(), Some("the sound behind the loop end, which was not exported"));
+    model.undo();
+    assert_eq!(model.outputs().unwrap().len(), 2);
+}
+
+#[test]
+fn a_crossfade_in_a_vag_warns() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), Some((560, 2800)));
+    model.crossfade_loop();
+    assert!(model.is_treated() && !model.is_shifted(), "{}", model.status.1);
+    model.undo();
+    assert!(!model.is_treated() && model.is_vag());
+}
+
+#[test]
+fn undo_of_mono_brings_the_pair_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(2), NoDevice);
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "280".into(), "2800".into());
+    model.set_stem("b".into());
+    let names = |model: &Model| model.outputs().unwrap().iter().map(|p| p.file_name().unwrap().to_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let (old, pair) = (seen(&model), names(&model));
+    assert_eq!(pair, ["b_L.vag", "b_R.vag"]);
+    model.to_mono();
+    assert_eq!(names(&model), ["b.vag"]);
+    model.set_format(Format::Wav);
+    assert_eq!(names(&model), ["b.wav"]);
+    model.set_format(Format::Vag);
+    assert_eq!((names(&model), model.loop_range()), (vec!["b.vag".to_owned()], Ok(Some((280, 2800)))));
+    model.undo();
+    assert_eq!((names(&model), seen(&model) == old), (pair, true));
+    model.redo();
+    assert_eq!((names(&model), model.loop_range()), (vec!["b.vag".to_owned()], Ok(Some((280, 2800)))));
+}
+
+#[test]
+fn another_rate_is_a_step_with_everything_that_hangs_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), Some((560, 2800)));
+    assert_eq!((model.new_rate, model.crossfade()), (44_100, 441));
+    model.change_rate();
+    assert_eq!(model.status, (Level::Info, "Nothing changed".into()));
+    model.new_rate = 22_050;
+    model.change_rate();
+    wait(&mut model);
+    assert_eq!(model.status.1, "Sample rate 22050 Hz, 1400 samples. The loop 560 to 2800 became 280 to 1400");
+    assert_eq!((model.sound.as_ref().unwrap().rate, model.loop_range(), model.crossfade()), (22_050, Ok(Some((280, 1400))), 220));
+    assert!(model.is_treated() && !model.is_vag() && !model.is_shifted());
+    assert_eq!(model.unsaved(), Some("the edits"), "the loop is that of the file");
+    model.export();
+    wait(&mut model);
+    assert_eq!(vag_info(&fs::read(dir.path().join("b.vag")).unwrap()).unwrap().sample_rate, 22_050);
+    assert_eq!(model.unsaved(), None);
+    model.set_crossfade(50);
+    model.undo();
+    assert_eq!((model.new_rate, model.crossfade(), model.loop_range()), (44_100, 50, Ok(Some((560, 2800)))));
+    assert!(model.is_vag() && !model.is_treated());
+}
+
+#[test]
+fn another_rate_says_what_happens_to_the_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), Some((280, 2800)));
+    model.new_rate = 48_000;
+    let (old, moved) = model.rated_loop().unwrap();
+    assert_eq!((old, moved.range, moved.exact), (280..2800, Some(308..3024), false));
+    model.change_rate();
+    wait(&mut model);
+    assert_eq!(model.status.1, "Sample rate 48000 Hz, 3048 samples. The loop 280 to 2800 became 308 to 3024, the nearest blocks, so its join can click");
+    assert_eq!((model.loop_range(), model.export_blocked()), (Ok(Some((308, 3024))), None));
+    // 24 samples are left behind the loop, and no file has them.
+    model.export();
+    wait(&mut model);
+    assert_eq!(model.unsaved(), Some("the sound behind the loop end, which was not exported"));
+    model.undo();
+    assert_eq!((model.loop_range(), model.is_vag()), (Ok(Some((280, 2800))), true));
+    // Both ends at 56.
+    (model.loop_start, model.loop_end) = ("280".into(), "308".into());
+    model.new_rate = 8000;
+    assert_eq!(model.rated_loop().unwrap().1.range, None);
+    model.change_rate();
+    wait(&mut model);
+    assert!(!model.loop_on && model.status.1.contains("Both ends of the loop 280 to 308 would be the same block. Nothing of the loop is left, so it is off"), "{}", model.status.1);
+}
+
+#[test]
+fn nothing_else_happens_while_the_rate_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), Recorder::default());
+    let len = model.sound.as_ref().unwrap().len();
+    model.selection = 0..28;
+    model.delete();
+    model.play(Mode::Selection);
+    model.new_rate = 11_025;
+    model.change_rate();
+    assert!(model.is_converting() && model.is_busy() && !model.is_exporting());
+    assert!(model.playing().is_none() && model.status.1.contains("Changing the sample rate to 11025 Hz"));
+    let before = seen(&model);
+    // Also a second click.
+    for act in [Model::delete, Model::undo, Model::insert_silence, Model::change_rate] as [fn(&mut Model); 4] {
+        act(&mut model);
+        assert!(model.is_converting() && seen(&model) == before && model.status.1.contains("still changing the sample rate"));
+    }
+    model.export();
+    assert!(!model.is_exporting() && model.status.1.contains("the sample rate is being changed"));
+    model.play_or_stop();
+    model.play(Mode::Encoded);
+    assert!(model.playing().is_none() && model.is_converting());
+    let opened = model.opened;
+    model.open(&dir.path().join("a.wav"));
+    assert!(model.opened == opened && model.status.1.contains("open the file when that is done"));
+    // A question about old files from before starts no export.
+    model.confirm = Some(Vec::new());
+    model.answer(true);
+    assert!(!model.is_exporting() && model.status.1.contains("nothing was written"));
+    assert_eq!(model.unsaved(), Some("the edits"));
+    wait(&mut model);
+    let sound = model.sound.as_ref().unwrap();
+    assert_eq!((sound.rate, sound.len(), model.undo_name()), (11_025, (len - 28).div_ceil(2), Some("Sample rate")));
+    assert!(!model.is_converting() && !dir.path().join("a.vag").exists());
+    model.undo();
+    model.undo();
+    assert_eq!(model.unsaved(), None, "one step for the rate and one for the cut");
+}
+
+#[test]
+fn what_clips_at_another_rate_is_refused_at_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    model.new_rate = 48_000;
+    model.volume = 24.0;
+    model.allow_clipping = true;
+    model.apply_effect(Effect::Volume(24.0));
+    model.allow_clipping = false;
+    let before = seen(&model);
+    model.change_rate();
+    // Not what is switched on later.
+    model.allow_clipping = true;
+    wait(&mut model);
+    assert!(model.status.0 == Level::Bad && seen(&model) == before, "{}", model.status.1);
+    model.change_rate();
+    wait(&mut model);
+    assert!(model.status.1.contains("samples were too loud and are cut off") && model.sound.as_ref().unwrap().rate == 48_000);
+}
+
+#[test]
+fn the_loop_of_the_preview_comes_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), Some((560, 2800)));
+    model.new_rate = 22_050;
+    let shown = model.rated_loop().unwrap().1.range.unwrap();
+    model.change_rate();
+    assert!(model.is_converting());
+    model.move_loop(LoopEdge::End, 1400);
+    assert_eq!(model.loop_range(), Ok(Some((560, 2800))), "the handles are locked");
+    // Nor by what stands in the fields, whole or half typed.
+    for end in ["1400", "14x"] {
+        model.loop_end = end.into();
+        wait(&mut model);
+        assert_eq!(model.loop_range(), Ok(Some((shown.start as u64, shown.end as u64))));
+        assert_eq!(model.sound.as_ref().unwrap().rate, 22_050);
+        model.undo();
+        assert_eq!(model.loop_range(), Ok(Some((560, 2800))));
+        model.new_rate = 22_050;
+        model.change_rate();
+    }
+    wait(&mut model);
+    model.move_loop(LoopEdge::End, 700);
+    assert_eq!(model.loop_range(), Ok(Some((280, 700))));
+}
+
+#[test]
+fn a_set_crossfade_stays_at_every_rate() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), None);
+    let to = |model: &mut Model, rate| {
+        model.new_rate = rate;
+        model.change_rate();
+        wait(model);
+        model.crossfade()
+    };
+    assert_eq!((to(&mut model, 22_050), to(&mut model, 48_000)), (220, 480), "10 ms");
+    model.undo();
+    model.undo();
+    // It is the proposal at the next rate, but the user has set it.
+    model.set_crossfade(220);
+    assert_eq!((to(&mut model, 22_050), to(&mut model, 48_000)), (220, 220));
+    model.undo();
+    model.undo();
+    assert_eq!(model.crossfade(), 220);
+    model.redo();
+    model.redo();
+    assert_eq!(model.crossfade(), 220);
+    model.undo();
+    model.undo();
+    model.set_crossfade(441);
+    assert_eq!(to(&mut model, 22_050), 220, "the proposal again");
+    model.set_crossfade(50);
+    let path = dir.path().join("a.vag");
+    model.open(&path);
+    assert_eq!(model.crossfade(), 441, "another file");
+}
+
+#[test]
+fn the_numbers_of_a_loop_count_only_at_their_rate() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = |model: &mut Model, rate| {
+        model.new_rate = rate;
+        model.change_rate();
+        wait(model);
+    };
+    let save = |model: &mut Model, format| {
+        model.set_format(format);
+        model.export();
+        model.answer(true);
+        wait(model);
+    };
+    let with = |model: &mut Model, range: Option<(u32, u32)>| {
+        model.loop_on = range.is_some();
+        let (start, end) = range.unwrap_or((0, 28));
+        (model.loop_start, model.loop_end) = (start.to_string(), end.to_string());
+        model.unsaved()
+    };
+    // Once from the opened file, once from the last VAG.
+    let mut from_file = open_vag(dir.path(), &tone(2800, 0.11), Some((280, 2800)));
+    fs::write(dir.path().join("c.wav"), write_wav(&tone(2800, 0.11), 1, 44_100).unwrap()).unwrap();
+    let mut from_export = Model::new(Box::new(NoDevice));
+    from_export.open(&dir.path().join("c.wav"));
+    with(&mut from_export, Some((280, 2800)));
+    save(&mut from_export, Format::Vag);
+    assert_eq!(from_export.unsaved(), None);
+    for (model, off) in [(&mut from_file, Some("the loop")), (&mut from_export, None)] {
+        to(model, 88_200);
+        save(model, Format::Wav);
+        assert_eq!(model.loop_range(), Ok(Some((560, 5600))));
+        assert_eq!(model.unsaved(), None, "it has moved with the rate");
+        assert_eq!(with(model, Some((280, 2800))), Some("the loop"), "the same numbers are another place");
+        assert_eq!(with(model, None), off, "no loop is no loop at any rate");
+        with(model, Some((560, 5600)));
+        model.undo();
+        // There and back, the moved end is 2772 and that of the file 2800.
+        to(model, 48_000);
+        to(model, 44_100);
+        save(model, Format::Wav);
+        assert_eq!((model.loop_range(), model.unsaved()), (Ok(Some((280, 2772))), None));
+        assert_eq!(with(model, Some((280, 2800))), None, "the rate of the file again");
+        assert_eq!(with(model, Some((308, 2800))), Some("the loop"));
+    }
+}
+
+#[test]
+fn an_open_question_and_a_change_of_the_rate_wait_for_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(1), NoDevice);
+    let file = dir.path().join("a.vag");
+    fs::write(&file, b"old").unwrap();
+    model.export();
+    assert!(model.confirm.is_some());
+    model.new_rate = 11_025;
+    model.change_rate();
+    assert!(!model.is_converting() && model.confirm.is_some() && model.status.1.contains("first answer the question"));
+    model.answer(false);
+    // The other way round: a question that is there while the rate changes.
+    model.export();
+    let question = model.confirm.take();
+    model.change_rate();
+    assert!(question.is_some() && model.is_converting());
+    model.confirm = question;
+    model.answer(true);
+    assert!(model.is_converting() && !model.is_exporting() && model.status.1.contains("nothing was written"));
+    wait(&mut model);
+    assert_eq!((fs::read(&file).unwrap(), model.sound.as_ref().unwrap().rate), (b"old".to_vec(), 11_025));
+}
+
+#[test]
+fn no_loop_in_the_last_vag_counts_before_a_change_of_the_rate() {
+    // The loop that is exported at 22050 Hz, then no loop and that loop at 44100 Hz.
+    for (range, off, same_numbers) in [(None, None, Some("the loop")), (Some((280, 1120)), Some("the loop"), Some("the loop"))] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut model = open_vag(dir.path(), &tone(2800, 0.11), Some((560, 2800)));
+        let with = |model: &mut Model, range: Option<(u32, u32)>| {
+            model.loop_on = range.is_some();
+            let (start, end) = range.unwrap_or((0, 28));
+            (model.loop_start, model.loop_end) = (start.to_string(), end.to_string());
+            model.unsaved()
+        };
+        model.new_rate = 22_050;
+        model.change_rate();
+        wait(&mut model);
+        with(&mut model, range);
+        model.set_format(Format::Vag);
+        // Before any export, no loop is a change.
+        assert_eq!(model.unsaved(), Some("the edits and the loop"));
+        model.export();
+        wait(&mut model);
+        assert_eq!(vag_info(&fs::read(dir.path().join("b.vag")).unwrap()).unwrap().sample_rate, 22_050);
+        model.undo();
+        assert_eq!((model.sound.as_ref().unwrap().rate, model.loop_range(), model.unsaved()), (44_100, Ok(Some((560, 2800))), None));
+        assert_eq!(with(&mut model, None), off, "{range:?}");
+        assert_eq!(with(&mut model, Some((280, 1120))), same_numbers, "{range:?}");
     }
 }

@@ -7,12 +7,14 @@
 //! All channels always have the same length, and a change is made to all of them.
 
 mod effects;
+mod rate;
 
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-pub use effects::{clips, level, loudest_volume, Done, Effect, PEAK_DB, VOLUME_DB};
+pub use effects::{clips, level, longest_crossfade, loudest_volume, Done, Effect, PEAK_DB, VOLUME_DB};
+pub use rate::{rated_loop, Rated, RatedLoop, Rating, MAX_RATE_FACTOR};
 
 /// Samples of the opened sound that are still there, one after the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,8 +102,14 @@ pub enum EditError {
     /// The clip has no channel, or channels of different lengths.
     BadClip,
     TooLong,
+    /// One rate is 0, or more than [`MAX_RATE_FACTOR`] times the other.
+    RateFactor { from: u32, to: u32 },
+    /// A block of 0 samples.
+    NoBlock,
     /// An effect would cut off so many samples.
     TooLoud(usize),
+    NoLoop,
+    CrossfadeLength { count: usize, most: usize },
 }
 
 impl fmt::Display for EditError {
@@ -111,7 +119,11 @@ impl fmt::Display for EditError {
             EditError::NothingLeft => write!(f, "no samples would be left"),
             EditError::OtherRate { clip, sound } => write!(f, "the copied samples have {clip} Hz and the sound has {sound} Hz"),
             EditError::BadClip => write!(f, "the channels of the copied samples do not fit together"),
+            EditError::NoLoop => write!(f, "there is no loop"),
+            EditError::CrossfadeLength { count, most } => write!(f, "a crossfade of {count} samples does not fit; this loop can have 1 to {most}"),
             EditError::TooLong => write!(f, "the sound would be too long"),
+            EditError::RateFactor { from, to } => write!(f, "{from} Hz and {to} Hz are too far apart; one can be at most {MAX_RATE_FACTOR} times the other"),
+            EditError::NoBlock => write!(f, "a block has no samples"),
             EditError::TooLoud(count) => write!(f, "{count} samples would be too loud and cut off; switch on \"Allow clipping\" to do it anyway"),
         }
     }
