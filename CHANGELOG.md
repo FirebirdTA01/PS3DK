@@ -15,6 +15,12 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`pamftool build`: a PAMF from a project file.**  A `.pamfproj` file beside the sources names the
+  video, the sound, the settings and the output of one `create`, with paths that work on Windows and
+  Linux.  The sound may be a WAV file (48 kHz, 16 bit, stereo).  An unknown, doubled or wrong entry is
+  refused with its line and column.  `create` and `build` write beside the output, so an old file stays
+  when something fails.  See `docs/tools/pamftool.md`.
+
 - **Sample `hello-ppu-xmb-icon`: an animated icon on the XMB.**  Its build makes an `ICON1.PAM`
   with `pamftool create` and puts it into the package.  The video and the script that draws it are
   included.  Playback on a console has not been tried yet.

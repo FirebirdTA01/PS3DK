@@ -10,7 +10,7 @@
 //! systems standard (ISO/IEC 13818-1).
 
 use crate::avc::{self, AvcError, AvcStream};
-use crate::{check_ep_tables, parse_pamf, walk_packs, StreamType};
+use crate::{check_ep_tables, parse_pamf, walk_packs, buffer, list, push, MuxError, NoMemory, PamfError, StreamType};
 
 const PACK: usize = 2048;
 /// The presentation starts at one second of the 90 kHz clock.
@@ -28,8 +28,8 @@ const PACK_SPAN: i64 = 22_500;
 const VIDEO_BUFFER_MAX_KIB: usize = 2360;
 const VIDEO_BUFFER_MIN_KIB: usize = 285;
 const LPCM_BUFFER_KIB: usize = 128;
-/// 5 ms of 48 kHz, 16 bit, stereo.
-const LPCM_UNIT: usize = 960;
+/// The bytes of an LPCM unit: 5 ms of 48 kHz, 16 bit, stereo (240 frames).
+pub const LPCM_UNIT: usize = 960;
 const LPCM_UNIT_90K: i64 = 450;
 const VIDEO_ID: u8 = 0xE0;
 const LPCM_PRIVATE_ID: u8 = 0x40;
@@ -43,7 +43,7 @@ const PES_HEADER: usize = 9;
 const ENTRY_INFO: usize = 6 + 18;
 /// The most pictures from one entry point to the next: their list must fit the
 /// first pack beside a PES packet with at least one byte.
-const MAX_ENTRY_PICTURES: usize = (PACK - PACK_HEADER - SYSTEM_HEADER - ENTRY_INFO - PES_HEADER - 13 - 1) / 4;
+pub const MAX_ENTRY_PICTURES: usize = (PACK - PACK_HEADER - SYSTEM_HEADER - ENTRY_INFO - PES_HEADER - 13 - 1) / 4;
 
 /// The rate `create` uses without `--mux-rate`, in units of 50 bytes per second:
 /// 6,000,000 bytes per second.
@@ -124,6 +124,8 @@ impl Default for CreateOptions {
 /// Why a PAMF cannot be made.  Nothing has been written when one is returned.
 #[derive(Debug, thiserror::Error)]
 pub enum CreateError {
+    #[error(transparent)]
+    NoMemory(#[from] NoMemory),
     #[error("video: {0}")]
     Avc(#[from] AvcError),
     #[error("the video states no fixed frame rate; name it with --fps ({})", rate_names())]
@@ -367,26 +369,126 @@ fn schedule(video: &mut Feed, mut audio: Option<&mut Feed>, entries: &[Entry], r
             audio.send(&chunk);
             audio.level(time);
         }
-        slots.push(Slot { is_video, scr: time, chunk, entry });
+        push(&mut slots, Slot { is_video, scr: time, chunk, entry })?;
         time += pack_time;
     }
 }
 
-/// The frame rate from the video and the option, which must agree.
-fn frame_rate(video: &AvcStream, option: Option<FrameRate>) -> Result<FrameRate, CreateError> {
-    // Two ticks per frame.  Without the fixed flag the numbers are only a time
-    // base, so they say nothing about the rate.
-    let stated = match video.sps.timing {
-        Some((units, scale, true)) => {
-            let (num, den) = (u64::from(scale), 2 * u64::from(units));
-            Some(FrameRate::from_fraction(num, den).ok_or(CreateError::FrameRateUnsupported { num, den })?)
+/// The entry points of a stream, whose first picture is always one.
+fn entry_points(pictures: &[avc::Picture]) -> Result<Vec<Entry>, NoMemory> {
+    let mut entries: Vec<Entry> = Vec::new();
+    for (i, p) in pictures.iter().enumerate() {
+        if p.is_entry {
+            push(&mut entries, Entry { picture: i, count: 0 })?;
         }
-        _ => None,
-    };
-    match (stated, option) {
-        (Some(s), Some(o)) if s != o => Err(CreateError::FrameRateConflict { stream: s.name, option: o.name }),
-        (Some(r), _) | (None, Some(r)) => Ok(r),
-        (None, None) => Err(CreateError::FrameRateNeeded),
+        entries.last_mut().expect("the first picture is an entry point").count += 1;
+    }
+    Ok(entries)
+}
+
+/// What a video says about itself, read without making a PAMF.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoFacts {
+    /// `profile_idc`: 77 is Main, 100 is High.
+    pub profile: u8,
+    /// `level_idc`: ten times the level.
+    pub level: u8,
+    /// The coded width and height, whole macroblocks.
+    pub coded_size: (u32, u32),
+    /// The pixels that the frame crop cuts off: left, right, top, bottom.
+    pub cut_off: [u32; 4],
+    /// Width and height after the frame crop.
+    pub shown_size: (u32, u32),
+    /// The fixed frame rate that the video states, as a fraction.  A PAMF cannot
+    /// name every one; see [`VideoFacts::frame_rate`].
+    pub stated_rate: Option<(u64, u64)>,
+    pub pictures: usize,
+    pub entry_points: usize,
+    /// The entry point with the most pictures up to the next one: its picture
+    /// and that count.
+    pub longest_entry: (usize, usize),
+    /// The largest picture and its size in bytes.
+    pub largest_picture: (usize, usize),
+    /// The first picture that the buffer cannot hold, and its size.
+    too_large: Option<(usize, usize)>,
+    /// The first entry point with too many pictures, and their count.
+    too_long: Option<(usize, usize)>,
+}
+
+impl VideoFacts {
+    fn new(video: &AvcStream, entries: &[Entry]) -> VideoFacts {
+        let sps = &video.sps;
+        let coded_size = (16 * sps.width_mbs, 16 * sps.height_mbs);
+        // The offsets count pairs of pixels (4:2:0, progressive).
+        let cut_off = sps.crop.map(|pairs| 2 * pairs);
+        let [left, right, top, bottom] = cut_off;
+        let sizes = || video.pictures.iter().map(|p| p.size).enumerate();
+        // The first one of the largest.
+        let largest = |a: (usize, usize), b: (usize, usize)| if b.1 > a.1 { b } else { a };
+        VideoFacts {
+            profile: sps.profile,
+            level: sps.level,
+            coded_size,
+            cut_off,
+            // The parser has checked that the crop leaves a picture.
+            shown_size: (coded_size.0 - left - right, coded_size.1 - top - bottom),
+            // Two ticks per frame.  Without the fixed flag the numbers are only a
+            // time base, so they say nothing about the rate.
+            stated_rate: match sps.timing {
+                Some((units, scale, true)) => Some((u64::from(scale), 2 * u64::from(units))),
+                _ => None,
+            },
+            pictures: video.pictures.len(),
+            entry_points: entries.len(),
+            longest_entry: entries.iter().map(|e| (e.picture, e.count)).fold((0, 0), largest),
+            largest_picture: sizes().fold((0, 0), largest),
+            // This also keeps the size below the flag bits of a list word.
+            too_large: sizes().find(|p| p.1 > VIDEO_BUFFER_MAX_KIB * 1024),
+            too_long: entries.iter().find(|e| e.count > MAX_ENTRY_PICTURES).map(|e| (e.picture, e.count)),
+        }
+    }
+
+    /// The frame rate of a PAMF from this video: the stated one or `option`.
+    /// When there are both, they must agree.
+    pub fn frame_rate(&self, option: Option<FrameRate>) -> Result<FrameRate, CreateError> {
+        let stated = match self.stated_rate {
+            Some((num, den)) => Some(FrameRate::from_fraction(num, den).ok_or(CreateError::FrameRateUnsupported { num, den })?),
+            None => None,
+        };
+        match (stated, option) {
+            (Some(s), Some(o)) if s != o => Err(CreateError::FrameRateConflict { stream: s.name, option: o.name }),
+            (Some(r), _) | (None, Some(r)) => Ok(r),
+            (None, None) => Err(CreateError::FrameRateNeeded),
+        }
+    }
+
+    /// Whether every picture fits the buffer and every entry point its table.
+    pub fn check_pictures(&self) -> Result<(), CreateError> {
+        if let Some((picture, size)) = self.too_large {
+            return Err(CreateError::PictureTooLarge { picture, size });
+        }
+        if let Some((picture, count)) = self.too_long {
+            return Err(CreateError::EntryTooLong(count, picture));
+        }
+        Ok(())
+    }
+}
+
+/// Read the facts of an H.264 byte stream.  An error means that no settings can
+/// make a PAMF from it.  With facts, [`create_pamf`] can still refuse it: see
+/// [`VideoFacts::frame_rate`] and [`VideoFacts::check_pictures`], which it uses
+/// too; and the data must arrive in time at the mux rate.
+pub fn video_facts(video: &[u8]) -> Result<VideoFacts, AvcError> {
+    let avc = avc::parse_avc(video)?;
+    Ok(VideoFacts::new(&avc, &entry_points(&avc.pictures)?))
+}
+
+/// Whether an LPCM stream has whole units.
+pub fn check_lpcm(lpcm: &[u8]) -> Result<(), CreateError> {
+    match lpcm.len() {
+        0 => Err(CreateError::LpcmEmpty),
+        n if n % LPCM_UNIT != 0 => Err(CreateError::LpcmPartialUnit(n)),
+        _ => Ok(()),
     }
 }
 
@@ -398,36 +500,27 @@ pub fn create_pamf(video: &[u8], lpcm: Option<&[u8]>, options: &CreateOptions) -
     if options.mux_rate == 0 || options.mux_rate > MAX_MUX_RATE {
         return Err(CreateError::MuxRateOutOfRange(options.mux_rate));
     }
-    match lpcm {
-        Some([]) => return Err(CreateError::LpcmEmpty),
-        Some(d) if d.len() % LPCM_UNIT != 0 => return Err(CreateError::LpcmPartialUnit(d.len())),
-        _ => {}
-    }
+    lpcm.map_or(Ok(()), check_lpcm)?;
     let avc = avc::parse_avc(video)?;
-    let rate = frame_rate(&avc, options.frame_rate)?;
+    let entries = entry_points(&avc.pictures)?;
+    let facts = VideoFacts::new(&avc, &entries);
+    let rate = facts.frame_rate(options.frame_rate)?;
 
     // A picture is decoded early enough for every picture to be shown on time;
     // at least one frame early, as in the measured files.
     let pictures = &avc.pictures;
     let delay = pictures.iter().enumerate().map(|(i, p)| i.saturating_sub(p.display)).max().unwrap_or(0).max(1) as i64;
-    let units: Vec<Unit> = pictures
-        .iter()
-        .enumerate()
-        .map(|(i, p)| Unit {
-            end: p.start + p.size,
-            pts: START_90K + rate.time(p.display as i64),
-            dts: START_90K + rate.time(i as i64 - delay),
-        })
-        .collect();
+    let units = list(pictures.iter().enumerate().map(|(i, p)| Unit {
+        end: p.start + p.size,
+        pts: START_90K + rate.time(p.display as i64),
+        dts: START_90K + rate.time(i as i64 - delay),
+    }))?;
     let mut end_time = START_90K + rate.time(pictures.len() as i64);
-    let lpcm_units = lpcm.map(|d| {
-        (0..d.len() / LPCM_UNIT)
-            .map(|i| {
-                let time = START_90K + i as i64 * LPCM_UNIT_90K;
-                Unit { end: (i + 1) * LPCM_UNIT, pts: time, dts: time }
-            })
-            .collect::<Vec<_>>()
-    });
+    let lpcm_unit = |i: usize| {
+        let time = START_90K + i as i64 * LPCM_UNIT_90K;
+        Unit { end: (i + 1) * LPCM_UNIT, pts: time, dts: time }
+    };
+    let lpcm_units = lpcm.map(|d| list((0..d.len() / LPCM_UNIT).map(lpcm_unit))).transpose()?;
     if let Some(u) = &lpcm_units {
         // An LPCM tail shorter than one unit does not lengthen the file, as in
         // the measured one.
@@ -440,20 +533,7 @@ pub fn create_pamf(video: &[u8], lpcm: Option<&[u8]>, options: &CreateOptions) -
         return Err(CreateError::TooLong("a time stamp has 33 bits, about 26 hours"));
     }
 
-    let mut entries: Vec<Entry> = Vec::new();
-    for (i, p) in pictures.iter().enumerate() {
-        if p.is_entry {
-            entries.push(Entry { picture: i, count: 0 });
-        }
-        entries.last_mut().expect("the first picture is an entry point").count += 1;
-        // This also keeps the size below the flag bits of a list word.
-        if p.size > VIDEO_BUFFER_MAX_KIB * 1024 {
-            return Err(CreateError::PictureTooLarge { picture: i, size: p.size });
-        }
-    }
-    if let Some(e) = entries.iter().find(|e| e.count > MAX_ENTRY_PICTURES) {
-        return Err(CreateError::EntryTooLong(e.count, e.picture));
-    }
+    facts.check_pictures()?;
 
     let mut video_feed = Feed::new(units, VIDEO_BUFFER_MAX_KIB * 1024);
     let mut lpcm_feed = lpcm_units.map(|u| Feed::new(u, LPCM_BUFFER_KIB * 1024));
@@ -466,7 +546,8 @@ pub fn create_pamf(video: &[u8], lpcm: Option<&[u8]>, options: &CreateOptions) -
     let offsets = reference_offsets(pictures, &entries, &slots, &video_feed)?;
     let mut out = header(&avc, rate, end_time, video_buffer, lpcm.is_some(), options.mux_rate, &entries, &offsets, &slots, &video_feed)?;
     let header_len = out.len();
-    out.reserve_exact(slots.len() * PACK);
+    let data_len = slots.len() * PACK;
+    out.try_reserve_exact(data_len).map_err(|_| NoMemory(data_len as u64))?;
     for slot in &slots {
         let info = slot.entry.map(|e| entry_info(pictures, &entries[e], &offsets[e]));
         let (feed, data, buffer) = if slot.is_video {
@@ -484,24 +565,22 @@ pub fn create_pamf(video: &[u8], lpcm: Option<&[u8]>, options: &CreateOptions) -
 /// For every entry point the pack offsets of the ends of its first four
 /// reference pictures, counted from the entry pack; fewer when there are fewer.
 fn reference_offsets(pictures: &[avc::Picture], entries: &[Entry], slots: &[Slot], feed: &Feed) -> Result<Vec<Vec<u16>>, CreateError> {
-    let packs: Vec<(usize, usize)> = slots.iter().enumerate().filter(|(_, s)| s.is_video).map(|(n, s)| (s.chunk.start, n)).collect();
+    let mut packs: Vec<(usize, usize)> = buffer(slots.iter().filter(|s| s.is_video).count())?;
+    packs.extend(slots.iter().enumerate().filter(|(_, s)| s.is_video).map(|(n, s)| (s.chunk.start, n)));
     // The pack that holds a byte of the video.
     let pack_of = |byte: usize| packs[packs.partition_point(|&(start, _)| start <= byte) - 1].1;
-    entries
-        .iter()
-        .map(|e| {
-            let base = pack_of(feed.start_of(e.picture));
-            (e.picture..e.picture + e.count)
-                .filter(|&p| pictures[p].is_reference)
-                .take(4)
-                .map(|p| {
-                    let offset = pack_of(feed.units[p].end - 1) - base;
-                    // The entry point record keeps 13 bits.
-                    u16::try_from(offset).ok().filter(|&o| o < 1 << 13).ok_or(CreateError::ReferenceTooFar(e.picture))
-                })
-                .collect()
-        })
-        .collect()
+    let mut out = buffer(entries.len())?;
+    for e in entries {
+        let base = pack_of(feed.start_of(e.picture));
+        let references = (e.picture..e.picture + e.count).filter(|&p| pictures[p].is_reference).take(4);
+        let offsets = references.map(|p| {
+            let offset = pack_of(feed.units[p].end - 1) - base;
+            // The entry point record keeps 13 bits.
+            u16::try_from(offset).ok().filter(|&o| o < 1 << 13).ok_or(CreateError::ReferenceTooFar(e.picture))
+        });
+        out.push(offsets.collect::<Result<Vec<u16>, _>>()?);
+    }
+    Ok(out)
 }
 
 /// The payload of private stream 2 at an entry point.
@@ -539,7 +618,8 @@ fn header(
     if u32::try_from(len).is_err() {
         return Err(CreateError::TooLong("too many entry points"));
     }
-    let mut h = vec![0u8; len];
+    let mut h = buffer(len)?;
+    h.resize(len, 0u8);
     let mut put = |at: usize, bytes: &[u8]| h[at..at + bytes.len()].copy_from_slice(bytes);
     let time = |t: i64| -> [u8; 6] { t.to_be_bytes()[2..].try_into().expect("six bytes") };
     let word = |v: usize| (v as u32).to_be_bytes();
@@ -696,12 +776,23 @@ fn write_pack(out: &mut Vec<u8>, slot: &Slot, feed: &Feed, data: &[u8], buffer: 
 }
 
 /// Read the finished file with the same code as `extract` and compare.
+/// Missing memory is no fault of the new file.
+fn not_read(e: MuxError) -> CreateError {
+    match e {
+        MuxError::NoMemory(e) => e.into(),
+        e => CreateError::ReadBack(e.to_string()),
+    }
+}
+
 fn read_back(out: &[u8], video: &[u8], lpcm: Option<&[u8]>) -> Result<(), CreateError> {
     let fail = |e: &dyn std::fmt::Display| CreateError::ReadBack(e.to_string());
-    let file = parse_pamf(out).map_err(|e| fail(&e))?;
-    check_ep_tables(&file).map_err(|e| fail(&e))?;
+    let file = parse_pamf(out).map_err(|e| match e {
+        PamfError::NoMemory(e) => e.into(),
+        e => fail(&e),
+    })?;
+    check_ep_tables(&file).map_err(not_read)?;
     let mut rest = [video, lpcm.unwrap_or(&[])];
-    for (p, spans) in walk_packs(&file).map_err(|e| fail(&e))?.iter().enumerate() {
+    for (p, spans) in walk_packs(&file).map_err(not_read)?.iter().enumerate() {
         for s in spans {
             let at = p * PACK + s.es_offset;
             let rest = &mut rest[s.stream_index.unwrap_or(0)];
@@ -712,4 +803,15 @@ fn read_back(out: &[u8], video: &[u8], lpcm: Option<&[u8]>) -> Result<(), Create
         return Err(fail(&"a stream is incomplete"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_memory_is_no_internal_error() {
+        assert!(matches!(not_read(MuxError::NoMemory(NoMemory(64))), CreateError::NoMemory(NoMemory(64))));
+        assert!(matches!(not_read(MuxError::NoDataPacks), CreateError::ReadBack(_)));
+    }
 }
