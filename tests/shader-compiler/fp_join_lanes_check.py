@@ -118,6 +118,8 @@ CASES = {
         (C + 'float p=saturate(a.x*c.x);float q=a.y*c.y;' + EARLY, WORSE),
 }
 
+REGISTERS_FIRST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools', 'rsx-cg-compiler',
+                               'tests', 'shaders', 'test_02_add.fcg')
 VERTEX = ('void main(float4 p:POSITION,float4 c:TEXCOORD0,uniform float4x4 m,out float4 o:POSITION,'
           'out float4 t:TEXCOORD0){float x=p.x*c.x;float y=p.y*c.y;o=mul(m,p);t=float4(x,y,y*c.z,x*c.w);}')
 
@@ -216,9 +218,34 @@ def main():
                  length(off), small.registers(off)))
     if build(compiler, VERTEX, '0', 'sce_vp_rsx') != build(compiler, VERTEX, None, 'sce_vp_rsx'):
         bad.append('vertex program: the step changed it')
+    # The step beside the moves of the copy step: a join never costs a register
+    # that the moves alone save.  With its loads of 0 kept this shader has 14
+    # instructions in 3 registers, 12 in 2 with the moves alone, and 11 in 3
+    # joined; it is written out in 2.
+    with open(REGISTERS_FIRST) as f:
+        text = f.read()
+    kept = os.environ.get('RSX_FP_ZERO_LOADS')
+    os.environ['RSX_FP_ZERO_LOADS'] = '0'
+    try:
+        off, on = build(compiler, text, '0'), build(compiler, text, None)
+        report = []
+        build(compiler, text, '2', report=report)
+    finally:
+        if kept is None:
+            del os.environ['RSX_FP_ZERO_LOADS']
+        else:
+            os.environ['RSX_FP_ZERO_LOADS'] = kept
+    if small.registers(on) > small.registers(off):
+        bad.append('test_02_add.fcg, loads of 0 kept: %d registers, %d without the step'
+                   % (small.registers(on), small.registers(off)))
+    # The case is there: a joined form that is shorter was built and taken.
+    if not any(', taken:' in line for line in report):
+        bad.append('test_02_add.fcg, loads of 0 kept: no joined form was taken, the case is gone: %s' % report[:1])
+    print('test_02_add.fcg, loads of 0 kept: %d instructions in %d registers, without the step %d in %d'
+          % (length(on), small.registers(on), length(off), small.registers(off)))
     for line in bad:
         print('FAIL:', line)
-    print('fp-join-lanes: %d programs, %d joined, %d failures' % (len(CASES) + 1, joined, len(bad)))
+    print('fp-join-lanes: %d programs, %d joined, %d failures' % (len(CASES) + 2, joined, len(bad)))
     return 1 if bad else 0
 
 

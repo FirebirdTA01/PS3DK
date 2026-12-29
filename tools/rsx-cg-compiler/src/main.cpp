@@ -950,9 +950,10 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // joins and without the moves, as with both left out.  The build that won
     // is now taken in its joined form, and that in its moved form, which is
     // shorter and needs no more registers.  The moved form of the program
-    // without joins is taken instead when it is no longer than that and needs
-    // no more registers: where the joins gain nothing beside the moves, the
-    // program keeps the bytes it has without the joins.
+    // without joins is taken instead when it needs fewer registers than that,
+    // or as many and no more instructions: where the joins gain nothing
+    // beside the moves, the program keeps the bytes it has without the joins,
+    // and a join never costs a register that the moves alone save.
     {
         // The joined form is built here, once, for the build that won: the
         // builds that lost would never have been read in it.
@@ -973,8 +974,11 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             fpAttrs = moved->attrs;
             ucode   = moved->ucode;
         }
-        if (movedAlone && movedAlone->attrs.instructionCount <= fpAttrs.instructionCount &&
-            movedAlone->attrs.registerCount <= fpAttrs.registerCount)
+        // Registers first, as in every choice between builds: with fewer
+        // registers it is taken although the joined form is shorter.
+        if (movedAlone && (movedAlone->attrs.registerCount < fpAttrs.registerCount ||
+                           (movedAlone->attrs.registerCount == fpAttrs.registerCount &&
+                            movedAlone->attrs.instructionCount <= fpAttrs.instructionCount)))
         {
             fpAttrs = movedAlone->attrs;
             ucode   = movedAlone->ucode;
