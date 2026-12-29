@@ -409,9 +409,7 @@ ContainerResult emitFragmentContainerImpl(
                     // A member bound by the implicit-TEXCOORD rule carries the
                     // resource but no semantic string, as a bare parameter does.
                     fd.semantic  = in.inferredSemantic ? std::string{}
-                                 : in.rawSemanticName.empty()
-                                       ? in.semanticName
-                                       : in.rawSemanticName;
+                                 : rsx_cg::writtenSemantic(in);
                     fd.type      = cgTypeForIRType(in.resultType);
                     fd.var       = kCgVarying;
                     fd.direction = kCgIn;
@@ -486,7 +484,7 @@ ContainerResult emitFragmentContainerImpl(
                 ParamDesc fd;
                 fd.name      = name;
                 fd.semantic  = m.inferredSemantic ? std::string{}
-                             : m.rawSemanticName.empty() ? m.semanticName : m.rawSemanticName;
+                             : rsx_cg::writtenSemantic(m);
                 fd.type      = cgTypeForIRType(m.type);
                 fd.var       = kCgVarying;
                 fd.direction = kCgIn;
@@ -589,7 +587,7 @@ ContainerResult emitFragmentContainerImpl(
                 ParamDesc e;
                 e.name      = name;
                 e.semantic  = p.inferredSemantic ? std::string{}
-                            : p.rawSemanticName.empty() ? p.semanticName : p.rawSemanticName;
+                            : rsx_cg::writtenSemantic(p);
                 e.type      = cgTypeForIRType(elementType);
                 e.var       = kCgVarying;
                 e.direction = kCgIn;
@@ -692,7 +690,7 @@ ContainerResult emitFragmentContainerImpl(
         // semantic-string offset, matching the established compiler.
         d.semantic  = p.inferredSemantic
                         ? std::string{}
-                        : (p.rawSemanticName.empty() ? p.semanticName : p.rawSemanticName);
+                        : (rsx_cg::writtenSemantic(p));
         d.type      = cgTypeForIRType(p.type);
         if (p.storage == StorageQualifier::Out &&
             isFpDepthOutput(toUpper(p.semanticName), p.semanticIndex))
@@ -1076,7 +1074,7 @@ ContainerResult emitFragmentContainerImpl(
 
             ParamDesc d;
             d.name      = entry->name + "." + in.fieldName;
-            d.semantic  = in.inferredSemantic ? std::string{} : in.rawSemanticName.empty() ? in.semanticName : in.rawSemanticName;
+            d.semantic  = in.inferredSemantic ? std::string{} : rsx_cg::writtenSemantic(in);
             d.type      = cgTypeForIRType(in.resultType);
             if (d.type == 0) d.type = kCgFloat4;
             if (isFpDepthOutput(toUpper(in.semanticName), in.semanticIndex))
@@ -1149,8 +1147,7 @@ ContainerResult emitFragmentContainerImpl(
                 }
                 ParamDesc d;
                 d.name      = name;
-                d.semantic  = declared.rawSemanticName.empty() ? declared.semanticName
-                                                               : declared.rawSemanticName;
+                d.semantic  = rsx_cg::writtenSemantic(declared);
                 d.type      = cgTypeForIRType(declared.type);
                 d.var       = kCgVarying;
                 d.direction = kCgOut;
@@ -1189,7 +1186,7 @@ ContainerResult emitFragmentContainerImpl(
                 [&](const ParamDesc& p) { return p.name == name; })) continue;
         ParamDesc d;
         d.name = name;
-        d.semantic = output.rawSemanticName.empty() ? output.semanticName : output.rawSemanticName;
+        d.semantic = rsx_cg::writtenSemantic(output);
         d.type = cgTypeForIRType(output.type);
         d.var = kCgVarying;
         d.direction = kCgOut;
@@ -1225,7 +1222,7 @@ ContainerResult emitFragmentContainerImpl(
                     if (!in.fieldName.empty()) continue;  // struct-return path handled separately
                     ParamDesc d;
                     d.name      = entry->name;
-                    d.semantic  = in.rawSemanticName.empty() ? in.semanticName : in.rawSemanticName;
+                    d.semantic  = rsx_cg::writtenSemantic(in);
                     d.type      = cgTypeForIRType(in.resultType);
                     if (d.type == 0) d.type = kCgFloat4;
                     d.var       = kCgVarying;

@@ -86,6 +86,32 @@ inline int recordedSamplerUnit(const Declaration& declaration, int unitCount, bo
     return unit >= 0 && unit < limit ? unit : -1;
 }
 
+// The written spelling of a declaration's semantic, as the established
+// compiler records it: the name in capitals, with the bracket appended when
+// present, its content parsed as a number and re-printed (C[010] -> C[8]).
+// Empty when no name was written; an inferred semantic keeps its empty name.
+inline std::string writtenSemanticText(const std::string& rawName,
+                                       const std::string& name,
+                                       const std::string& bracketText) {
+    std::string out;
+    if (!rawName.empty())
+        out = samplerSemanticUpper(rawName);
+    else if (!name.empty())
+        out = samplerSemanticUpper(name);
+    if (!out.empty() && !bracketText.empty()) {
+        const long long index = std::stoll(bracketText, nullptr, 0);
+        out += "[" + std::to_string(index) + "]";
+    }
+    return out;
+}
+
+template<class Declaration>
+inline std::string writtenSemantic(const Declaration& declaration) {
+    return writtenSemanticText(declaration.rawSemanticName,
+                               declaration.semanticName,
+                               declaration.bracketText);
+}
+
 // The semantic string of a sampler's record.  The general rule (measured):
 // the recorded string is the written spelling, uppercased, with the bracket
 // appended when present -- TEXUNIT2, TEXUNIT[2], TEXUNIT01, C2, C[2], C1[2],
@@ -99,18 +125,7 @@ inline std::string samplerRecordSemantic(const Declaration& declaration) {
         return (declaration.explicitRegisterBank == 'S' ? std::string("TEXUNIT")
                                                         : std::string(1, declaration.explicitRegisterBank)) +
                std::to_string(declaration.explicitRegisterIndex);
-    // The written spelling: rawSemanticName when the parser kept it, else
-    // semanticName.  The bracket is appended when present; its content is
-    // parsed as a number and re-printed: C[010] records C[8] (measured).
-    std::string out;
-    if (!declaration.rawSemanticName.empty())
-        out = samplerSemanticUpper(declaration.rawSemanticName);
-    else if (!declaration.semanticName.empty())
-        out = samplerSemanticUpper(declaration.semanticName);
-    if (!out.empty() && !declaration.bracketText.empty()) {
-        const long long index = std::stoll(declaration.bracketText, nullptr, 0);
-        out += "[" + std::to_string(index) + "]";
-    }
+    std::string out = writtenSemantic(declaration);
     if (!out.empty()) return out;
     // No semantic written: the allocator picked a unit for a TEXUNIT sampler.
     const int unit = explicitFpSamplerUnit(declaration);

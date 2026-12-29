@@ -326,6 +326,7 @@ bool tryConvertBlock(IRFunction& fn,
             stout->addOperand(selId);
             stout->semanticName    = thenStout->semanticName;
             stout->rawSemanticName = thenStout->rawSemanticName;
+            stout->bracketText     = thenStout->bracketText;
             stout->semanticIndex   = thenStout->semanticIndex;
             stout->fieldName       = thenStout->fieldName;
             entry->addInstruction(std::move(stout));
@@ -404,6 +405,7 @@ bool tryConvertBlock(IRFunction& fn,
         stout->addOperand(selId);
         stout->semanticName    = thenStout->semanticName;
         stout->rawSemanticName = thenStout->rawSemanticName;
+        stout->bracketText     = thenStout->bracketText;
         stout->semanticIndex   = thenStout->semanticIndex;
         stout->fieldName       = thenStout->fieldName;
         entry->addInstruction(std::move(stout));
@@ -544,6 +546,7 @@ bool tryConvertBlock(IRFunction& fn,
         stout->addOperand(running);
         stout->semanticName    = lastStout->semanticName;
         stout->rawSemanticName = lastStout->rawSemanticName;
+        stout->bracketText     = lastStout->bracketText;
         stout->semanticIndex   = lastStout->semanticIndex;
         stout->fieldName       = lastStout->fieldName;
         entry->addInstruction(std::move(stout));

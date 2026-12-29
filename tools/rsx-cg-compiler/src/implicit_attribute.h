@@ -227,6 +227,7 @@ inline void bindImplicitAttributes(IRFunction& entry)
                 if (const auto it = index.find(inst->fieldName); it != index.end()) {
                     inst->semanticIndex = it->second;
                     inst->rawSemanticName = "ATTR" + std::to_string(it->second);
+                    inst->unnamed = true;
                 }
                 continue;
             }
@@ -250,6 +251,7 @@ inline void bindImplicitAttributes(IRFunction& entry)
         if (it != index.end()) {
             p.semanticIndex = it->second;
             p.rawSemanticName = "ATTR" + std::to_string(it->second);
+            p.unnamed = true;
         } else {
             // Unread: no attribute; the container records it unassigned.
             p.semanticName.clear();
