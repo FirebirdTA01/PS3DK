@@ -165,6 +165,21 @@ def _is_pid_alive(pid: int) -> bool:
         return True
 
 
+def _wait_pid_exit(pid: int, timeout: float = 2.0, poll: float = 0.005) -> tuple[bool, float]:
+    """Wait up to timeout seconds for pid to end (gone or zombie).
+
+    Returns (exited, waited_seconds).
+    """
+    start = time.monotonic()
+    deadline = start + timeout
+    while _is_pid_alive(pid):
+        now = time.monotonic()
+        if now >= deadline:
+            return False, now - start
+        time.sleep(min(poll, deadline - now))
+    return True, time.monotonic() - start
+
+
 # The inventory also names legacy profiler drivers without the usual -test.sh
 # suffix. Share its accepted paths so adding a CI suite cannot split the two
 # parsers' populations (including the Windows path-parsing mode).
@@ -1036,11 +1051,14 @@ jobs:
     assert "CHILD SURVIVED" not in res_grandchild.stdout, "Grandchild process survived timeout kill"
     assert "idle" in (res_grandchild.timeout_reason or "").lower(), f"Expected idle timeout reason, got {res_grandchild.timeout_reason!r}"
 
-    # Verify that the grandchild process PID recorded in the file was actually killed
+    # Verify that the grandchild process PID recorded in the file was actually killed.
+    # On a loaded or single-core host the kernel can take a few milliseconds after the
+    # kill signal before the process leaves the running state, so poll briefly with a
+    # strict 2.0s bound before failing.
     assert grandchild_pid_file.is_file(), "Grandchild PID file was not created"
     grandchild_pid = int(grandchild_pid_file.read_text().strip())
-    grandchild_alive = _is_pid_alive(grandchild_pid)
-    if grandchild_alive:
+    grandchild_exited, grandchild_wait = _wait_pid_exit(grandchild_pid, timeout=2.0)
+    if not grandchild_exited:
         # Cleanup orphan before asserting failure
         if os.name == "nt":
             subprocess.run(["taskkill", "/F", "/PID", str(grandchild_pid)], capture_output=True)
@@ -1051,7 +1069,33 @@ jobs:
             except Exception:
                 pass
     shutil.rmtree(grandchild_tmp, ignore_errors=True)
-    assert not grandchild_alive, f"Grandchild process {grandchild_pid} survived timeout kill"
+    assert grandchild_exited, (
+        f"Grandchild process {grandchild_pid} survived timeout kill "
+        f"(still alive after {grandchild_wait:.2f}s)"
+    )
+
+    # Control for _wait_pid_exit: an unkilled live process must time out as alive,
+    # while a killed process (including an unreaped zombie / exited handle) and a
+    # reaped process must both count as ended.
+    ctrl_proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(6)"])
+    try:
+        ctrl_exited, ctrl_waited = _wait_pid_exit(ctrl_proc.pid, timeout=0.05)
+        assert not ctrl_exited and ctrl_waited >= 0.04, (
+            f"Unkilled control process {ctrl_proc.pid} must report still alive "
+            f"(exited={ctrl_exited}, waited={ctrl_waited:.3f}s)"
+        )
+        ctrl_proc.kill()
+        if os.name == "nt" or sys.platform.startswith("linux"):
+            ctrl_exited, ctrl_waited = _wait_pid_exit(ctrl_proc.pid, timeout=2.0)
+            assert ctrl_exited, (
+                f"Killed unreaped control process {ctrl_proc.pid} must count as ended "
+                f"(still alive after {ctrl_waited:.2f}s)"
+            )
+    finally:
+        ctrl_proc.kill()
+        ctrl_proc.wait()
+    reaped_exited, _ = _wait_pid_exit(ctrl_proc.pid, timeout=0.05)
+    assert reaped_exited, f"Reaped control process {ctrl_proc.pid} must count as ended"
 
     # Idle timeout & wall ceiling row requirements (lead ruling & review findings):
     # Row 1: slow-but-writing process survives past its old budget under idle timeout (byte-based, no newlines)
