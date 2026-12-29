@@ -36,6 +36,11 @@ struct UcodeOutput
     // the forms without joins, so the step cannot turn such a choice, and
     // takes the joined form of the build that won.
     std::shared_ptr<const struct FpJoinedProgram> joined;
+    // The joined form is not built with the program: of several whole builds
+    // of one source only the one that wins is ever taken in it.  A build in
+    // which a pair exists carries what the trial needs instead, and
+    // joinFragmentProgramLanes builds `joined` from it for the winner.
+    std::shared_ptr<const struct FpJoinPending> joinPending;
     // A fragment program in which the copy step moved a write to a free lane
     // (joinRound in nv40_fp_reassign.cpp) comes in both forms: this one
     // without the moves, and `moved`, which is shorter and needs no more
@@ -117,6 +122,14 @@ struct FpJoinedProgram
     FpAttributes attrs;
 };
 
+struct FpJoinPending
+{
+    bool   splitProducts = false;   // the build without joins took the split products,
+    bool   shareInputs = false;     // with one copy of an input for all of them
+    int    order = 0;               // its packing and order (bit 0 packed, bit 1 lowered order)
+    double seconds = 0;             // what the lowering without joins took, for the report
+};
+
 struct FpMovedProgram
 {
     UcodeOutput  ucode;
@@ -188,6 +201,14 @@ FpEmitResult emitFragmentProgramWithBlocks(const IRModule& module, const std::st
 FpEmitResult emitFragmentProgramEx(const IRModule& module,
                                    const std::string& entry,
                                    const rsx_cg::CompileOptions& opts = {});
+
+// Builds the joined form of a fragment program that came from
+// emitFragmentProgramEx (UcodeOutput::joined), when a pair exists and the
+// joined program is shorter and needs no more registers.  For the one build
+// that was chosen: `module` and `attrs` are the ones `ucode` was built from.
+void joinFragmentProgramLanes(const IRModule& module, const std::string& entry,
+                              const rsx_cg::CompileOptions& opts, UcodeOutput& ucode,
+                              const FpAttributes& attrs);
 VpEmitResult emitVertexProgramEx  (const IRModule& module,
                                    const std::string& entry,
                                    const rsx_cg::CompileOptions& opts = {});

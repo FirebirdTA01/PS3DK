@@ -17434,56 +17434,85 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             }
         }
     }
-    // Equal operations on single lanes joined into one instruction: built
-    // again only when a pair exists, and kept only when the program is
-    // shorter and needs no more registers.  Joining moves the second result
-    // up, which can cost a register; then pairs that lie close together are
-    // tried alone.  RSX_FP_JOIN_LANES=0 turns the step off, =2 reports.
-    // A trial, not decided: =3 reports and builds the joined program only in
-    // the packing and order the program without joins was taken from.
-    // For listings only: =4 reports and takes the joined program whatever its
-    // counts, so that one that is thrown away can be looked at.
+    // Equal operations on single lanes joined into one instruction: not built
+    // here.  A caller may build one source several times and keep one build,
+    // chosen by the forms without joins, so the joined form is built for that
+    // one alone (joinFragmentProgramLanes).  What its trial needs goes with
+    // the program when a pair exists.
     const char* joinSetting = std::getenv("RSX_FP_JOIN_LANES");
     if (out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(joinSetting && joinSetting[0] == '0') &&
         joinLanesRequest.found > 0) {
-        const bool force = joinSetting && joinSetting[0] == '4';
-        const bool report = joinSetting && (joinSetting[0] == '2' || joinSetting[0] == '3' || force);
-        const int only = joinSetting && joinSetting[0] == '3' ? orderChosen : -1;
-        const double before = seconds();
-        std::map<std::string, int> reasons;
-        for (const size_t distance : {size_t{48}, size_t{8}}) {
-            joinLanesRequest.apply = true;
-            joinLanesRequest.distance = distance;
-            joinLanesRequest.found = 0;
-            joinLanesRequest.only = only;
-            joinLanesRequest.reasons = report && distance == 48 ? &reasons : nullptr;
-            FpAttributes other;
-            bool ignored = false;
-            UcodeOutput trial = buildFragmentProgram(module, entry, opts, &other, splitChosen, shareChosen, ignored);
-            const bool better = trial.ok && other.registerCount <= attrs.registerCount &&
-                                other.instructionCount < attrs.instructionCount;
-            const bool taken = better || (force && trial.ok);
-            if (report)
-                std::fprintf(stderr, "join-lanes: distance %zu, %s: %u instructions in %d registers, without %u in %d\n",
-                             distance, !trial.ok ? "failed" : better ? "taken" : taken ? "taken for the listing" : "thrown away",
-                             other.instructionCount, other.registerCount, attrs.instructionCount,
-                             attrs.registerCount);
-            if (report && distance == 48) {
-                std::fprintf(stderr, "join-lanes: %d pairs joined in the first build; %.3f s before, %.3f s for this build\n",
-                             joinLanesRequest.found, before, seconds() - before);
-                for (const auto& [why, count] : reasons)
-                    std::fprintf(stderr, "join-lanes-alone: %d %s\n", count, why.c_str());
-            }
-            if (!taken) continue;
-            // Both forms go back: the caller chooses between whole builds by
-            // the one without joins (UcodeOutput::joined).
-            out.joined = std::make_shared<FpJoinedProgram>(FpJoinedProgram{std::move(trial), std::move(other)});
-            break;
-        }
+        FpJoinPending pending;
+        pending.splitProducts = splitChosen;
+        pending.shareInputs = shareChosen;
+        pending.order = orderChosen;
+        pending.seconds = seconds();
+        out.joinPending = std::make_shared<FpJoinPending>(pending);
     }
     joinLanesRequest = JoinLanesRequest{};
     if (attrsOut) *attrsOut = std::move(attrs);
     return out;
+}
+
+// Equal operations on single lanes joined into one instruction: the program
+// is built again with the pairs joined, and that form is kept only when it is
+// shorter and needs no more registers.  Joining moves the second result up,
+// which can cost a register; then pairs that lie close together are tried
+// alone.  RSX_FP_JOIN_LANES=0 turns the step off, =2 reports.
+// A trial, not decided: =3 reports and builds the joined program only in
+// the packing and order the program without joins was taken from.
+// For listings only: =4 reports and takes the joined program whatever its
+// counts, so that one that is thrown away can be looked at.
+void joinFragmentProgramLanes(const IRModule& module, const IRFunction& entry,
+                              const rsx_cg::CompileOptions& opts, UcodeOutput& out,
+                              const FpAttributes& attrs)
+{
+    const std::shared_ptr<const FpJoinPending> pending = std::move(out.joinPending);
+    out.joinPending.reset();
+    const char* joinSetting = std::getenv("RSX_FP_JOIN_LANES");
+    if (!pending || out.joined || !out.ok || opts.opt == rsx_cg::OptLevel::O0 || (joinSetting && joinSetting[0] == '0'))
+        return;
+    const bool force = joinSetting && joinSetting[0] == '4';
+    const bool report = joinSetting && (joinSetting[0] == '2' || joinSetting[0] == '3' || force);
+    const int only = joinSetting && joinSetting[0] == '3' ? pending->order : -1;
+    std::map<std::string, int> reasons;
+    for (const size_t distance : {size_t{48}, size_t{8}}) {
+        joinLanesRequest = JoinLanesRequest{};
+        joinLanesRequest.apply = true;
+        joinLanesRequest.distance = distance;
+        joinLanesRequest.only = only;
+        joinLanesRequest.reasons = report && distance == 48 ? &reasons : nullptr;
+        FpAttributes other;
+        bool ignored = false;
+        const auto started = std::chrono::steady_clock::now();
+        UcodeOutput trial = buildFragmentProgram(module, entry, opts, &other, pending->splitProducts,
+                                                 pending->shareInputs, ignored);
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        const bool better = trial.ok && other.registerCount <= attrs.registerCount &&
+                            other.instructionCount < attrs.instructionCount;
+        const bool taken = better || (force && trial.ok);
+        if (report) {
+            std::fprintf(stderr, "join-lanes: distance %zu, %s: %u instructions in %d registers, without %u in %d\n",
+                         distance, !trial.ok ? "failed" : better ? "taken" : taken ? "taken for the listing" : "thrown away",
+                         other.instructionCount, other.registerCount, attrs.instructionCount,
+                         attrs.registerCount);
+            // Every trial is one whole build of the program; the lowering
+            // without joins may hold several (split products).
+            std::fprintf(stderr, "join-lanes-time: distance %zu: %.3f s for this build, %.3f s for the lowering without joins\n",
+                         distance, took, pending->seconds);
+        }
+        if (report && distance == 48) {
+            std::fprintf(stderr, "join-lanes: %d pairs joined in the first build; %.3f s before, %.3f s for this build\n",
+                         joinLanesRequest.found, pending->seconds, took);
+            for (const auto& [why, count] : reasons)
+                std::fprintf(stderr, "join-lanes-alone: %d %s\n", count, why.c_str());
+        }
+        if (!taken) continue;
+        // Both forms go on: the form without joins stays what `out` is.
+        out.joined = std::make_shared<FpJoinedProgram>(FpJoinedProgram{std::move(trial), std::move(other)});
+        break;
+    }
+    joinLanesRequest = JoinLanesRequest{};
 }
 
 UcodeOutput lowerVertexProgramGeneral(const IRModule& module,

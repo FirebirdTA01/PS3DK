@@ -20,6 +20,13 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                         const rsx_cg::CompileOptions& opts,
                                         FpAttributes* attrsOut);
 
+// The joined form of `out`, a program lowerFragmentProgramGeneral built from
+// the same module, entry and options with the attributes `attrs`
+// (UcodeOutput::joinPending to UcodeOutput::joined).
+void joinFragmentProgramLanes(const IRModule& module, const IRFunction& entry,
+                              const rsx_cg::CompileOptions& opts, UcodeOutput& out,
+                              const FpAttributes& attrs);
+
 UcodeOutput lowerVertexProgramGeneral(const IRModule& module,
                                       const IRFunction& entry,
                                       const rsx_cg::CompileOptions& opts,

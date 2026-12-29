@@ -954,6 +954,10 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // no more registers: where the joins gain nothing beside the moves, the
     // program keeps the bytes it has without the joins.
     {
+        // The joined form is built here, once, for the build that won: the
+        // builds that lost would never have been read in it.
+        if (stage == ShaderStage::Fragment && irModule && ucode.ok)
+            nv40::joinFragmentProgramLanes(*irModule, ctx.entryName, ctx.compileOpts, ucode, fpAttrs);
         const auto movedAlone = ucode.moved;
         if (const auto joined = ucode.joined)
         {
