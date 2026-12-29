@@ -5,8 +5,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// Write all `files`, made from `input`.  Everything is checked before the first byte is
-/// written.  The data goes into new files beside the outputs, which take their places when
-/// all of them are complete, so the old files stay when something fails.
+/// written.  The data goes into new files beside the outputs; each file takes its place when
+/// it is complete, so if the second rename of a stereo pair fails, the left file is already
+/// the new one.
 pub fn write(files: &[(&Path, &[u8])], input: &Path) -> Result<(), String> {
     let paths: Vec<&Path> = files.iter().map(|file| file.0).collect();
     let places = check(&paths, input)?;
