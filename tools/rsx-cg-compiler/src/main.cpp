@@ -518,6 +518,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                                  !ctx.compileOpts.keepUnreadFetches &&
                                  !(texMergeSetting && texMergeSetting[0] == '0');
     bool texTrial = false;                  // this run merges equal texture reads
+    size_t texWould = 0;                    // the builds before the trial: reads the trial would merge.
+                                            // 0: the trial would do what they did step for step, merge
+                                            // nothing and leave the plain form, so it is not run.
     size_t texMerged = 0;                   // above 0: some run of the trial merged a read.  Not a
                                             // number of reads: the passes run again at every retry.
     std::optional<Compiled> plain;          // the program as compiled without it
@@ -624,9 +627,11 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     changed = true;
                 AlgebraicSimplification algsimp(simplifyAll ? &choice : nullptr);
                 if (algsimp.runOnFunction(*fn))     changed = true;
-                CommonSubexprElimination cse(stage == ShaderStage::Fragment, texTrial);
+                CommonSubexprElimination cse(stage == ShaderStage::Fragment, texTrial,
+                                             texMergeAllowed && !texTrial);
                 if (cse.runOnFunction(*fn))         changed = true;
                 texMerged += cse.textureReadsMerged();
+                texWould += cse.textureReadsWouldMerge();
                 // Alpha-kill sampling can discard a fragment even if nobody
                 // consumes the sampled value. Until sampler provenance is on
                 // the IR operation, preserve all fetches in such programs.
@@ -873,6 +878,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     }
     if (!texMergeAllowed || (!texTrial && !ucode.ok))
         break;
+    if (!texTrial && texWould == 0)
+        break;                              // nothing to merge: the plain form stands, unbuilt trial
     if (!texTrial)
     {
         plain = Compiled{std::move(irModule), std::move(ucode), fpAttrs, std::move(irDump)};
@@ -951,6 +958,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     found = 0;
     texTrial = false;
     texMerged = 0;
+    texWould = 0;
     plain.reset();
     }
 

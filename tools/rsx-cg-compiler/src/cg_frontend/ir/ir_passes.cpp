@@ -794,6 +794,7 @@ bool CommonSubexprElimination::runOnFunction(IRFunction& func)
 {
     m_stats.reset();
     m_exprMap.clear();
+    m_askMap.clear();
 
     std::unordered_map<IRValueID, IRValueID> replacements;
 
@@ -937,6 +938,19 @@ bool CommonSubexprElimination::runOnFunction(IRFunction& func)
                 (inst->op == IROp::TexSample || inst->op == IROp::TexSampleLod ||
                  inst->op == IROp::TexSampleGrad || inst->op == IROp::TexSampleProj ||
                  inst->op == IROp::TexSampleBias);
+            if (m_askTextureReads && regionDepth == 0 && inst->result != InvalidIRValue &&
+                (inst->op == IROp::TexSample || inst->op == IROp::TexSampleLod ||
+                 inst->op == IROp::TexSampleGrad || inst->op == IROp::TexSampleProj ||
+                 inst->op == IROp::TexSampleBias))
+            {
+                // What mergeTextureReads does below, without the merge.
+                auto& asked = m_askMap[inst.get()];
+                bool would = false;
+                for (const auto& c : asked)
+                    if (dom[bi][c.second]) { would = true; break; }
+                if (would) ++m_textureReadsWouldMerge;
+                else asked.emplace_back(inst->result, bi);
+            }
             if ((!IRPassUtils::isPure(inst->op) && !textureRead) || inst->result == InvalidIRValue)
             {
                 continue;

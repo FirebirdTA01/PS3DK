@@ -152,9 +152,16 @@ public:
     // earlier result.  Only from a block that dominates it and never in or
     // out of a loop region, so the first read is made whenever the second
     // would be.
-    explicit CommonSubexprElimination(bool straightLine = false, bool mergeTextureReads = false)
-        : m_straightLine(straightLine), m_mergeTextureReads(mergeTextureReads) {}
+    // askTextureReads (without mergeTextureReads): nothing is merged; the
+    // pass counts the reads that mergeTextureReads would have merged in this
+    // run, in the function as it stands.  While that count is 0 a run with
+    // mergeTextureReads does exactly what this one does.
+    explicit CommonSubexprElimination(bool straightLine = false, bool mergeTextureReads = false,
+                                      bool askTextureReads = false)
+        : m_straightLine(straightLine), m_mergeTextureReads(mergeTextureReads),
+          m_askTextureReads(askTextureReads && !mergeTextureReads) {}
     size_t textureReadsMerged() const { return m_textureReadsMerged; }
+    size_t textureReadsWouldMerge() const { return m_textureReadsWouldMerge; }
     const char* getName() const override { return "CommonSubexprElimination"; }
     bool runOnFunction(IRFunction& func) override;
 
@@ -162,6 +169,8 @@ private:
     bool m_straightLine = false;
     bool m_mergeTextureReads = false;
     size_t m_textureReadsMerged = 0;
+    bool m_askTextureReads = false;
+    size_t m_textureReadsWouldMerge = 0;
     // Hash an instruction for comparison
     struct InstrHash
     {
@@ -178,6 +187,9 @@ private:
     // Every earlier equivalent expression with the index of its defining
     // block: one is reused only where that block dominates the use.
     std::unordered_map<const IRInstruction*, std::vector<std::pair<IRValueID, size_t>>, InstrHash, InstrEqual> m_exprMap;
+    // Texture reads seen by askTextureReads: apart, so that asking changes
+    // nothing for the other operations.
+    std::unordered_map<const IRInstruction*, std::vector<std::pair<IRValueID, size_t>>, InstrHash, InstrEqual> m_askMap;
 };
 
 // ============================================================================
