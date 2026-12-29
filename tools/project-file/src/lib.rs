@@ -10,12 +10,14 @@
 //! A file that is not completely understood is refused.  An entry that is ignored would
 //! build something else than its writer wanted.
 
+pub mod place;
+
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use serde::de::{Deserializer, Error, IgnoredAny, Visitor};
+use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, Visitor};
 use serde::Deserialize;
 
 /// The version of the format that this library knows.
@@ -50,6 +52,49 @@ impl PamfProject {
         let project: PamfProject = parse(&text, "pamf")?;
         let inputs = [Some(&project.video), project.sound.as_ref()];
         check_output(file, &project.output, inputs.into_iter().flatten())?;
+        Ok(project)
+    }
+}
+
+/// The loop setting of a VAG project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VagLoop {
+    /// No loop (`"loop": "none"`).
+    None,
+    /// Use the loop stored in the input WAV or AIFF (`"loop": "file"`).
+    File,
+    /// Loop the entire sound (`"loop": "whole"`).
+    Whole,
+    /// Explicit loop range in samples (`"loop": {"start": N, "end": N}`).
+    Range { start: u64, end: u64 },
+}
+
+/// The project of a VAG sound.  The settings are the options of `vagconv encode`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VagProject {
+    #[serde(rename = "project")]
+    _project: IgnoredAny,
+    #[serde(rename = "version")]
+    _version: IgnoredAny,
+    #[serde(deserialize_with = "vag_input")]
+    pub input: String,
+    #[serde(deserialize_with = "vag_output")]
+    pub output: String,
+    #[serde(default, deserialize_with = "vag_name")]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "vag_rate")]
+    pub rate: Option<u32>,
+    /// `None` when `"loop"` is omitted; `Some(VagLoop::None)` when `"loop": "none"` is given.
+    #[serde(default, rename = "loop", deserialize_with = "vag_loop")]
+    pub loop_mode: Option<VagLoop>,
+}
+
+impl VagProject {
+    pub fn read(file: &Path) -> Result<VagProject, String> {
+        let text = read_text(file)?;
+        let project: VagProject = parse(&text, "vag")?;
+        check_output(file, &project.output, [&project.input].into_iter())?;
         Ok(project)
     }
 }
@@ -154,6 +199,97 @@ fn frame_rate<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Erro
 fn mux_rate<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
     let rate = d.deserialize_u64(Number("\"mux_rate\" as a whole number without quotes, such as 120000"))?;
     u32::try_from(rate).map(Some).map_err(|_| D::Error::custom(format!("\"mux_rate\": {rate} is too large")))
+}
+
+fn vag_input<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let path = d.deserialize_str(Text("\"input\" as a text, such as \"tone.wav\""))?;
+    checked("input", path, true)
+}
+
+fn vag_output<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let path = d.deserialize_str(Text("\"output\" as a text, such as \"tone.vag\""))?;
+    checked("output", path, false)
+}
+
+/// The VAG header has 16 bytes for the name; a longer one is refused, not cut.
+const MAX_VAG_NAME: usize = 16;
+
+fn vag_name<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let name = d.deserialize_str(Text("\"name\" as a text in quotes, up to 16 bytes"))?;
+    if name.len() > MAX_VAG_NAME {
+        return Err(D::Error::custom(format!(
+            "\"name\": has {} bytes; the VAG header holds {MAX_VAG_NAME}",
+            name.len()
+        )));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(D::Error::custom("\"name\": has a control character"));
+    }
+    Ok(Some(name))
+}
+
+fn vag_rate<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let rate = d.deserialize_u64(Number("\"rate\" as a whole number without quotes, such as 44100"))?;
+    u32::try_from(rate).map(Some).map_err(|_| D::Error::custom(format!("\"rate\": {rate} is too large")))
+}
+
+impl<'de> DeserializeSeed<'de> for Number {
+    type Value = u64;
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<u64, D::Error> {
+        d.deserialize_u64(self)
+    }
+}
+
+struct LoopVisitor;
+
+impl<'de> Visitor<'de> for LoopVisitor {
+    type Value = VagLoop;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("\"loop\" as \"none\", \"file\", \"whole\" or {\"start\": N, \"end\": N}")
+    }
+
+    fn visit_str<E: Error>(self, text: &str) -> Result<VagLoop, E> {
+        match text {
+            "none" => Ok(VagLoop::None),
+            "file" => Ok(VagLoop::File),
+            "whole" => Ok(VagLoop::Whole),
+            other => Err(E::custom(format!("\"loop\": {other:?} is not \"none\", \"file\" or \"whole\""))),
+        }
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<VagLoop, A::Error> {
+        let mut start: Option<u64> = None;
+        let mut end: Option<u64> = None;
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "start" => {
+                    if start.is_some() {
+                        return Err(A::Error::custom("\"loop\": duplicate field `start`"));
+                    }
+                    start = Some(map.next_value_seed(Number("\"loop\": \"start\" as a whole number without quotes"))?);
+                }
+                "end" => {
+                    if end.is_some() {
+                        return Err(A::Error::custom("\"loop\": duplicate field `end`"));
+                    }
+                    end = Some(map.next_value_seed(Number("\"loop\": \"end\" as a whole number without quotes"))?);
+                }
+                other => return Err(A::Error::custom(format!("\"loop\": unknown field `{other}`, expected `start` or `end`"))),
+            }
+        }
+        match (start, end) {
+            (Some(start), Some(end)) => Ok(VagLoop::Range { start, end }),
+            (None, None) => Err(A::Error::custom("\"loop\": range needs \"start\" and \"end\"")),
+            (None, Some(_)) => Err(A::Error::custom("\"loop\": missing field `start`")),
+            (Some(_), None) => Err(A::Error::custom("\"loop\": missing field `end`")),
+        }
+    }
+}
+
+fn vag_loop<'de, D: Deserializer<'de>>(d: D) -> Result<Option<VagLoop>, D::Error> {
+    d.deserialize_any(LoopVisitor).map(Some)
 }
 
 fn checked<E: Error>(entry: &str, path: String, is_input: bool) -> Result<String, E> {

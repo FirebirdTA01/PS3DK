@@ -2323,8 +2323,6 @@ version = "0.0.0"
 dependencies = [
  "project-file",
  "ps3dk-version",
- "same-file",
- "tempfile",
  "thiserror 1.0.69",
 ]
 
@@ -2485,8 +2483,10 @@ dependencies = [
 name = "project-file"
 version = "0.0.0"
 dependencies = [
+ "same-file",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -3315,6 +3315,7 @@ dependencies = [
 name = "vagconv"
 version = "0.0.0"
 dependencies = [
+ "project-file",
  "ps3dk-version",
  "same-file",
  "thiserror 1.0.69",

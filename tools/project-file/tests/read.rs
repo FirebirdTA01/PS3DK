@@ -1,6 +1,6 @@
 //! What a project file may hold, and how the rest is refused.
 
-use project_file::{input_path, output_path, PamfProject};
+use project_file::{input_path, output_path, PamfProject, VagLoop, VagProject};
 use std::path::{Path, PathBuf};
 
 struct Folder(PathBuf);
@@ -17,6 +17,12 @@ impl Folder {
         let file = self.0.join("p.pamfproj");
         std::fs::write(&file, text).unwrap();
         PamfProject::read(&file)
+    }
+
+    fn read_vag(&self, text: impl AsRef<[u8]>) -> Result<VagProject, String> {
+        let file = self.0.join("p.vagproj");
+        std::fs::write(&file, text).unwrap();
+        VagProject::read(&file)
     }
 }
 
@@ -151,4 +157,92 @@ fn files_are_found_from_the_folder_of_the_project() {
         assert!(got.err().is_none_or(|e| e.contains(wrong.unwrap())), "{name}");
         assert!(output_path(&file, None, name).is_ok());
     }
+}
+
+fn vag_project(entries: &str) -> String {
+    format!("{{\"project\": \"vag\", \"version\": 1,\n{entries}}}")
+}
+
+#[test]
+fn vag_every_entry_is_read() {
+    let dir = Folder::new("vag-entries");
+    let all = r#""input": "../in/tone.wav", "output": "audio/tone.vag", "name": "1234567890123456", "rate": 44100, "loop": {"start": 28, "end": 84}"#;
+    for text in [vag_project(all), format!("\u{feff}{}", vag_project(all)), format!("\r\n {}\r\n", vag_project(all))] {
+        let p = dir.read_vag(text).unwrap();
+        assert_eq!((&p.input[..], &p.output[..]), ("../in/tone.wav", "audio/tone.vag"));
+        assert_eq!(p.name.as_deref(), Some("1234567890123456"));
+        assert_eq!(p.rate, Some(44_100));
+        assert_eq!(p.loop_mode, Some(VagLoop::Range { start: 28, end: 84 }));
+    }
+    let min = dir.read_vag(vag_project(r#""input": "a.wav", "output": "a.vag""#)).unwrap();
+    assert_eq!((min.name, min.rate, min.loop_mode), (None, None, None));
+
+    for (val, want) in [
+        ("\"none\"", VagLoop::None),
+        ("\"file\"", VagLoop::File),
+        ("\"whole\"", VagLoop::Whole),
+    ] {
+        let p = dir
+            .read_vag(vag_project(&format!(r#""input": "a.wav", "output": "a.vag", "loop": {val}"#)))
+            .unwrap();
+        assert_eq!(p.loop_mode, Some(want));
+    }
+}
+
+#[test]
+fn vag_range_errors_name_the_loop_and_the_bad_key() {
+    let dir = Folder::new("vag-range-keys");
+    for (range, key) in [
+        (r#"{"start":0}"#, "end"),
+        (r#"{"start":0,"end":28,"end":56}"#, "end"),
+        (r#"{"start":0,"end":28,"extra":1}"#, "extra"),
+        (r#"{"start":"0","end":28}"#, "start"),
+    ] {
+        let text = vag_project(&format!(r#""input":"a.wav","output":"a.vag","loop":{range}"#));
+        let why = dir.read_vag(&text).unwrap_err();
+        for part in ["\"loop\"", key, "line 2", "column"] {
+            assert!(why.contains(part), "{range}: missing {part} in {why}");
+        }
+    }
+}
+
+#[test]
+fn vag_what_is_not_understood_is_refused_with_its_place() {
+    let dir = Folder::new("vag-refused");
+    let files = r#""input": "a.wav", "output": "a.vag""#;
+    for (text, want) in [
+        (vag_project(&format!("{files}, \"loop\": null")), &["\"loop\"", "line 2", "column"][..]),
+        (vag_project(&format!("{files}, \"loop\": \"backward\"")), &["\"loop\": \"backward\" is not \"none\", \"file\" or \"whole\"", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": {{}}")), &["\"loop\": range needs \"start\" and \"end\"", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": {{\"start\": 0}}")), &["missing field `end`", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": {{\"end\": 28}}")), &["missing field `start`", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": {{\"start\": 0, \"end\": 28, \"kind\": \"forward\"}}")), &["unknown field `kind`", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": {{\"start\": 0, \"start\": 28, \"end\": 56}}")), &["duplicate field `start`", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": {{\"start\": 0, \"end\": 28, \"end\": 56}}")), &["duplicate field `end`", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": {{\"start\": -1, \"end\": 28}}")), &["\"start\" as a whole number", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": {{\"start\": 0, \"end\": 28.5}}")), &["\"end\" as a whole number", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": {{\"start\": \"0\", \"end\": 28}}")), &["\"start\" as a whole number", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": {{\"start\": null, \"end\": 28}}")), &["\"start\" as a whole number", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": [0, 28]")), &["\"loop\"", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"loop\": 28")), &["\"loop\"", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"name\": \"12345678901234567\"")), &["17 bytes", "16", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"name\": \"éééééééé!\"")), &["17 bytes", "16", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"name\": \"a\\u0000b\"")), &["control character", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"name\": null")), &["\"name\" as a text", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"rate\": \"44100\"")), &["\"rate\" as a whole number", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"rate\": -1")), &["\"rate\" as a whole number", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"rate\": 4294967296")), &["\"rate\": 4294967296 is too large", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"rate\": null")), &["\"rate\" as a whole number", "line 2", "column"]),
+        (vag_project(&format!("{files}, \"unknown\": 1")), &["unknown field `unknown`", "line 2", "column"]),
+        (format!("{{\"project\": \"pamf\", \"version\": 1, {files}}}"), &["kind \"pamf\", not \"vag\""]),
+        ("{\"project\": \"vag\", \"version\": 2, \"future\": 1}".into(), &["version 2", "only version 1"]),
+        ("{\"project\": \"vag\", \"version\": 0}".into(), &["no version 0"]),
+        (vag_project(r#""input": "a.wav", "output": "a.wav""#), &["is an input and the output"]),
+        (vag_project(r#""input": "a.wav", "output": "P.vagproj""#), &["the project file itself"]),
+        (vag_project(r#""input": "a.wav", "output": "../a.vag""#), &["leaves the output folder", "line 2"]),
+    ] {
+        let got = dir.read_vag(&text).unwrap_err();
+        assert!(want.iter().all(|w| got.contains(w)), "{want:?} in {got:?}");
+    }
+    assert!(VagProject::read(&dir.0.join("none.vagproj")).unwrap_err().contains("cannot read it"));
 }

@@ -43,6 +43,15 @@ The version stamped into builds is generated from the most recent
   The export proposes a file name that is not the opened file, and a grey **Export** button says why.
   Guide: `docs/tools/vag-gui.md`.
 
+- **`vagconv build`: VAG output from a `.vagproj` project file.**  A `.vagproj` file beside the
+  sources names the WAV or AIFF input, output, optional VAG name (up to 16 bytes, no silent cut),
+  rate and loop (`"none"`, `"file"`, `"whole"` or `{"start": N, "end": N}`), producing the same
+  bytes as `vagconv encode` for mono and stereo.  Unknown, duplicated or malformed entries are
+  refused with line and column.  Without `--force` nothing is replaced (not even one file of a
+  stereo pair); outputs that refer to the input or project file are always refused, and if putting
+  the second file of a pair in its place fails, the message names the file already written.  See
+  `docs/tools/vagconv.md`.
+
 - **`vagconv`: AIFF/AIFF-C input, stored loops (`--file-loop`), `--whole-loop`, and `info` on WAV/AIFF.**
   `vagconv encode` and `info` now read 16-bit PCM mono and stereo AIFF and AIFF-C (`NONE` and `sowt`)
   beside WAV, detected by content rather than filename.  `encode --file-loop` takes the forward loop
