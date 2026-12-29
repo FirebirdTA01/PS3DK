@@ -72,6 +72,9 @@ def environment(mode):
     env['RSX_FP_FEW_LIVE'] = '0'
     # and the loads of 0 stay, which a later step takes out of the default build
     env['RSX_FP_ZERO_LOADS'] = '0'
+    # Equal operations are not joined: of two builds that differ in their
+    # registers alone, only the one with fewer may take the joined form.
+    env['RSX_FP_JOIN_LANES'] = '0'
     return env if mode is None else dict(env, RSX_FP_REASSIGN=mode)
 
 
