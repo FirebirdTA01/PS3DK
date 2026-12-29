@@ -12,6 +12,7 @@
  */
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -48,6 +49,10 @@ struct UcodeOutput
     // without moves, so the moves cannot turn such a choice, and takes the
     // moved form of the build that won.
     std::shared_ptr<const struct FpMovedProgram> moved;
+    // The moved form is not built with the program either: a build in which a
+    // write would move carries what the end of the build with the moves needs,
+    // and moveFragmentProgramLanes builds `moved` from it for the winner.
+    std::shared_ptr<const struct FpMovePending> movePending;
 
     bool hasOutput() const { return ok && !words.empty(); }
 };
@@ -136,6 +141,14 @@ struct FpMovedProgram
     FpAttributes attrs;
 };
 
+// The end of a build once more, with the moves.  It holds the programs the
+// end started from and the settings the build read, and reads none itself.
+// Null when the moved form is no shorter or needs more registers.
+struct FpMovePending
+{
+    std::function<std::shared_ptr<const FpMovedProgram>()> build;
+};
+
 struct FpEmitResult
 {
     UcodeOutput  ucode;
@@ -206,6 +219,9 @@ FpEmitResult emitFragmentProgramEx(const IRModule& module,
 // emitFragmentProgramEx (UcodeOutput::joined), when a pair exists and the
 // joined program is shorter and needs no more registers.  For the one build
 // that was chosen: `module` and `attrs` are the ones `ucode` was built from.
+// Builds UcodeOutput::moved of a fragment program that carries a pending one
+// (UcodeOutput::movePending), once, for the build that won.
+void moveFragmentProgramLanes(UcodeOutput& ucode);
 void joinFragmentProgramLanes(const IRModule& module, const std::string& entry,
                               const rsx_cg::CompileOptions& opts, UcodeOutput& ucode,
                               const FpAttributes& attrs);

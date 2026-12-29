@@ -958,11 +958,15 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         // builds that lost would never have been read in it.
         if (stage == ShaderStage::Fragment && irModule && ucode.ok)
             nv40::joinFragmentProgramLanes(*irModule, ctx.entryName, ctx.compileOpts, ucode, fpAttrs);
+        // So is the moved form, of the program without joins and of the
+        // joined one.
+        nv40::moveFragmentProgramLanes(ucode);
         const auto movedAlone = ucode.moved;
         if (const auto joined = ucode.joined)
         {
             fpAttrs = joined->attrs;
             ucode   = joined->ucode;
+            nv40::moveFragmentProgramLanes(ucode);
         }
         if (const auto moved = ucode.moved)
         {

@@ -83,6 +83,14 @@ FpEmitResult emitFragmentProgramEx(const IRModule& module, const std::string& en
     return out;
 }
 
+void moveFragmentProgramLanes(UcodeOutput& ucode)
+{
+    const std::shared_ptr<const FpMovePending> pending = std::move(ucode.movePending);
+    ucode.movePending.reset();
+    if (pending && pending->build && ucode.ok && !ucode.moved)
+        ucode.moved = pending->build();
+}
+
 void joinFragmentProgramLanes(const IRModule& module, const std::string& entry,
                               const rsx_cg::CompileOptions& opts, UcodeOutput& ucode,
                               const FpAttributes& attrs)

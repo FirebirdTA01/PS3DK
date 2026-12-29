@@ -803,10 +803,12 @@ private:
     // way, which would keep bits that the half register dropped.
 public:
     int lanesMoved() const { return lanesMoved_; }
-    std::optional<FpWithoutCopies> removeCopies(bool keepUnreadFetches, int steps, bool move)
+    bool wouldMove() const { return wouldMove_; }
+    std::optional<FpWithoutCopies> removeCopies(bool keepUnreadFetches, int steps, bool move, bool ask = false)
     {
         keepUnreadFetches_ = keepUnreadFetches;
         move_ = move;
+        ask_ = ask && !move;
         FpWithoutCopies out;
         for (size_t e = 0; e < attrs_.embeddedUniforms.size(); ++e)
             for (uint32_t at : attrs_.embeddedUniforms[e].ucodeByteOffsets) patched_[at] = static_cast<int>(e);
@@ -1151,6 +1153,9 @@ private:
     // so it is counted in the first one only, beside those moved in that round.
     int lanesMoved_ = 0, lanesMovedFirst_ = 0, noFreeLane_ = 0;
     bool move_ = true;
+    // Without the moves: is there a write that would move?  Asked until the
+    // first one; nothing is changed for it.
+    bool ask_ = false, wouldMove_ = false;
     bool firstJoinRound_ = true;
     static bool eitherWayRound(uint32_t op)
     {
@@ -1205,7 +1210,7 @@ private:
                 // A write to a lane that the earlier one writes: only one lane,
                 // which may move to a free one.
                 const bool sameLane = (B.mask & mask) != 0;
-                if (sameLane && (!move || (B.mask & (B.mask - 1)) || A.conditional || B.conditional ||
+                if (sameLane && (!(move || (ask_ && !wouldMove_)) || (B.mask & (B.mask - 1)) || A.conditional || B.conditional ||
                                  holdsOutput(B.half, B.reg)))
                     continue;
                 const uint32_t* bw = &words_[B.word];
@@ -1243,7 +1248,7 @@ private:
                             for (int c : sameStorage(y)) open = open && !meets(claimed[c], between);
                             if (open) to = l;
                         }
-                        if (to < 0) { noFreeLane_ += firstJoinRound_; ok = false; }
+                        if (to < 0) { noFreeLane_ += firstJoinRound_ && move; ok = false; }
                     }
                 }
                 for (int l = 0; l < 4 && ok && !sameLane; ++l) {
@@ -1299,6 +1304,8 @@ private:
                         if (!((mask | added) & (1 << l))) setSwizzle(src[static_cast<size_t>(s)], l, first);
                 }
                 if (!ok) continue;
+                // Every test is passed: with the moves this write moves.
+                if (sameLane && !move) { wouldMove_ = true; continue; }
                 for (int s = 0; s < 3; ++s) aw[s + 1] = src[static_cast<size_t>(s)];
                 if (A.conditional)
                     for (int l = 0; l < 4; ++l)
@@ -2226,11 +2233,12 @@ std::optional<FpReassigned> reassignFragmentRegisters(const std::vector<uint32_t
 
 std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
                                                     const FpAttributes& attrs, bool keepUnreadFetches,
-                                                    int steps, bool move, bool* moveMade)
+                                                    int steps, bool move, bool* moveMade, bool* wouldMove)
 {
     Reassign step(diskWords, attrs);
-    auto out = step.removeCopies(keepUnreadFetches, steps, move);
+    auto out = step.removeCopies(keepUnreadFetches, steps, move, wouldMove != nullptr);
     if (moveMade) *moveMade = step.lanesMoved() > 0;
+    if (wouldMove) *wouldMove = step.wouldMove();
     return out;
 }
 

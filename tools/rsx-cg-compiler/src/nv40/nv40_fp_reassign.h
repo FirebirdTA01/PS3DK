@@ -50,10 +50,14 @@ constexpr int kFpPlainCopies = 1, kFpCopySteps = 7, kFpAllSteps = 63;
 // result is empty.  A program can end longer with the moves than without
 // them, so the caller builds both and compares the finished programs
 // (lowerFragmentProgramGeneral).
+// Without `move`, `wouldMove` asks for the first such write only: it is set
+// when the step with `move` would move one, and nothing is moved.  Up to
+// that write the step does the same with and without `move`, so the answer
+// is exact.
 std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
                                                     const FpAttributes& attrs, bool keepUnreadFetches,
                                                     int steps = kFpAllSteps, bool move = false,
-                                                    bool* moveMade = nullptr);
+                                                    bool* moveMade = nullptr, bool* wouldMove = nullptr);
 
 // Takes out the loads of 0 into register parts that nothing else in the
 // program writes: such a part reads as 0 on the hardware.  Only for programs

@@ -68,7 +68,7 @@ struct Program
 };
 uint32_t swapHalves(uint32_t w) { return (w >> 16) | (w << 16); }
 
-int failures = 0;
+int failures = 0, questions = 0, moving = 0;
 struct Result { bool changed = false; int removed = 0; std::vector<uint32_t> words; };
 Result run(Program p, int move)
 {
@@ -79,10 +79,27 @@ Result run(Program p, int move)
     attrs.registerCount = 4;
     attrs.outputRegisters.push_back({0, false, 0xF});
     Result out;
-    if (const auto r = removeFragmentCopies(disk, attrs, false, 2, move != 0)) {    // 2: the join round alone
+    bool made = false;
+    if (const auto r = removeFragmentCopies(disk, attrs, false, 2, move != 0, &made)) {    // 2: the join round alone
         out.changed = true;
         out.removed = r->removed;
         for (uint32_t w : r->words) out.words.push_back(swapHalves(w));
+    }
+    // The question 'would a write move?' of the step without the moves: yes
+    // exactly when the step with them moves one, and asking changes nothing.
+    if (move != 0) {
+        bool would = false;
+        const auto asked = removeFragmentCopies(disk, attrs, false, 2, false, nullptr, &would);
+        const auto plain = removeFragmentCopies(disk, attrs, false, 2, false);
+        const bool same = asked.has_value() == plain.has_value() &&
+                          (!asked || (asked->words == plain->words && asked->removed == plain->removed));
+        ++questions;
+        moving += made;
+        if (would != made || !same) {
+            std::cout << "FAIL the question: a write " << (made ? "moves" : "does not move") << ", the answer is "
+                      << (would ? "yes" : "no") << (same ? "" : ", and asking changed the program") << '\n';
+            ++failures;
+        }
     }
     return out;
 }
@@ -202,6 +219,7 @@ int main()
     }
     // 5: the same pair in the register of the colour.
     stays("5 the register holds an output", pair(0));
-    std::cout << "fp-join-move-unit: 7 programs, " << failures << " failures\n";
+    std::cout << "fp-join-move-unit: 7 programs, the question asked " << questions << " times, " << moving
+              << " with a move, " << failures << " failures\n";
     return failures ? 1 : 0;
 }

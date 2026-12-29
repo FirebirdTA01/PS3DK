@@ -17045,16 +17045,22 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
     };
     // A result may come from a candidate with more instructions than the chosen
     // one: then the instructions count too.
-    const auto programTime = [&](uint32_t instructions, int registers) {
+    const auto programTime = [registerTime](uint32_t instructions, int registers) {
         return static_cast<uint64_t>(instructions) * static_cast<uint64_t>(registerTime(registers));
     };
     const auto savesTime = [](uint64_t before, uint64_t after) {
         return before * 100 >= after * 115;
     };
-    const auto dropCopies = [&opts](Candidate& c, int steps, bool move, bool& moveMade) {
-        bool made = false;
-        const auto r = removeFragmentCopies(c.out.words, c.attrs, opts.keepUnreadFetches, steps, move, &made);
-        moveMade = moveMade || made;
+    // The lambdas that the end of a build uses hold what they need by value:
+    // the end with the moves runs later, for the build that won
+    // (FpMovePending), when this function has returned.
+    // `moveMade`: with `move`, a write moved; without it and with `ask`, one
+    // would move (asked until the first).
+    const auto dropCopies = [keep = opts.keepUnreadFetches](Candidate& c, int steps, bool move, bool ask, bool& moveMade) {
+        bool made = false, would = false;
+        const auto r = removeFragmentCopies(c.out.words, c.attrs, keep, steps, move, &made,
+                                            ask && !move && !moveMade ? &would : nullptr);
+        moveMade = moveMade || made || would;
         if (!r) return;
         for (FpEmbeddedUniform& u : c.attrs.embeddedUniforms) {
             std::vector<uint32_t> offsets;
@@ -17075,9 +17081,11 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
     // byTime: candidates without copies differ in length, so the instructions
     // count too.  Otherwise the registers alone decide, and no candidate that is
     // longer than the chosen one is looked at.
-    const auto registerStep = [&](Candidate& chosen, const std::vector<Candidate*>& others, bool byTime) {
+    const auto registerStep = [level = opts.opt, setting, programTime, savesTime](
+                                  Candidate& chosen, const std::vector<Candidate*>& others, bool byTime,
+                                  uint64_t* inFullOut) {
         Candidate* c = &chosen;
-        if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
+        if (chosen.out.ok && level != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
             std::optional<FpReassigned> best;
             uint32_t length = chosen.attrs.instructionCount;
             const auto attempt = [&](Candidate* from) {
@@ -17108,10 +17116,10 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
                 best.reset();
                 c = &chosen;
             }
-            if (best && !byTime) {
+            if (best && !byTime && inFullOut) {
                 const uint64_t was = programTime(chosen.attrs.instructionCount, chosen.attrs.registerCount);
                 const uint64_t inFull = programTime(length, best->countInFull);
-                timeInFull = savesTime(was, inFull) ? inFull : was;
+                *inFullOut = savesTime(was, inFull) ? inFull : was;
             }
             if (best && !(setting && setting[0] == 'f')) {
                 c->out.words = std::move(best->words);
@@ -17208,32 +17216,40 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
             for (Candidate* other : others)
                 if (other != &chosen && other->out.ok) second.push_back(*other);
         }
-        Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false));
+        Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false, &timeInFull));
         // First with every step.  The shortest program can miss the rule above
         // when one with fewer steps meets it: 8 instructions with one read stay
         // as they were, 9 do not.  Then the one with fewer steps is taken, with
         // the copies alone as the last choice.
-        const auto ending = [&](bool move, bool& moveMade) {
-        Candidate now = *c;
+        // It reads no setting itself: the end with the moves runs after this
+        // function has returned, with the settings this build read.
+        constexpr int kZeroLoadRegisters = 12;      // see the loads of 0 below
+        const char* zeros = std::getenv("RSX_FP_ZERO_LOADS");
+        const auto ending = [registerStep, dropCopies, registerTime, programTime, worthIt, level = opts.opt,
+                             anyCopies = copies != nullptr, zeroLoads = !setting,
+                             zeroLimit = zeros ? std::atoi(zeros) : kZeroLoadRegisters](
+                                const Candidate& start, const std::vector<Candidate>& second, bool move, bool ask,
+                                bool& moveMade) {
+        Candidate now = start;
         for (const int steps : {kFpAllSteps, kFpCopySteps, kFpPlainCopies}) {
             if (second.empty()) break;
             std::vector<Candidate> built = second;
             const bool many = registerTime(built.front().attrs.registerCount) > 1000;
             std::vector<Candidate*> rest;
             for (Candidate& k : built) {
-                dropCopies(k, steps, move, moveMade);
+                dropCopies(k, steps, move, ask, moveMade);
                 if (&k != &built.front()) rest.push_back(&k);
             }
-            Candidate* without = registerStep(built.front(), rest, true);
+            Candidate* without = registerStep(built.front(), rest, true, nullptr);
             Candidate dropped;
             if (many) {
                 dropped = now;
-                dropCopies(dropped, steps, move, moveMade);
+                dropCopies(dropped, steps, move, ask, moveMade);
                 if (programTime(dropped.attrs.instructionCount, dropped.attrs.registerCount) <
                     programTime(without->attrs.instructionCount, without->attrs.registerCount))
                     without = &dropped;
             }
-            if (copies || worthIt(now, *without)) {
+            if (anyCopies || worthIt(now, *without)) {
                 Candidate taken = std::move(*without);
                 now = std::move(taken);
                 break;
@@ -17247,10 +17263,7 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
         // For the tests: RSX_FP_ZERO_LOADS=0 keeps the loads, another number is
         // the limit; any RSX_FP_REASSIGN keeps them too, since that looks at the
         // register step alone.
-        constexpr int kZeroLoadRegisters = 12;
-        const char* zeros = std::getenv("RSX_FP_ZERO_LOADS");
-        const int zeroLimit = zeros ? std::atoi(zeros) : kZeroLoadRegisters;
-        if (now.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && now.attrs.registerCount <= zeroLimit) {
+        if (now.out.ok && level != rsx_cg::OptLevel::O0 && zeroLoads && now.attrs.registerCount <= zeroLimit) {
             if (const auto r = removeFragmentZeroLoads(now.out.words, now.attrs)) {
                 for (FpEmbeddedUniform& u : now.attrs.embeddedUniforms) {
                     std::vector<uint32_t> offsets;
@@ -17279,23 +17292,35 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
         // registers (UcodeOutput::moved).  Whoever chooses between whole
         // builds chooses by the forms without moves and takes the moved form
         // of the build that won.
+        // Only that build is ever read in its moved form, and a program is
+        // built several times.  So the end runs without the moves here and
+        // asks whether a write would move.  If one would, the program carries
+        // what the end started from (UcodeOutput::movePending), and the end
+        // with the moves runs once, for the build that won
+        // (moveFragmentProgramLanes).
         // For the tests: RSX_FP_JOIN_MOVE=0 leaves the moves out.
         const char* moveSetting = std::getenv("RSX_FP_JOIN_MOVE");
-        bool moveMade = false;
-        Candidate last = ending(!(moveSetting && moveSetting[0] == '0'), moveMade);
-        if (moveMade) {
-            bool none = false;
-            Candidate plain = ending(false, none);
-            const bool shorter = last.out.ok && plain.out.ok && last.attrs.instructionCount < plain.attrs.instructionCount &&
-                                 last.attrs.registerCount <= plain.attrs.registerCount;
-            if (std::getenv("RSX_FP_JOIN_MOVE_REPORT") != nullptr)
-                std::fprintf(stderr, "join-move: %s: %u instructions in %d registers with the moves, %u in %d without\n",
-                             shorter ? "kept" : "dropped", last.attrs.instructionCount,
-                             static_cast<int>(last.attrs.registerCount), plain.attrs.instructionCount,
-                             static_cast<int>(plain.attrs.registerCount));
-            if (shorter)
-                plain.out.moved = std::make_shared<FpMovedProgram>(FpMovedProgram{std::move(last.out), std::move(last.attrs)});
-            last = std::move(plain);
+        bool wouldMove = false;
+        Candidate last = ending(*c, second, false, !(moveSetting && moveSetting[0] == '0'), wouldMove);
+        if (wouldMove) {
+            const bool report = std::getenv("RSX_FP_JOIN_MOVE_REPORT") != nullptr;
+            FpMovePending pending;
+            pending.build = [ending, start = *c, second, report, plainOk = last.out.ok,
+                             plainInstructions = last.attrs.instructionCount,
+                             plainRegisters = last.attrs.registerCount]() -> std::shared_ptr<const FpMovedProgram> {
+                bool moveMade = false;
+                Candidate moved = ending(start, second, true, false, moveMade);
+                const bool shorter = moveMade && moved.out.ok && plainOk && moved.attrs.instructionCount < plainInstructions &&
+                                     moved.attrs.registerCount <= plainRegisters;
+                if (report)
+                    std::fprintf(stderr, "join-move: %s: %u instructions in %d registers with the moves, %u in %d without\n",
+                                 !moveMade ? "asked for, and no write moved" : shorter ? "kept" : "dropped",
+                                 moved.attrs.instructionCount, static_cast<int>(moved.attrs.registerCount),
+                                 plainInstructions, static_cast<int>(plainRegisters));
+                if (!shorter) return nullptr;
+                return std::make_shared<FpMovedProgram>(FpMovedProgram{std::move(moved.out), std::move(moved.attrs)});
+            };
+            last.out.movePending = std::make_shared<FpMovePending>(std::move(pending));
         }
         if (attrsOut) *attrsOut = last.attrs;
         return std::move(last.out);
