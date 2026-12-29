@@ -15,7 +15,7 @@ mod output;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use vagconv::{
-    count_sound_samples, decode_vag, encode_vag, nearest_block_values, parse_sound, write_wav,
+    count_sound_samples, decode_vag, encode_vag, nearest_loop_ranges, parse_sound, write_wav,
     SoundFormat, StoredLoop, VagError,
 };
 
@@ -100,48 +100,40 @@ fn main() -> ExitCode {
     }
 }
 
-fn format_nearest(values: &[u64]) -> String {
-    match values {
-        [] => "none (sound is shorter than 28 samples)".into(),
-        [a] => format!("{a}"),
-        [a, b] => format!("{a} or {b}"),
-        many => many.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", "),
+fn format_ranges(ranges: &[(u64, u64)]) -> String {
+    match ranges {
+        [] => String::new(),
+        [(s, e)] => format!("{s}:{e}"),
+        [(s1, e1), (s2, e2)] => format!("{s1}:{e1} or {s2}:{e2}"),
+        many => many.iter().map(|(s, e)| format!("{s}:{e}")).collect::<Vec<_>>().join(", "),
     }
 }
 
 fn validate_loop_range(start: u64, end: u64, frames: u64) -> Result<(u64, u64), String> {
-    let last = (frames / 28) * 28;
-    if end <= start {
-        return Err(format!("loop END ({end}) must be after START ({start})"));
-    }
-    if last == 0 {
+    if frames < 28 {
         return Err(format!(
-            "the sound has {frames} samples; a loop needs at least 28 samples (one block)"
+            "the sound is shorter than 28 samples ({frames} samples); a loop needs at least 28 samples (one block)"
+        ));
+    }
+    if end <= start {
+        let near = nearest_loop_ranges(start, end, frames);
+        return Err(format!(
+            "loop END ({end}) must be after START ({start}); nearest valid: {}",
+            format_ranges(&near)
         ));
     }
     if end > frames {
+        let near = nearest_loop_ranges(start, end, frames);
         return Err(format!(
-            "loop END ({end}) is beyond the end of the sound ({frames} samples; last valid end is {last})"
+            "loop END ({end}) is beyond the end of the sound ({frames} samples); nearest valid: {}",
+            format_ranges(&near)
         ));
     }
-    if start % 28 != 0 {
-        let max_start = if end % 28 == 0 && end >= 28 {
-            end - 28
-        } else {
-            last.saturating_sub(28)
-        };
-        let near = nearest_block_values(start, 0, max_start);
+    if start % 28 != 0 || end % 28 != 0 {
+        let near = nearest_loop_ranges(start, end, frames);
         return Err(format!(
-            "loop START ({start}) is not a multiple of 28 samples (one block); nearest valid: {}",
-            format_nearest(&near)
-        ));
-    }
-    if end % 28 != 0 {
-        let min_end = start.saturating_add(28);
-        let near = nearest_block_values(end, min_end, last);
-        return Err(format!(
-            "loop END ({end}) is not a multiple of 28 samples (one block); nearest valid: {}",
-            format_nearest(&near)
+            "loop range {start}:{end} is not a multiple of 28 samples (one block); nearest valid: {}",
+            format_ranges(&near)
         ));
     }
     Ok((start, end))
@@ -520,6 +512,10 @@ fn info_cmd(args: &[String]) -> ExitCode {
             println!("Stored loop: {loop_text}");
             ExitCode::SUCCESS
         }
+        Err(VagError::NotSound) => format_error(format!(
+            "{}: not a supported VAG, WAV or AIFF/AIFF-C file",
+            input.display()
+        )),
         Err(VagError::Io(e)) => fail(format!("{}: {e}", input.display())),
         Err(e) => format_error(format!("{}: {e}", input.display())),
     }

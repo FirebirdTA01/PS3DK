@@ -32,7 +32,7 @@ mod pcm;
 
 use thiserror::Error;
 
-pub use pcm::{nearest_block_values, parse_aiff, parse_sound, parse_wav_sound};
+pub use pcm::{nearest_loop_ranges, parse_aiff, parse_sound, parse_wav_sound};
 
 #[derive(Debug, Error)]
 pub enum VagError {
@@ -78,6 +78,8 @@ pub enum VagError {
         expected_bytes: u64,
         ssnd_bytes: u64,
     },
+    #[error("duplicate AIFF {0} chunk")]
+    DuplicateAiffChunk(&'static str),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

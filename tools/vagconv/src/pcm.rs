@@ -9,30 +9,54 @@ use crate::{PcmSound, SoundFormat, StoredLoop, VagError, VAG_SAMPLES_PER_BLOCK};
 
 const BLOCK: u64 = VAG_SAMPLES_PER_BLOCK as u64;
 
-/// Nearest valid multiples of 28 samples to `value` within `[min, max]`.
-/// Never returns a value outside `[min, max]`.
-pub fn nearest_block_values(value: u64, min: u64, max: u64) -> Vec<u64> {
-    if max < min {
+/// Nearest 1 or 2 valid complete loop ranges `(start, end)` in samples for a
+/// sound of `frames` samples per channel.  Works in block numbers (multiples of
+/// 28) with checked arithmetic so every returned range satisfies
+/// `s % 28 == 0 && e % 28 == 0 && s < e && e <= frames`, even at `u64::MAX`.
+/// Returns empty only when `frames < 28`.
+pub fn nearest_loop_ranges(start: u64, end: u64, frames: u64) -> Vec<(u64, u64)> {
+    let max_blocks = frames / BLOCK;
+    if max_blocks == 0 {
         return Vec::new();
     }
-    let down = (value / BLOCK) * BLOCK;
-    let up = down.saturating_add(BLOCK);
-    let mut near: Vec<u64> = [down, up]
-        .into_iter()
-        .filter(|&v| v >= min && v <= max)
-        .collect();
-    near.dedup();
-    if near.is_empty() {
-        let clamped = if value < min {
-            min.div_ceil(BLOCK) * BLOCK
-        } else {
-            (max / BLOCK) * BLOCK
-        };
-        if clamped >= min && clamped <= max {
-            near.push(clamped);
+    let last_start = max_blocks - 1;
+    let s_down = (start / BLOCK).min(last_start);
+    let s_up = (start / BLOCK).saturating_add(1).min(last_start);
+    let e_down = (end / BLOCK).clamp(1, max_blocks);
+    let e_up = (end / BLOCK).saturating_add(1).clamp(1, max_blocks);
+
+    let start_cands = [
+        s_down,
+        s_up,
+        e_down.saturating_sub(1).min(last_start),
+        e_up.saturating_sub(1).min(last_start),
+    ];
+    let end_cands = [
+        e_down,
+        e_up,
+        s_down.saturating_add(1).min(max_blocks),
+        s_up.saturating_add(1).min(max_blocks),
+    ];
+
+    let mut pairs: Vec<(u64, u64)> = Vec::new();
+    for &sb in &start_cands {
+        for &eb in &end_cands {
+            if sb < eb && eb <= max_blocks {
+                if let (Some(s), Some(e)) = (sb.checked_mul(BLOCK), eb.checked_mul(BLOCK)) {
+                    if !pairs.contains(&(s, e)) {
+                        pairs.push((s, e));
+                    }
+                }
+            }
         }
     }
-    near
+    pairs.sort_by_key(|&(s, e)| {
+        let ds = s.abs_diff(start);
+        let de = e.abs_diff(end);
+        (u128::from(ds) + u128::from(de), ds.max(de), s, e)
+    });
+    pairs.truncate(2);
+    pairs
 }
 
 /// Parse a WAV, AIFF or AIFF-C file, detecting the container from its magic bytes.
@@ -58,6 +82,13 @@ pub fn parse_wav_sound(data: &[u8]) -> Result<PcmSound, VagError> {
         return Err(VagError::NotWav);
     }
 
+    let riff_size = u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize;
+    // The declared RIFF boundary bounds smpl metadata (before and after data),
+    // while PCM (fmt/data) stays readable up to data.len() even if RIFF size is wrong.
+    let riff_end = 8usize
+        .checked_add(riff_size)
+        .map_or(data.len(), |end| end.min(data.len()));
+
     let mut pos = 12usize;
     let mut format: Option<u16> = None;
     let mut channels: Option<u16> = None;
@@ -68,7 +99,57 @@ pub fn parse_wav_sound(data: &[u8]) -> Result<PcmSound, VagError> {
     let mut smpl_body: Option<&[u8]> = None;
     let mut smpl_err: Option<String> = None;
 
-    while pos + 8 <= data.len() {
+    while pos < data.len() {
+        if data_off.is_some() {
+            // After the first data chunk, only smpl inside the declared RIFF boundary
+            // may have an effect; nothing behind data may return an error or alter fmt/data.
+            if pos >= riff_end {
+                break;
+            }
+            if pos + 4 <= riff_end && &data[pos..pos + 4] == b"smpl" {
+                if pos + 8 > riff_end {
+                    smpl_err = Some("truncated smpl chunk".into());
+                    break;
+                }
+                let size = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
+                let body_start = pos + 8;
+                match body_start.checked_add(size).filter(|&e| e <= riff_end) {
+                    Some(end) => {
+                        if smpl_body.is_some() || smpl_err.is_some() {
+                            smpl_err = Some("WAV has multiple smpl chunks; refusing to choose silently".into());
+                        } else {
+                            smpl_body = Some(&data[body_start..end]);
+                        }
+                        pos = match end.checked_add(size & 1) {
+                            Some(next) if next <= riff_end => next,
+                            _ => break,
+                        };
+                    }
+                    None => {
+                        smpl_err = Some("truncated smpl chunk".into());
+                        break;
+                    }
+                }
+            } else {
+                if pos + 8 > riff_end {
+                    break;
+                }
+                let size = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
+                let body_start = pos + 8;
+                let Some(end) = body_start.checked_add(size).filter(|&e| e <= riff_end) else {
+                    break;
+                };
+                pos = match end.checked_add(size & 1) {
+                    Some(next) if next <= riff_end => next,
+                    _ => break,
+                };
+            }
+            continue;
+        }
+
+        if pos + 8 > data.len() {
+            break;
+        }
         let id = &data[pos..pos + 4];
         let size = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
         let body_start = pos + 8;
@@ -92,12 +173,10 @@ pub fn parse_wav_sound(data: &[u8]) -> Result<PcmSound, VagError> {
                 };
             }
             b"data" => {
-                if data_off.is_none() {
-                    data_off = Some(body_start);
-                    data_size = Some(size);
-                }
+                data_off = Some(body_start);
+                data_size = Some(size);
                 let Some(end) = body_end.filter(|&e| e <= data.len()) else {
-                    // Checked below with WavDataTooLarge for the first data chunk.
+                    // Checked below with WavDataTooLarge.
                     break;
                 };
                 pos = match end.checked_add(size & 1) {
@@ -106,30 +185,30 @@ pub fn parse_wav_sound(data: &[u8]) -> Result<PcmSound, VagError> {
                 };
             }
             b"smpl" => {
-                match body_end.filter(|&e| e <= data.len()) {
-                    Some(end) => {
-                        if smpl_body.is_some() || smpl_err.is_some() {
-                            smpl_err = Some("WAV has multiple smpl chunks; refusing to choose silently".into());
-                        } else {
-                            smpl_body = Some(&data[body_start..end]);
-                        }
-                        pos = match end.checked_add(size & 1) {
-                            Some(next) if next <= data.len() => next,
-                            _ => break,
-                        };
-                    }
-                    None => {
+                // RIFF boundary applies to pre-data smpl too, without cutting off PCM.
+                if pos < riff_end {
+                    if pos + 8 > riff_end || body_end.is_none_or(|e| e > riff_end) {
                         smpl_err = Some("truncated smpl chunk".into());
-                        break;
+                    } else if smpl_body.is_some() || smpl_err.is_some() {
+                        smpl_err = Some("WAV has multiple smpl chunks; refusing to choose silently".into());
+                    } else {
+                        smpl_body = Some(&data[body_start..body_end.unwrap()]);
                     }
                 }
-            }
-            _ => {
                 let Some(end) = body_end.filter(|&e| e <= data.len()) else {
-                    if data_off.is_none() {
+                    if pos >= riff_end {
                         return Err(VagError::Truncated);
                     }
                     break;
+                };
+                pos = match end.checked_add(size & 1) {
+                    Some(next) if next <= data.len() => next,
+                    _ => break,
+                };
+            }
+            _ => {
+                let Some(end) = body_end.filter(|&e| e <= data.len()) else {
+                    return Err(VagError::Truncated);
                 };
                 pos = match end.checked_add(size & 1) {
                     Some(next) if next <= data.len() => next,
@@ -290,6 +369,9 @@ pub fn parse_aiff(data: &[u8]) -> Result<PcmSound, VagError> {
 
         match id {
             b"COMM" => {
+                if comm.is_some() {
+                    return Err(VagError::DuplicateAiffChunk("COMM"));
+                }
                 let min_len = if format == SoundFormat::AiffC { 22 } else { 18 };
                 if body.len() < min_len {
                     return Err(VagError::AiffTruncated);
@@ -317,9 +399,10 @@ pub fn parse_aiff(data: &[u8]) -> Result<PcmSound, VagError> {
                 comm = Some((channels, frames, sample_size, sample_rate, little_endian));
             }
             b"SSND" => {
-                if ssnd.is_none() {
-                    ssnd = Some(body);
+                if ssnd.is_some() {
+                    return Err(VagError::DuplicateAiffChunk("SSND"));
                 }
+                ssnd = Some(body);
             }
             b"MARK" => {
                 if mark_body.is_some() {
@@ -545,16 +628,28 @@ fn resolve_aiff_loop(
         Some(Err(e)) => return Some(StoredLoop::Unsupported(e)),
         Some(Ok(m)) => m,
     };
-    let Some(&(_, start)) = markers.iter().find(|&&(id, _)| id == sustain_begin) else {
+    let mut begin_matches = markers.iter().filter(|&&(id, _)| id == sustain_begin);
+    let Some(&(_, start)) = begin_matches.next() else {
         return Some(StoredLoop::Unsupported(format!(
             "AIFF INST sustain loop references missing begin marker {sustain_begin}"
         )));
     };
-    let Some(&(_, end)) = markers.iter().find(|&&(id, _)| id == sustain_end) else {
+    if begin_matches.next().is_some() {
+        return Some(StoredLoop::Unsupported(format!(
+            "AIFF MARK chunk has duplicate marker ID {sustain_begin} used by sustain loop"
+        )));
+    }
+    let mut end_matches = markers.iter().filter(|&&(id, _)| id == sustain_end);
+    let Some(&(_, end)) = end_matches.next() else {
         return Some(StoredLoop::Unsupported(format!(
             "AIFF INST sustain loop references missing end marker {sustain_end}"
         )));
     };
+    if end_matches.next().is_some() {
+        return Some(StoredLoop::Unsupported(format!(
+            "AIFF MARK chunk has duplicate marker ID {sustain_end} used by sustain loop"
+        )));
+    }
 
     // AIFF markers stand between sample frames, so `end` is already exclusive.
     if end <= start {

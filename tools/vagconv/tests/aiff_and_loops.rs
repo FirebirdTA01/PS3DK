@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use vagconv::{
-    nearest_block_values, parse_aiff, parse_sound, parse_wav, parse_wav_sound, vag_info,
-    SoundFormat, StoredLoop, VagError,
+    encode_vag_channel, nearest_loop_ranges, parse_aiff, parse_sound, parse_wav, parse_wav_sound,
+    vag_info, SoundFormat, StoredLoop, VagError,
 };
 
 fn vagconv_cmd() -> Command {
@@ -519,12 +519,54 @@ fn every_truncation_of_wav_aiff_and_aifc_never_panics() {
 }
 
 #[test]
-fn nearest_block_values_respects_bounds() {
-    assert_eq!(nearest_block_values(30, 0, 84), vec![28, 56]);
-    assert_eq!(nearest_block_values(70, 28, 56), vec![56]); // never beyond max=56
-    assert_eq!(nearest_block_values(100, 0, 56), vec![56]);
-    assert_eq!(nearest_block_values(10, 28, 56), vec![28]);
-    assert!(nearest_block_values(10, 28, 0).is_empty());
+fn nearest_loop_ranges_edge_cases_u64_max_and_sweep() {
+    // Specific edge cases required by review:
+    assert_eq!(nearest_loop_ranges(56, 70, 70), vec![(28, 56)]);
+    assert_eq!(nearest_loop_ranges(30, 31, 100), vec![(28, 56), (0, 28)]);
+    assert_eq!(nearest_loop_ranges(1, 28, 28), vec![(0, 28)]);
+    assert!(nearest_loop_ranges(0, 27, 27).is_empty());
+
+    // u64::MAX boundary: checked block arithmetic, never overflows or emits unaligned values.
+    let last_u64 = (u64::MAX / 28) * 28;
+    for (s, e, f) in [
+        (0, u64::MAX, u64::MAX),
+        (u64::MAX, u64::MAX, u64::MAX),
+        (u64::MAX - 5, u64::MAX, u64::MAX),
+        (u64::MAX - 27, u64::MAX, u64::MAX),
+        (u64::MAX, 0, u64::MAX),
+    ] {
+        let near = nearest_loop_ranges(s, e, f);
+        assert!((1..=2).contains(&near.len()), "({s}, {e}, {f}) -> {near:?}");
+        for &(ns, ne) in &near {
+            assert!(ns % 28 == 0 && ne % 28 == 0 && ns < ne && ne <= f, "bad range ({ns}, {ne}) for ({s}, {e}, {f})");
+            assert!(ne <= last_u64);
+        }
+    }
+
+    // Sweep many (start, end, frames) combinations and feed EVERY suggestion into encode_vag_channel.
+    for frames in [0u64, 1, 27, 28, 29, 55, 56, 57, 70, 84, 100, 140] {
+        let pcm = vec![0i16; frames as usize];
+        let probe: Vec<u64> = [0, 1, 14, 27, 28, 29, 30, 31, 55, 56, 57, 69, 70, 84, 99, 100, 140, 200]
+            .into_iter()
+            .collect();
+        for &s in &probe {
+            for &e in &probe {
+                let near = nearest_loop_ranges(s, e, frames);
+                if frames < 28 {
+                    assert!(near.is_empty(), "frames={frames} ({s},{e}) -> {near:?}");
+                } else {
+                    assert!((1..=2).contains(&near.len()), "frames={frames} ({s},{e}) -> {near:?}");
+                    for &(ns, ne) in &near {
+                        assert!(ns % 28 == 0 && ne % 28 == 0 && ns < ne && ne <= frames, "frames={frames} ({s},{e}) -> ({ns},{ne})");
+                        assert!(
+                            encode_vag_channel(&pcm, 44100, "", Some((ns, ne))).is_ok(),
+                            "suggestion ({ns},{ne}) rejected by encode_vag_channel for frames={frames} ({s},{e})"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ---- 5. CLI tests: content detection, --file-loop, --whole-loop, info, refusals ----
@@ -736,6 +778,295 @@ fn cli_loop_refusals_and_whole_loop_cut_message() {
     let (code, _, err) = run_in(&dir, &["encode", "trunc_smpl.wav", "fail.vag", "--file-loop"]);
     assert_eq!(code, 4, "{err}");
     assert!(err.contains("truncated smpl"), "{err}");
+
+    // vagconv info on an unknown file must name VAG, WAV and AIFF.
+    std::fs::write(dir.join("unknown.bin"), b"NOT A SOUND FILE AT ALL").unwrap();
+    let (code, _, err) = run_in(&dir, &["info", "unknown.bin"]);
+    assert_eq!(code, 4, "{err}");
+    assert!(
+        err.contains("VAG") && err.contains("WAV") && err.contains("AIFF"),
+        "info error on unknown file must name VAG, WAV and AIFF: {err}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wav_chunks_after_data_cannot_alter_or_break_parsing_and_data_before_fmt_is_refused() {
+    let samples = hand_samples(56);
+    let plain = wav_from_chunks(&[wav_fmt_chunk(1, 44100), wav_data_chunk(&samples)]);
+    let expected = parse_wav_sound(&plain).unwrap();
+
+    // (a) Short fmt chunk after data (size 8 < 16).
+    let short_fmt_after = wav_from_chunks(&[
+        wav_fmt_chunk(1, 44100),
+        wav_data_chunk(&samples),
+        riff_chunk(b"fmt ", &[0u8; 8]),
+    ]);
+    assert_eq!(parse_wav_sound(&short_fmt_after).unwrap(), expected);
+    assert_eq!(parse_wav(&short_fmt_after).unwrap(), (samples.clone(), 44100, 1));
+
+    // (b) fmt chunk after data whose declared size runs past EOF.
+    let mut overflow_fmt_after = plain.clone();
+    overflow_fmt_after.extend_from_slice(b"fmt ");
+    overflow_fmt_after.extend_from_slice(&1000u32.to_le_bytes());
+    overflow_fmt_after.extend_from_slice(&[0u8; 4]);
+    assert_eq!(parse_wav_sound(&overflow_fmt_after).unwrap(), expected);
+    assert_eq!(parse_wav(&overflow_fmt_after).unwrap(), (samples.clone(), 44100, 1));
+
+    // (c) Complete second fmt chunk after data with different channels (2) and rate (22050).
+    let second_fmt_after = wav_from_chunks(&[
+        wav_fmt_chunk(1, 44100),
+        wav_data_chunk(&samples),
+        wav_fmt_chunk(2, 22050),
+    ]);
+    assert_eq!(parse_wav_sound(&second_fmt_after).unwrap(), expected);
+    assert_eq!(parse_wav(&second_fmt_after).unwrap(), (samples.clone(), 44100, 1));
+
+    // (d) Second data chunk after first data chunk.
+    let second_data_after = wav_from_chunks(&[
+        wav_fmt_chunk(1, 44100),
+        wav_data_chunk(&samples),
+        wav_data_chunk(&hand_samples(28)),
+    ]);
+    assert_eq!(parse_wav_sound(&second_data_after).unwrap(), expected);
+
+    // (e) 1 to 7 stray trailing bytes after data.
+    for n in 1..=7usize {
+        let mut stray = plain.clone();
+        stray.extend(std::iter::repeat(0xAAu8).take(n));
+        assert_eq!(parse_wav_sound(&stray).unwrap(), expected, "{n} stray bytes");
+        assert_eq!(parse_wav(&stray).unwrap(), (samples.clone(), 44100, 1), "{n} stray bytes");
+    }
+
+    // (f) data BEFORE the only fmt chunk: must be refused as NotWav, as before.
+    let data_before_fmt = wav_from_chunks(&[wav_data_chunk(&samples), wav_fmt_chunk(1, 44100)]);
+    assert!(matches!(parse_wav(&data_before_fmt), Err(VagError::NotWav)));
+    assert!(matches!(parse_wav_sound(&data_before_fmt), Err(VagError::NotWav)));
+}
+
+#[test]
+fn aiff_duplicate_comm_and_ssnd_chunks_are_refused_by_name() {
+    let samples = hand_samples(28);
+    let comm1 = aiff_comm_chunk(1, 28, 16, RATE_44100_EXT, None);
+    let comm2 = aiff_comm_chunk(2, 28, 16, RATE_48000_EXT, None);
+    let ssnd1 = aiff_ssnd_chunk(&samples, false, 0, 0);
+    let ssnd2 = aiff_ssnd_chunk(&samples, false, 0, 0);
+
+    let dup_comm = form_from_chunks(b"AIFF", &[comm1.clone(), comm2, ssnd1.clone()]);
+    let err = parse_aiff(&dup_comm).unwrap_err();
+    assert!(err.to_string().contains("COMM"), "expected COMM in error: {err}");
+
+    let dup_ssnd = form_from_chunks(b"AIFF", &[comm1, ssnd1, ssnd2]);
+    let err = parse_aiff(&dup_ssnd).unwrap_err();
+    assert!(err.to_string().contains("SSND"), "expected SSND in error: {err}");
+
+    let dir = temp_dir("dup-aiff");
+    std::fs::write(dir.join("dup_comm.aiff"), &dup_comm).unwrap();
+    std::fs::write(dir.join("dup_ssnd.aiff"), &dup_ssnd).unwrap();
+    let (code, _, err) = run_in(&dir, &["encode", "dup_comm.aiff", "o.vag"]);
+    assert_eq!(code, 4, "{err}");
+    assert!(err.contains("COMM"), "{err}");
+    let (code, _, err) = run_in(&dir, &["encode", "dup_ssnd.aiff", "o.vag"]);
+    assert_eq!(code, 4, "{err}");
+    assert!(err.contains("SSND"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wav_smpl_respects_riff_bounds_and_short_4_to_7_byte_smpl_tag() {
+    let samples = hand_samples(84);
+    let plain = wav_from_chunks(&[wav_fmt_chunk(1, 44100), wav_data_chunk(&samples)]);
+    let smpl = wav_smpl_chunk(&[(0, 28, 83, 0, 0)]);
+
+    // (1) Complete smpl appended AFTER declared RIFF end: must NOT be used.
+    let mut after_riff = plain.clone();
+    after_riff.extend_from_slice(&smpl);
+    let parsed = parse_wav_sound(&after_riff).unwrap();
+    assert_eq!(parsed.samples, samples);
+    assert_eq!(parsed.stored_loop, None, "smpl past RIFF end must be ignored");
+
+    // (2) Wrong RIFF sizes (0, too small, 0xFFFFFFFF): PCM still parses cleanly.
+    for bad_riff_size in [0u32, 4u32, 20u32, u32::MAX] {
+        let mut w = plain.clone();
+        w[4..8].copy_from_slice(&bad_riff_size.to_le_bytes());
+        let p = parse_wav_sound(&w).unwrap();
+        assert_eq!(p.samples, samples, "riff_size={bad_riff_size}");
+        assert_eq!(p.stored_loop, None, "riff_size={bad_riff_size}");
+    }
+
+    // (3) smpl BEFORE data when RIFF size ends before that smpl: ignored, PCM still parses.
+    let mut pre_data_outside = wav_from_chunks(&[
+        wav_fmt_chunk(1, 44100),
+        smpl.clone(),
+        wav_data_chunk(&samples),
+    ]);
+    let fmt_end_riff_size = (4 + wav_fmt_chunk(1, 44100).len()) as u32;
+    pre_data_outside[4..8].copy_from_slice(&fmt_end_riff_size.to_le_bytes());
+    let p = parse_wav_sound(&pre_data_outside).unwrap();
+    assert_eq!(p.samples, samples);
+    assert_eq!(p.stored_loop, None, "pre-data smpl past RIFF end must be ignored");
+
+    // (4) smpl BEFORE data that starts inside RIFF but extends past RIFF end: Unsupported, PCM still parses.
+    let mut pre_data_cut = wav_from_chunks(&[
+        wav_fmt_chunk(1, 44100),
+        smpl.clone(),
+        wav_data_chunk(&samples),
+    ]);
+    let cut_riff_size = (4 + wav_fmt_chunk(1, 44100).len() + 12) as u32;
+    pre_data_cut[4..8].copy_from_slice(&cut_riff_size.to_le_bytes());
+    let p = parse_wav_sound(&pre_data_cut).unwrap();
+    assert_eq!(p.samples, samples);
+    assert!(matches!(p.stored_loop, Some(StoredLoop::Unsupported(ref m)) if m.contains("truncated smpl")), "{:?}", p.stored_loop);
+
+    // (5) Trailing smpl cut off at 4, 5, 6, or 7 bytes inside RIFF (at EOF and at riff_end): Unsupported.
+    for tag_len in 4..=7usize {
+        let mut cut_eof = plain.clone();
+        cut_eof.extend_from_slice(&smpl[..tag_len]);
+        let declared = (cut_eof.len() - 8) as u32;
+        cut_eof[4..8].copy_from_slice(&declared.to_le_bytes());
+        let p = parse_wav_sound(&cut_eof).unwrap();
+        assert_eq!(p.samples, samples, "EOF tag_len={tag_len}");
+        assert!(
+            matches!(p.stored_loop, Some(StoredLoop::Unsupported(ref m)) if m.contains("truncated smpl")),
+            "EOF tag_len={tag_len}: {:?}",
+            p.stored_loop
+        );
+
+        // Also when file has extra bytes past RIFF end, so riff_end cuts off smpl at 4..=7 bytes.
+        let mut cut_riff = cut_eof.clone();
+        cut_riff.extend_from_slice(&[0u8; 32]);
+        let p = parse_wav_sound(&cut_riff).unwrap();
+        assert_eq!(p.samples, samples, "RIFF tag_len={tag_len}");
+        assert!(
+            matches!(p.stored_loop, Some(StoredLoop::Unsupported(ref m)) if m.contains("truncated smpl")),
+            "RIFF tag_len={tag_len}: {:?}",
+            p.stored_loop
+        );
+    }
+}
+
+#[test]
+fn aiff_duplicate_marker_id_used_by_sustain_loop_is_unsupported() {
+    let samples = hand_samples(84);
+    let comm = aiff_comm_chunk(1, 84, 16, RATE_44100_EXT, None);
+    let ssnd = aiff_ssnd_chunk(&samples, false, 0, 0);
+    let inst = aiff_inst_chunk((1, 1, 2), (0, 0, 0));
+
+    // Duplicate begin marker ID 1 -> Unsupported naming 1; audio still usable.
+    let dup_begin = form_from_chunks(
+        b"AIFF",
+        &[
+            comm.clone(),
+            ssnd.clone(),
+            aiff_mark_chunk(&[(1, 0, b"a"), (1, 28, b"b"), (2, 56, b"c")]),
+            inst.clone(),
+        ],
+    );
+    let p = parse_aiff(&dup_begin).unwrap();
+    assert_eq!(p.samples, samples);
+    assert!(
+        matches!(p.stored_loop, Some(StoredLoop::Unsupported(ref m)) if m.contains("duplicate") && m.contains('1')),
+        "{:?}",
+        p.stored_loop
+    );
+
+    // Duplicate end marker ID 2 -> Unsupported naming 2.
+    let dup_end = form_from_chunks(
+        b"AIFF",
+        &[
+            comm.clone(),
+            ssnd.clone(),
+            aiff_mark_chunk(&[(1, 0, b"a"), (2, 28, b"b"), (2, 56, b"c")]),
+            inst.clone(),
+        ],
+    );
+    let p = parse_aiff(&dup_end).unwrap();
+    assert!(
+        matches!(p.stored_loop, Some(StoredLoop::Unsupported(ref m)) if m.contains("duplicate") && m.contains('2')),
+        "{:?}",
+        p.stored_loop
+    );
+
+    // Duplicate unused marker ID 9 -> does no harm, Forward loop succeeds!
+    let dup_unused = form_from_chunks(
+        b"AIFF",
+        &[
+            comm,
+            ssnd,
+            aiff_mark_chunk(&[(9, 0, b"u1"), (9, 14, b"u2"), (1, 28, b"s"), (2, 84, b"e")]),
+            inst,
+        ],
+    );
+    let p = parse_aiff(&dup_unused).unwrap();
+    assert_eq!(p.stored_loop, Some(StoredLoop::Forward { start: 28, end: 84, limited_repeats: None }));
+
+    // CLI: plain encode succeeds on dup_begin; --file-loop exits 4 naming marker 1.
+    let dir = temp_dir("dup-marker");
+    std::fs::write(dir.join("dup.aiff"), &dup_begin).unwrap();
+    assert_eq!(run_in(&dir, &["encode", "dup.aiff", "ok.vag"]).0, 0);
+    let (code, _, err) = run_in(&dir, &["encode", "dup.aiff", "bad.vag", "--file-loop"]);
+    assert_eq!(code, 4, "{err}");
+    assert!(err.contains("duplicate") && err.contains('1'), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_complete_range_suggestions_for_loop_and_file_loop() {
+    let dir = temp_dir("cli-ranges");
+    let make_case = |name: &str, frames: usize, smpl: Option<(u32, u32)>| {
+        let mut chunks = vec![wav_fmt_chunk(1, 44100), wav_data_chunk(&hand_samples(frames))];
+        if let Some((s, e_incl)) = smpl {
+            chunks.push(wav_smpl_chunk(&[(0, s, e_incl, 0, 0)]));
+        }
+        std::fs::write(dir.join(name), wav_from_chunks(&chunks)).unwrap();
+    };
+
+    make_case("f70.wav", 70, Some((56, 69)));  // 56:70 in 70-frame sound
+    make_case("f100.wav", 100, Some((30, 30))); // 30:31 in 100-frame sound
+    make_case("f28.wav", 28, Some((1, 27)));    // 1:28 in 28-frame sound
+    make_case("f27.wav", 27, Some((0, 26)));    // 0:27 in 27-frame sound
+
+    // 70 samples, 56:70: never "shorter than 28", suggests complete range 28:56 (not 84).
+    for args in [
+        &["encode", "f70.wav", "o.vag", "--loop", "56:70"][..],
+        &["encode", "f70.wav", "o.vag", "--file-loop"],
+    ] {
+        let (code, _, err) = run_in(&dir, args);
+        assert_eq!(code, 4, "{args:?}: {err}");
+        assert!(!err.contains("shorter than 28"), "{args:?}: {err}");
+        assert!(err.contains("28:56") && !err.contains("84"), "{args:?}: {err}");
+    }
+
+    // 100 samples, 30:31: suggests valid complete ranges 28:56 / 0:28, never 56:31.
+    for args in [
+        &["encode", "f100.wav", "o.vag", "--loop", "30:31"][..],
+        &["encode", "f100.wav", "o.vag", "--file-loop"],
+    ] {
+        let (code, _, err) = run_in(&dir, args);
+        assert_eq!(code, 4, "{args:?}: {err}");
+        assert!(err.contains("28:56") && err.contains("0:28") && !err.contains("56:31"), "{args:?}: {err}");
+    }
+
+    // 28 samples, 1:28: only valid range is 0:28.
+    for args in [
+        &["encode", "f28.wav", "o.vag", "--loop", "1:28"][..],
+        &["encode", "f28.wav", "o.vag", "--file-loop"],
+    ] {
+        let (code, _, err) = run_in(&dir, args);
+        assert_eq!(code, 4, "{args:?}: {err}");
+        assert!(err.contains("0:28"), "{args:?}: {err}");
+    }
+
+    // 27 samples: shorter than 28 samples.
+    for args in [
+        &["encode", "f27.wav", "o.vag", "--loop", "0:27"][..],
+        &["encode", "f27.wav", "o.vag", "--file-loop"],
+    ] {
+        let (code, _, err) = run_in(&dir, args);
+        assert_eq!(code, 4, "{args:?}: {err}");
+        assert!(err.contains("shorter than 28 samples"), "{args:?}: {err}");
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }
