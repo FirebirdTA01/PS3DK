@@ -35,6 +35,7 @@ uint32_t lanes(const std::string& s)
 uint32_t r(int reg, const char* s) { return NVFX_FP_REG_TYPE_TEMP | (static_cast<uint32_t>(reg) << NVFX_FP_REG_SRC_SHIFT) | lanes(s); }
 uint32_t h(int reg, const char* s) { return r(reg, s) | NVFX_FP_REG_SRC_HALF; }
 uint32_t in(const char* s) { return NVFX_FP_REG_TYPE_INPUT | lanes(s); }
+uint32_t k(const char* s) { return NVFX_FP_REG_TYPE_CONST | lanes(s); }      // lanes of the block behind the instruction
 
 struct Program
 {
@@ -49,6 +50,11 @@ struct Program
         words.push_back(s0 | (static_cast<uint32_t>(NVFX_FP_OP_COND_TR) << NVFX_FP_OP_COND_SHIFT) | (0xE4u << NVFX_FP_OP_COND_SWZ_X_SHIFT));
         words.push_back(s1);
         words.push_back(r(0, "xyzw"));
+    }
+    // The four fixed values of the instruction before.
+    void block(uint32_t x, uint32_t y, uint32_t z, uint32_t w)
+    {
+        for (uint32_t v : {x, y, z, w}) words.push_back(v);
     }
     // LOOP over the instructions up to the one that will be number `end`.
     void loop(int end)
@@ -92,7 +98,8 @@ Result run(Program p, int move)
         const auto asked = removeFragmentCopies(disk, attrs, false, 2, false, nullptr, &would);
         const auto plain = removeFragmentCopies(disk, attrs, false, 2, false);
         const bool same = asked.has_value() == plain.has_value() &&
-                          (!asked || (asked->words == plain->words && asked->removed == plain->removed));
+                          (!asked || (asked->words == plain->words && asked->removed == plain->removed &&
+                                      asked->registerCount == plain->registerCount && asked->constantAt == plain->constantAt));
         ++questions;
         moving += made;
         if (would != made || !same) {
@@ -219,7 +226,52 @@ int main()
     }
     // 5: the same pair in the register of the colour.
     stays("5 the register holds an output", pair(0));
-    std::cout << "fp-join-move-unit: 7 programs, the question asked " << questions << " times, " << moving
+    // 6: a pair in R1 that joins without any move, and the pair of 1 in R2.
+    // Without the moves the first joins and the second is only asked about:
+    // the answer is yes, and the program is the one of the step that was not
+    // asked (run compares them).
+    {
+        Program p;
+        p.add(MUL, false, 1, X, A, in("x"), in("z"));
+        p.add(MUL, false, 1, Y, A, in("y"), in("w"));
+        p.add(MOV, false, 2, X, B, in("x"));
+        p.add(MUL, false, 2, Y, A, in("x"), r(2, "x"));
+        p.add(MOV, false, 2, X, B, in("y"));
+        p.add(MUL, false, 2, Z, A, in("y"), r(2, "x"));
+        p.add(ADD, false, 0, X | Y | Z | W, 0, r(2, "yzzy"), r(1, "xyxy"));
+        const int before = moving;
+        const Result off = run(p, 0), on = run(p, 1);
+        const bool ok = off.changed && off.removed == 1 && on.changed && on.removed == 3 && moving == before + 1;
+        std::cout << (ok ? "ok   " : "FAIL ") << "6 a pair that joins without a move beside one that needs it: 1 joins without the moves, 3 with them\n";
+        failures += !ok;
+    }
+    // 7: lane z is free, and the write could move, but one block cannot hold
+    // the fixed values of both: the earlier one has four, the later one two
+    // others.  It stays, and the answer to the question is no; the question
+    // must not be asked before this last test.  With two of the earlier
+    // one's values in the later one the same program joins.
+    {
+        const auto fixed = [](uint32_t first, uint32_t second) {
+            Program p;
+            p.add(MUL, false, 2, X | Y, 0, k("xy"), k("zw"));
+            p.block(0x3F800000u, 0x40000000u, 0x40400000u, 0x40800000u);      // 1 2 3 4
+            p.add(ADD, false, 3, X | Y, A, in("xy"), r(2, "xy"));
+            p.add(MUL, false, 2, X, 0, k("x"), k("y"));
+            p.block(first, second, 0, 0);
+            p.add(ADD, false, 3, Z, A, in("z"), r(2, "x"));
+            p.add(MOV, false, 0, X | Y | Z | W, 0, r(3, "xyzz"));
+            return p;
+        };
+        stays("7 one block cannot hold the fixed values of both", fixed(0x40A00000u, 0x40C00000u));     // 5 6
+        const int before = moving;
+        const Result off = run(fixed(0x40000000u, 0x40800000u), 0), on = run(fixed(0x40000000u, 0x40800000u), 1);    // 2 4
+        const bool ok = !off.changed && on.changed && on.removed == 2 && moving == before + 1;
+        std::cout << (ok ? "ok   " : "FAIL ") << "7b the same with values the block of the earlier one has: joins by the move, and the two readers after it"
+                  << (ok ? "" : " (without the moves changed " + std::to_string(off.changed) + ", with them removed " +
+                                    std::to_string(on.removed) + ", moves " + std::to_string(moving - before) + ")") << '\n';
+        failures += !ok;
+    }
+    std::cout << "fp-join-move-unit: 10 programs, the question asked " << questions << " times, " << moving
               << " with a move, " << failures << " failures\n";
     return failures ? 1 : 0;
 }
