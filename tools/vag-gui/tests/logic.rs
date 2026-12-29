@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ps3dk_ui::wave::LoopEdge;
+use sound_edit::Effect;
 use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
 use vag_gui::audio::MAX_RATE;
 use vag_gui::export::{check_wav, existing, output_paths, write_files, write_files_with, write_synced};
@@ -1870,5 +1871,126 @@ fn no_export_is_no_vag_without_a_loop() {
         }
         model.loop_on = false;
         assert_eq!(model.unsaved(), Some("the loop"), "edited: {edited}");
+    }
+}
+
+#[test]
+fn an_effect_is_one_step_on_the_selection_or_on_everything() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), Some((280, 2800)));
+    model.selection = 0..28;
+    let old = seen(&model);
+    model.apply_effect(Effect::Invert);
+    assert_eq!(model.status, (Level::Good, "Invert on 28 samples".into()));
+    assert!(model.is_treated() && !model.is_shifted() && !model.is_vag());
+    model.undo();
+    assert!(!model.is_treated() && model.is_vag() && seen(&model) == old);
+    model.selection = 0..0;
+    model.apply_effect(Effect::Volume(-6.0));
+    assert_eq!(model.status.1, "Volume -6.0 dB on 2800 samples. The loop has changed with it");
+    assert_eq!((model.loop_range(), model.unsaved()), (Ok(Some((280, 2800))), Some("the edits")));
+    model.undo();
+    // Silence is not compressed twice.
+    model.selection = 28..56;
+    model.apply_effect(Effect::Mute);
+    assert!(!model.is_treated() && !model.is_vag());
+}
+
+#[test]
+fn an_effect_without_a_change_leaves_the_vag_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &[0; 2800], None);
+    for effect in [Effect::Volume(6.0), Effect::Normalize(-1.0), Effect::Mute, Effect::RemoveOffset, Effect::Reverse] {
+        model.apply_effect(effect);
+        assert_eq!(model.status, (Level::Info, "Nothing changed".into()), "{effect}");
+        assert!(model.is_vag() && model.undo_name().is_none() && model.unsaved().is_none(), "{effect}");
+    }
+}
+
+#[test]
+fn an_effect_clips_only_when_it_may() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_wav(&[20_000, -20_000, 100, 0].repeat(700), 1, 22_050).unwrap();
+    let mut model = open(dir.path(), "a.wav", &path, NoDevice);
+    model.apply_effect(Effect::Volume(6.0));
+    assert!(model.status.0 == Level::Bad && model.status.1.contains("1400 samples would be too loud"), "{}", model.status.1);
+    assert!(model.undo_name().is_none());
+    model.allow_clipping = true;
+    model.apply_effect(Effect::Volume(6.0));
+    assert_eq!(model.status, (Level::Good, "Volume +6.0 dB on 2800 samples. 1400 were too loud and are cut off".into()));
+    // The next file starts with the switch off.
+    model.open(&dir.path().join("a.wav"));
+    assert!(!model.allow_clipping);
+}
+
+#[test]
+fn an_effect_half_inside_the_loop_leaves_it_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &write_wav(&tone(2800, 0.11), 1, 22_050).unwrap(), NoDevice);
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "280".into(), "1400".into());
+    for part in [0..560, 1120..2800] {
+        model.selection = part.clone();
+        model.apply_effect(Effect::Invert);
+        assert_eq!(model.status.1, format!("Invert on {} samples. The loop has changed with it", part.len()));
+        assert_eq!((model.loop_range(), model.unsaved()), (Ok(Some((280, 1400))), Some("the edits and the loop")));
+        assert_eq!(model.selection, part);
+        model.undo();
+        assert_eq!((model.loop_range(), model.unsaved()), (Ok(Some((280, 1400))), Some("the loop")));
+    }
+}
+
+#[test]
+fn reversed_samples_warn_where_they_are_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), None);
+    model.selection = 1400..2800;
+    model.apply_effect(Effect::Mute);
+    model.selection = 0..0;
+    model.apply_effect(Effect::Reverse);
+    for (part, warns) in [(1400..2800, true), (0..1400, false)] {
+        model.selection = part;
+        model.trim();
+        assert_eq!((model.is_treated(), model.sound.as_ref().unwrap().len()), (warns, 1400));
+        model.undo();
+        assert!(model.is_treated());
+    }
+}
+
+#[test]
+fn an_effect_behind_the_exported_loop_is_not_mistaken_for_a_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let behind = Some("the sound behind the loop end, which was not exported");
+    for effect in [Effect::Invert, Effect::Mute, Effect::Reverse] {
+        let mut model = open(dir.path(), "a.wav", &write_wav(&tone(2800, 0.11), 1, 22_050).unwrap(), NoDevice);
+        (model.loop_on, model.loop_start, model.loop_end) = (true, "28".into(), "1400".into());
+        // An edit in front, so that the sound is never again the opened one.
+        model.selection = 0..28;
+        model.apply_effect(Effect::Invert);
+        model.selection = 1400..1428;
+        model.apply_effect(effect);
+        model.set_stem(format!("{effect}"));
+        model.export();
+        wait(&mut model);
+        assert_eq!(model.unsaved(), behind, "{effect}: in no file");
+        model.selection = 1400..1428;
+        model.delete();
+        assert_eq!(model.unsaved(), behind, "{effect}: a cut behind the loop");
+        model.undo();
+        assert_eq!(model.unsaved(), behind, "{effect}");
+        model.undo();
+        assert_eq!(model.unsaved(), None, "{effect}: the opened file has the end");
+        model.redo();
+        assert_eq!(model.unsaved(), behind, "{effect}: again");
+        model.undo();
+        // An export with the untouched end, and the effect after it.
+        model.set_stem(format!("{effect} 2"));
+        model.export();
+        wait(&mut model);
+        assert_eq!(model.unsaved(), None, "{effect}: untouched");
+        model.selection = 1400..1428;
+        model.apply_effect(effect);
+        assert_eq!(model.unsaved(), behind, "{effect}: after the export");
+        model.undo();
+        assert_eq!(model.unsaved(), None, "{effect}");
     }
 }
