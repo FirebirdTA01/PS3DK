@@ -3,6 +3,7 @@
 Keep diagnostics useful to callers that display one line and to census tools
 that bucket it. The closed VP two-column matrix gap has a value control.
 """
+import os
 import re
 import subprocess
 import sys
@@ -29,6 +30,16 @@ CASES = [
     ('vp_varying_matrix_input', 'vp', 'float4 main(float2x2 m[2],float4 x):POSITION{return x;}',
      r'^rsx-cg-compiler: error: nv40-general: .*vp-varying-matrix-input.*refusing rather than reading the wrong attributes'),
 ]
+
+
+NOTES_ONCE = """struct Out { float4 color : COLOR; };
+Out main(float2 uv : TEXCOORD0, uniform sampler2D tex : TEXUNIT0)
+{
+    Out OUT;
+    OUT.color = tex2D(tex, uv) + tex2D(tex, uv) * 0.5;
+    return OUT;
+}
+"""
 
 
 def valid(rc, has_output, log, pattern):
@@ -94,6 +105,28 @@ def main():
         except (AssertionError,ValueError,RuntimeError,KeyError) as e:
             failed+=1
             print('FAIL: vp_atan2',e)
+        # A note of the IR builder is shown once.  The driver builds this
+        # source twice (the second build merges the two equal texture reads;
+        # its report line proves that it ran), and the builder gives its note
+        # at every build.
+        try:
+            src = Path(tmp) / 'notes_once.cg'
+            dst = Path(tmp) / 'notes_once.bin'
+            src.write_text(NOTES_ONCE, encoding='utf-8')
+            env = {k: v for k, v in os.environ.items() if not k.startswith('RSX_')}
+            env['RSX_FP_TEX_MERGE_REPORT'] = '1'
+            result = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(dst), str(src)],
+                                    capture_output=True, text=True, timeout=30, env=env)
+            notes = [l for l in result.stderr.splitlines() if l.startswith('[ir_builder]')]
+            assert result.returncode == 0 and dst.exists(), 'exit %d' % result.returncode
+            assert 'texture reads: merged' in result.stderr, 'the second build did not run: the case proves nothing'
+            assert notes, 'no note of the builder: the case proves nothing'
+            assert len(notes) == len(set(notes)), 'a note is shown more than once: %r' % notes
+            passed += 1
+            print('PASS: notes_once')
+        except AssertionError as e:
+            failed += 1
+            print('FAIL: notes_once', e)
         for name, profile, source, pattern in CASES:
             src = Path(tmp) / (name + '.cg')
             dst = Path(tmp) / (name + '.bin')
