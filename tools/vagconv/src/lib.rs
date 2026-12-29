@@ -28,7 +28,11 @@
 //! A VAG file holds one channel.  A stereo WAV is written as two files,
 //! OUT_L.vag and OUT_R.vag.
 
+mod pcm;
+
 use thiserror::Error;
+
+pub use pcm::{nearest_block_values, parse_aiff, parse_sound, parse_wav_sound};
 
 #[derive(Debug, Error)]
 pub enum VagError {
@@ -56,8 +60,58 @@ pub enum VagError {
     LoopNotBlockAligned(u64, u64),
     #[error("invalid sample rate: {0}")]
     InvalidRate(u32),
+    #[error("not a supported sound file: expected WAV (RIFF/WAVE) or AIFF/AIFF-C (FORM/AIFF or FORM/AIFC)")]
+    NotSound,
+    #[error("not an AIFF file: expected FORM/AIFF or FORM/AIFC")]
+    NotAiff,
+    #[error("AIFF file truncated: a chunk or sample is incomplete")]
+    AiffTruncated,
+    #[error("unsupported AIFF sample size: only 16-bit PCM is supported, found {0}-bit")]
+    UnsupportedAiffSampleSize(u16),
+    #[error("unsupported AIFF-C compression type: {0}")]
+    UnsupportedCompression(String),
+    #[error("invalid AIFF sample rate: {0}")]
+    InvalidAiffRate(String),
+    #[error("AIFF frame count mismatch: COMM declares {comm_frames} frames ({expected_bytes} bytes), SSND holds {ssnd_bytes} bytes after offset")]
+    AiffFrameMismatch {
+        comm_frames: u32,
+        expected_bytes: u64,
+        ssnd_bytes: u64,
+    },
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// The container format of a parsed PCM sound file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoundFormat {
+    Wav,
+    Aiff,
+    AiffC,
+}
+
+/// A loop stored inside a WAV (`smpl`) or AIFF (`INST` + `MARK`) file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoredLoop {
+    /// Forward loop `[start, end)` in samples per channel (`start < end <= frames`).
+    /// `limited_repeats` is `Some(n)` when a WAV `smpl` loop has `play_count = n != 0`.
+    Forward {
+        start: u64,
+        end: u64,
+        limited_repeats: Option<u32>,
+    },
+    /// A stored loop (or damaged loop metadata chunk) that cannot be used silently.
+    Unsupported(String),
+}
+
+/// A parsed PCM 16-bit sound file (WAV, AIFF or AIFF-C) together with any stored loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PcmSound {
+    pub format: SoundFormat,
+    pub samples: Vec<i16>,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub stored_loop: Option<StoredLoop>,
 }
 
 /// The published SPU/VAG ADPCM prediction filter table (numerator over 64),
@@ -183,80 +237,8 @@ pub fn encode_block(samples: &[i16], hist: &mut [i32; 2], header: &mut u8, flags
 /// sample rate and channel count.  Refuses a data chunk whose size is larger
 /// than the file, and a chunk header that runs past the end.
 pub fn parse_wav(data: &[u8]) -> Result<(Vec<i16>, u32, u16), VagError> {
-    if data.len() < 12 {
-        return Err(VagError::NotWav);
-    }
-    if &data[0..4] != b"RIFF" || &data[8..12] != b"WAVE" {
-        return Err(VagError::NotWav);
-    }
-    let mut pos = 12;
-    let mut format: Option<u16> = None;
-    let mut channels: Option<u16> = None;
-    let mut sample_rate: Option<u32> = None;
-    let mut bits: Option<u16> = None;
-    let mut data_off: Option<usize> = None;
-    let mut data_size: Option<usize> = None;
-    while pos + 8 <= data.len() {
-        let id = &data[pos..pos + 4];
-        let size = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        match id {
-            b"fmt " => {
-                if size < 16 {
-                    return Err(VagError::Truncated);
-                }
-                if pos + 8 + size > data.len() {
-                    return Err(VagError::Truncated);
-                }
-                format = Some(u16::from_le_bytes(data[pos + 8..pos + 10].try_into().unwrap()));
-                channels = Some(u16::from_le_bytes(data[pos + 10..pos + 12].try_into().unwrap()));
-                sample_rate = Some(u32::from_le_bytes(data[pos + 12..pos + 16].try_into().unwrap()));
-                if size >= 16 {
-                    bits = Some(u16::from_le_bytes(data[pos + 22..pos + 24].try_into().unwrap()));
-                }
-            }
-            b"data" => {
-                data_off = Some(pos + 8);
-                data_size = Some(size);
-                break;
-            }
-            _ => {
-                if pos + 8 + size > data.len() {
-                    return Err(VagError::Truncated);
-                }
-            }
-        }
-        pos += 8 + size + (size & 1);
-    }
-    let format = format.ok_or(VagError::NotWav)?;
-    let channels = channels.ok_or(VagError::NotWav)?;
-    let sample_rate = sample_rate.ok_or(VagError::NotWav)?;
-    let bits = bits.unwrap_or(16);
-    let data_off = data_off.ok_or(VagError::Truncated)?;
-    let data_size = data_size.ok_or(VagError::Truncated)?;
-    if data_off + data_size > data.len() {
-        return Err(VagError::WavDataTooLarge(data_size as u64, data.len() as u64));
-    }
-    if format != 1 {
-        return Err(VagError::UnsupportedFormat(format));
-    }
-    if bits != 16 {
-        return Err(VagError::UnsupportedFormat(bits));
-    }
-    if channels != 1 && channels != 2 {
-        return Err(VagError::UnsupportedChannels(channels));
-    }
-    // The data size must be a multiple of 2 * channels (whole samples).
-    let unit = 2u64 * channels as u64;
-    if data_size as u64 % unit != 0 {
-        return Err(VagError::IncompleteData(data_size as u64, unit));
-    }
-    let mut samples = Vec::with_capacity(data_size / 2);
-    let mut i = 0;
-    while i + 2 <= data_size {
-        samples.push(i16::from_le_bytes(data[data_off + i..data_off + i + 2].try_into().unwrap()));
-        i += 2;
-    }
-    Ok((samples, sample_rate, channels))
+    let sound = parse_wav_sound(data)?;
+    Ok((sound.samples, sound.sample_rate, sound.channels))
 }
 
 /// Split interleaved stereo samples into left and right channels.
