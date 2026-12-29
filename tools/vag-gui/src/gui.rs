@@ -7,6 +7,7 @@ use std::time::Duration;
 use eframe::egui::{self, RichText};
 use ps3dk_ui as ui;
 use ps3dk_ui::wave::{snap, Marks, Peaks, WaveView};
+use sound_edit::Effect;
 
 use crate::audio::Device;
 use crate::export::exists;
@@ -98,6 +99,7 @@ impl App {
             ui.push_id(self.model.opened, |ui| {
                 self.sound_card(ui);
                 self.edit_card(ui);
+                self.effects_card(ui);
                 self.loop_card(ui);
                 self.preview_card(ui);
                 self.export_card(ui);
@@ -512,6 +514,84 @@ impl App {
         }
     }
 
+    /// The lowest and highest sample that an effect would change.  Not known in the
+    /// frame of an edit, before the waveform is made again.
+    fn extremes(&self) -> Option<(i16, i16)> {
+        let (sound, wave, part) = (self.model.sound.as_ref()?, self.wave.as_ref()?, self.model.effect_range());
+        if part.is_empty() || !wave.peaks.is_of(&sound.channels) {
+            return None;
+        }
+        let sides = (0..wave.peaks.channels()).map(|c| wave.peaks.range(c, part.clone()));
+        sides.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    fn effects_card(&mut self, ui: &mut egui::Ui) {
+        ui::card(ui, |ui| {
+            ui.add_enabled_ui(!self.model.is_exporting(), |ui| {
+                ui::section_label(ui, "Effects");
+                let selected = self.model.selection.len();
+                let on = if selected == 0 { "On the whole sound".to_owned() } else { format!("On {selected} selected samples") };
+                ui::field_message(ui, ui::Tone::Neutral, &on);
+                let mut run = None;
+                ui.horizontal_wrapped(|ui| {
+                    for (effect, hint) in [
+                        (Effect::FadeIn, "From silence to the full sound"),
+                        (Effect::FadeOut, "From the full sound to silence"),
+                        (Effect::Reverse, "Play it backwards"),
+                        (Effect::Mute, "Silence in its place; the length stays"),
+                        (Effect::Invert, "Turn the waveform upside down"),
+                        (Effect::RemoveOffset, "Move each channel so that its mean is 0"),
+                    ] {
+                        if ui.button(effect.name()).on_hover_text(hint).clicked() {
+                            run = Some(effect);
+                        }
+                    }
+                });
+                let decibels = |ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>| {
+                    let field = egui::DragValue::new(value).range(range).speed(0.1).fixed_decimals(1).suffix(" dB");
+                    if ui.add(field.update_while_editing(false)).changed() {
+                        // What is shown is what is done.
+                        *value = (*value * 10.0).round() / 10.0;
+                    }
+                };
+                let known = self.extremes();
+                let clips = known.is_some_and(|(low, high)| sound_edit::clips(low, high, self.model.volume));
+                ui.horizontal_wrapped(|ui| {
+                    let ready = known.is_some() && (!clips || self.model.allow_clipping);
+                    let button = ui.add_enabled(ready, egui::Button::new("Change volume"));
+                    if button.on_disabled_hover_text("It would be too loud. Take a lower value, or switch on \"Allow clipping\"").clicked() {
+                        run = Some(Effect::Volume(self.model.volume));
+                    }
+                    decibels(ui, &mut self.model.volume, sound_edit::VOLUME_DB);
+                    let most = known.and_then(|(low, high)| sound_edit::loudest_volume(low, high));
+                    if ui.add_enabled(most.is_some(), egui::Button::new("Loudest without clipping")).on_hover_text("Puts in the value, changes no sample").clicked() {
+                        self.model.volume = most.unwrap_or(0.0);
+                    }
+                    ui.add_space(ui::SPACE_LG);
+                    if ui.button("Normalize").on_hover_text("The loudest sample gets this level. The balance of the channels stays").clicked() {
+                        run = Some(Effect::Normalize(self.model.peak));
+                    }
+                    decibels(ui, &mut self.model.peak, sound_edit::PEAK_DB);
+                });
+                if let Some((low, high)) = known {
+                    let (tone, text) = match sound_edit::level(low, high) {
+                        None => (ui::Tone::Neutral, "Silence".to_owned()),
+                        Some(now) => {
+                            let text = format!("Loudest now {}, with this volume {}", shown_db(now), shown_db(now + self.model.volume));
+                            if clips { (ui::Tone::Warning, text + ": too loud, the peaks are cut off") } else { (ui::Tone::Neutral, text) }
+                        }
+                    };
+                    ui::field_message(ui, tone, &text);
+                }
+                ui::toggle_row(ui, &mut self.model.allow_clipping, "Allow clipping", |_| {})
+                    .on_hover_text("Effects may cut off what gets louder than 16 bits can hold");
+                if let Some(effect) = run {
+                    self.model.apply_effect(effect);
+                }
+            });
+        });
+    }
+
     fn edit_card(&mut self, ui: &mut egui::Ui) {
         ui::card(ui, |ui| {
             self.edit_row(ui);
@@ -530,6 +610,8 @@ impl App {
             if self.model.from_vag() && !self.model.is_vag() && self.model.format() == Format::Vag {
                 let (tone, text) = if self.model.is_shifted() {
                     (ui::Tone::Warning, "An edit has moved the sound off the blocks of the VAG file. Everything after it is compressed a second time and loses some quality. Undo it, or open the file again to get it as it was.")
+                } else if self.model.is_treated() {
+                    (ui::Tone::Warning, "An effect has changed samples of this VAG. They are compressed a second time and lose some quality.")
                 } else {
                     (ui::Tone::Neutral, "Whole blocks: almost no quality is lost. The sound after an edit can change very slightly, mostly right behind it.")
                 };
@@ -803,4 +885,9 @@ fn drop_overlay(ctx: &egui::Context) {
     painter.rect_filled(screen, egui::Rounding::ZERO, egui::Color32::from_black_alpha(170));
     painter.rect_stroke(screen.shrink(16.0), egui::Rounding::same(ui::RADIUS_LG), ui::stroke(2.0, p.accent));
     painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Drop to open this sound", egui::FontId::proportional(20.0), egui::Color32::WHITE);
+}
+
+/// Never "-0.0".
+fn shown_db(value: f64) -> String {
+    format!("{:+.1} dB", (value * 10.0).round() / 10.0 + 0.0)
 }

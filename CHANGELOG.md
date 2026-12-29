@@ -37,6 +37,8 @@ The version stamped into builds is generated from the most recent
   loop moves with its samples, and the opened file is never changed.  The window asks before edits or a
   loop that were not exported are lost.  With an opened VAG, edits keep to its 28-sample blocks, so that
   encoding it again loses almost no quality; the window warns when an edit has moved the sound off them.
+  Volume, normalize, fades, reverse, mute, invert and removal of a DC offset work on the selection or
+  the whole sound; what would clip is refused unless it is allowed.
   The export proposes a file name that is not the opened file, and a grey **Export** button says why.
   Guide: `docs/tools/vag-gui.md`.
 
