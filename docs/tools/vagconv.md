@@ -29,6 +29,7 @@ cargo build --release --manifest-path tools/Cargo.toml -p vagconv
 
 ```
 vagconv encode IN OUT.vag [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ]
+vagconv build [--out-dir DIR] [--force] PROJECT.vagproj
 vagconv decode IN.vag OUT.wav
 vagconv info IN
 ```
@@ -38,6 +39,10 @@ vagconv info IN
 vagconv.exe encode music.wav music.vag
 vagconv.exe encode music.aiff music.vag --file-loop
 vagconv.exe encode drone.wav drone.vag --whole-loop
+
+:: build from a .vagproj project file
+vagconv.exe build music.vagproj
+vagconv.exe build --out-dir build/audio --force music.vagproj
 
 :: convert a VAG stream back to a WAV
 vagconv.exe decode music.vag music.wav
@@ -80,10 +85,58 @@ sample rate from the VAG header.
 
 An output that is the input is refused before anything is written, also through
 a link or a hard link (and for either channel of a stereo pair).  An output
-path that names a folder (such as `new/` or `new/.`) is refused as well.  An
-existing output file is replaced without a question, each file only when it is
-complete, so for a stereo pair the left file can already be new if the rename
-of the right one fails.
+path that names a folder (such as `new/` or `new/.`) is refused as well.  In
+`encode` and `decode`, an existing output file is replaced without a question,
+each file only when it is complete, so for a stereo pair the left file can
+already be new if the rename of the right one fails.
+
+## Project files (`build`)
+
+Save the settings beside your source audio as a UTF-8 JSON file, for example
+`music.vagproj`. Run `vagconv build music.vagproj` to produce the same bytes
+as `encode` with those settings. This example uses the loop stored in the WAV.
+
+```json
+{
+  "project": "vag",
+  "version": 1,
+  "input": "../in/music.wav",
+  "output": "audio/music.vag",
+  "name": "music",
+  "rate": 44100,
+  "loop": "file"
+}
+```
+
+The first four entries are required. Use `/` in paths on both Windows and
+Linux and match the spelling of names on disk. The input is a WAV, AIFF or
+AIFF-C file relative to the project folder. The output is relative to that
+folder or to `--out-dir DIR` and cannot contain `..`. For example, with
+`--out-dir build`, a stereo input above produces `build/audio/music_L.vag`
+and `build/audio/music_R.vag`. Missing output folders are created.
+
+The optional `name` fits in 16 UTF-8 bytes and cannot contain control
+characters. A longer name is refused. The optional `rate` sets the header
+rate in whole Hz and leaves the samples unchanged.
+
+| `loop` entry | Result |
+|---|---|
+| Omitted | No loop. A note tells you if the input has a stored loop. |
+| `"none"` | No loop. Suppresses the unused-loop note. |
+| `"file"` | Use the stored forward loop. |
+| `"whole"` | Repeat the entire sound. Its length must be a multiple of 28 samples. |
+| `{"start": 28, "end": 84}` | Repeat samples 28 through 83. Both endpoints must fall on 28-sample boundaries. |
+
+Unknown, duplicated or malformed entries are refused with their line and
+column. The command exits with code 1 for command-line, project-file, path or
+I/O errors and 4 for sound format, loop or sample-rate errors.
+
+Without `--force`, an existing output stops the build before either file is
+replaced. With `--force`, only regular files can be replaced. The input and
+project file are protected even through links. Both channels are written to
+temporary files and both destinations are checked again before the left file
+is installed. If installing the right file then fails, the new left file
+stays in place and the error names it.
 
 ## What the VAG format stores
 

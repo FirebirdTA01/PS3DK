@@ -20,7 +20,7 @@
 //! The PAMF header layout was measured from existing files; see the library
 //! module note for the field table and what is still open.
 
-mod place;
+use project_file::place;
 
 use std::process::ExitCode;
 
