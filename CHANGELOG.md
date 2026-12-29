@@ -33,7 +33,7 @@ The version stamped into builds is generated from the most recent
   encoding it again loses almost no quality; the window warns when an edit has moved the sound off them.
   Volume, normalize, fades, reverse, mute, invert and removal of a DC offset work on the selection or
   the whole sound; what would clip is refused unless it is allowed.  Stereo becomes mono, and a
-  crossfade takes a click out of the loop join.
+  crossfade takes a click out of the loop join.  The sample rate can be changed.
   The export proposes a file name that is not the opened file, and a grey **Export** button says why.
   Guide: `docs/tools/vag-gui.md`.
 

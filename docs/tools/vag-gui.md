@@ -157,6 +157,21 @@ An effect on an opened VAG compresses the changed samples a second time, and the
 some quality; the window says so.  Use the source WAV for it if you have one.  The
 window does not notice changed samples that are copied to another place.
 
+**Change sample rate** gives the whole sound another rate, from 1000 to 192000 Hz.  It
+plays as long and as high as before.  Tones above half of the lower rate get lost, and
+those just below it, in the last tenth, get weaker.  Peaks can become a little louder;
+what would clip is refused unless **Allow clipping** is on.  The sound still begins with
+its first sample, and a part of a sample at the end becomes a whole one.  A long sound
+takes a while; until it is done, the sound cannot be edited, played or exported.
+
+One of the two rates can be at most 400 times the other.
+
+The loop ends go to the nearest multiples of 28.  The window says before the click where
+that is, and whether it is exactly the same place.  When both ends would land on the same
+block, the loop goes off.  If they are not exactly the same place, the loop no longer
+fits its wave exactly, and the join can click; **Crossfade the join** can help.  An
+opened VAG is compressed a second time as a whole.
+
 ## Set a loop
 
 Switch on **The sound repeats** and type the start and the end in samples.  Both
