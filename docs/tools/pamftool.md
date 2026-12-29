@@ -16,6 +16,7 @@ console; `pamftool` reads it on the host.
 pamftool info IN.pam
 pamftool extract [--force] IN.pam OUTDIR
 pamftool create --video IN.h264 [--lpcm IN.pcm] [--fps RATE] [--mux-rate N] [--force] OUT.pam
+pamftool build [--out-dir DIR] [--force] PROJECT.pamfproj
 pamftool mux --like TEMPLATE.pam [--force] OUT.pam STREAM...
 pamftool --version
 ```
@@ -118,6 +119,56 @@ What is computed, and what is not known:
 - The frame crop is copied from the SPS in its own units, pairs of pixels.  That
   unit is an assumption: no measured file has a crop, and the library gives the
   four values back unchanged.
+
+### `pamftool build PROJECT.pamfproj`
+
+Makes the PAMF of a project file.  A project file holds the inputs, the settings and the
+output of one `create`, so that they can lie beside the sources.  The result has the
+same bytes as `create` with the same settings.
+
+```json
+{
+  "project": "pamf",
+  "version": 1,
+  "video": "film.h264",
+  "sound": "tone.wav",
+  "output": "film.pam",
+  "frame_rate": "29.97",
+  "mux_rate": 120000
+}
+```
+
+| Entry | Meaning |
+|---|---|
+| `project` | `"pamf"`, needed. |
+| `version` | `1`, needed.  A newer version is refused. |
+| `video` | The H.264 file, needed. |
+| `sound` | The sound: raw LPCM as for `create`, or a WAV file with 48 kHz, 16 bit PCM, stereo, which is converted. |
+| `output` | The PAMF, needed. |
+| `frame_rate` | As for `--fps`, always a text in quotes: `"23.976"`, `"24"`, `"25"`, `"29.97"`, `"30"`, `"50"` or `"59.94"`, or the fraction (`"30000/1001"`). |
+| `mux_rate` | As for `--mux-rate`, a whole number without quotes. |
+
+An entry that may be missing has the default of `create`.  An entry that is unknown,
+there twice or of the wrong type is refused with its name, its line and its column.
+
+- **Paths** count from the folder of the project file, on Windows and Linux, always with
+  `/`.  Absolute paths, backslashes and names that Windows does not allow are refused.
+  `..` is possible for inputs only.
+- **Capitals** must be as they are on the disk.  Windows would open `Tone.wav` for
+  `tone.wav`, Linux would not, so `build` refuses it and names the right spelling.  The
+  same holds for an output folder or file that is there already.
+- **The text** is UTF-8, with or without a byte order mark.
+
+| Option | Meaning |
+|---|---|
+| `--out-dir DIR` | Puts the output into `DIR` instead of the folder of the project file.  `DIR` counts from the current folder. |
+| `--force` | Replaces an existing output file.  A build rule that runs again needs it. |
+
+Missing output folders are made.  The new file takes its place only when it is complete:
+a build that fails leaves an old file as it is.  The output can be neither an input nor
+the project file, also not through a link.  Without `--force` a file is never replaced,
+even when it appears during the build.  `create` writes its file in the same way, but
+makes no folders.
 
 ### `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...`
 
@@ -329,7 +380,7 @@ the header is limited by the real file size; reading from a pipe waits until the
 pipe is closed.  The input must end (a pipe or device without an end never
 finishes) and must fit into memory.  No input panics or loops for ever.
 
-The commands (extract, create and mux, not the parser) additionally refuse:
+The commands (extract, create, build and mux, not the parser) additionally refuse:
 
 - a mistyped option (any argument starting with `-` that is not a known one),
 - `--like` with no value, with a value starting with `-`, or given twice (mux),
@@ -342,8 +393,9 @@ The commands (extract, create and mux, not the parser) additionally refuse:
   `--force`, and
 - an existing output file without `--force`.
 
-With `--force` the old file is removed before the new one is written, so if the
-writing fails (disk full, no permission to create the file) the old output is
-gone and the new one may be missing or incomplete; keep a copy if you need the
-old file.  A real write error halfway (disk full) may leave a part of the files
+`create` and `build` write beside the output, so the old file stays when the writing
+fails.  With `extract --force` and `mux --force` the old file is removed before the new
+one is written, so if the writing fails (disk full, no permission to create the file)
+the old output is gone and the new one may be missing or incomplete; keep a copy if you
+need the old file.  A real write error halfway (disk full) may leave a part of the files
 behind; that is the one case where partial output can appear.

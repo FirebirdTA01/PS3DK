@@ -1,0 +1,270 @@
+//! Project files of the media tools.
+//!
+//! A project file holds what the user chose for one output: the input files, the
+//! settings and the name of the output.  It is JSON and lies beside its sources:
+//!
+//! ```json
+//! {"project": "pamf", "version": 1, "video": "film.h264", "sound": "tone.wav", "output": "film.pam"}
+//! ```
+//!
+//! A file that is not completely understood is refused.  An entry that is ignored would
+//! build something else than its writer wanted.
+
+use std::ffi::{OsStr, OsString};
+use std::fmt;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+
+use serde::de::{Deserializer, Error, IgnoredAny, Visitor};
+use serde::Deserialize;
+
+/// The version of the format that this library knows.
+pub const VERSION: u64 = 1;
+/// No project is as long; a media file that was named by mistake is.
+const LONGEST: u64 = 1 << 20;
+
+/// The project of a PAMF.  The settings are the options of `pamftool create`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PamfProject {
+    #[serde(rename = "project")]
+    _project: IgnoredAny,
+    #[serde(rename = "version")]
+    _version: IgnoredAny,
+    #[serde(deserialize_with = "video")]
+    pub video: String,
+    #[serde(default, deserialize_with = "sound")]
+    pub sound: Option<String>,
+    #[serde(deserialize_with = "output")]
+    pub output: String,
+    /// As it is written; the tool knows the rates.
+    #[serde(default, deserialize_with = "frame_rate")]
+    pub frame_rate: Option<String>,
+    #[serde(default, deserialize_with = "mux_rate")]
+    pub mux_rate: Option<u32>,
+}
+
+impl PamfProject {
+    pub fn read(file: &Path) -> Result<PamfProject, String> {
+        let text = read_text(file)?;
+        let project: PamfProject = parse(&text, "pamf")?;
+        let inputs = [Some(&project.video), project.sound.as_ref()];
+        check_output(file, &project.output, inputs.into_iter().flatten())?;
+        Ok(project)
+    }
+}
+
+/// What every project begins with, whatever else is in it.
+#[derive(Deserialize)]
+struct Head {
+    #[serde(deserialize_with = "kind")]
+    project: String,
+    #[serde(deserialize_with = "version")]
+    version: u64,
+}
+
+fn read_text(file: &Path) -> Result<String, String> {
+    let mut data = Vec::new();
+    let read = std::fs::File::open(file).and_then(|f| f.take(LONGEST + 1).read_to_end(&mut data));
+    read.map_err(|e| format!("cannot read it: {e}"))?;
+    if data.len() as u64 > LONGEST {
+        return Err("it is no project file: it has more than 1 MiB".into());
+    }
+    // Some editors and shells on Windows put a byte order mark at the start.
+    let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&data);
+    String::from_utf8(text.to_vec()).map_err(|_| "it is not UTF-8 text; save it as UTF-8".into())
+}
+
+fn parse<'a, T: Deserialize<'a>>(text: &'a str, wanted: &str) -> Result<T, String> {
+    // A list would be taken as the entries in their order.
+    if !text.trim_start().starts_with('{') {
+        return Err("it is no project file: it does not start with {".into());
+    }
+    // First the kind and the version: a newer file can have entries that are not known here.
+    let head: Head = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if head.project != wanted {
+        return Err(format!("it is a project of the kind {:?}, not {wanted:?}", head.project));
+    }
+    match head.version {
+        VERSION => serde_json::from_str(text).map_err(|e| e.to_string()),
+        v if v > VERSION => Err(format!("it has version {v}, but this tool knows only version {VERSION}; use a newer SDK")),
+        v => Err(format!("there is no version {v}; the first one is 1")),
+    }
+}
+
+// ---- the entries: a wrong one is refused with its name, its line and its column ----
+
+/// Takes a text, and says what belongs there when it finds something else.
+struct Text(&'static str);
+
+impl Visitor<'_> for Text {
+    type Value = String;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.0)
+    }
+
+    fn visit_str<E: Error>(self, text: &str) -> Result<String, E> {
+        Ok(text.to_owned())
+    }
+}
+
+/// Takes a whole number from 0.
+struct Number(&'static str);
+
+impl Visitor<'_> for Number {
+    type Value = u64;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.0)
+    }
+
+    fn visit_u64<E: Error>(self, number: u64) -> Result<u64, E> {
+        Ok(number)
+    }
+}
+
+fn kind<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    d.deserialize_str(Text("\"project\" as a text, such as \"pamf\""))
+}
+
+fn version<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    d.deserialize_u64(Number("\"version\" as a whole number"))
+}
+
+fn video<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let path = d.deserialize_str(Text("\"video\" as a text, such as \"film.h264\""))?;
+    checked("video", path, true)
+}
+
+fn sound<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let path = d.deserialize_str(Text("\"sound\" as a text, such as \"tone.wav\""))?;
+    checked("sound", path, true).map(Some)
+}
+
+fn output<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let path = d.deserialize_str(Text("\"output\" as a text, such as \"film.pam\""))?;
+    checked("output", path, false)
+}
+
+fn frame_rate<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    d.deserialize_str(Text("\"frame_rate\" as a text in quotes, such as \"29.97\"")).map(Some)
+}
+
+fn mux_rate<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let rate = d.deserialize_u64(Number("\"mux_rate\" as a whole number without quotes, such as 120000"))?;
+    u32::try_from(rate).map(Some).map_err(|_| D::Error::custom(format!("\"mux_rate\": {rate} is too large")))
+}
+
+fn checked<E: Error>(entry: &str, path: String, is_input: bool) -> Result<String, E> {
+    match check_path(&path, is_input) {
+        Ok(()) => Ok(path),
+        Err(why) => Err(E::custom(format!("\"{entry}\": {path:?} {why}"))),
+    }
+}
+
+// ---- paths ----
+
+/// Whether a path means the same file on Windows and on Linux.  An output stays in its
+/// folder, which can be the build folder of another program.
+fn check_path(path: &str, is_input: bool) -> Result<(), String> {
+    if path.contains('\\') {
+        return Err("has a backslash; write / between folders, on Windows too".into());
+    }
+    if path.starts_with('/') || path.as_bytes().get(1) == Some(&b':') {
+        return Err("is an absolute path; name the file from the folder of the project file".into());
+    }
+    let mut ends_with_name = false;
+    for part in path.split('/') {
+        ends_with_name = !matches!(part, "" | "." | "..");
+        match part {
+            "" => return Err("has an empty name".into()),
+            ".." if !is_input => return Err("leaves the output folder; .. is only possible for inputs".into()),
+            "." | ".." => continue,
+            _ => {}
+        }
+        if let Some(c) = part.chars().find(|&c| c < ' ' || "<>:\"|?*".contains(c)) {
+            return Err(format!("has the character {c:?}, which Windows does not allow in a name"));
+        }
+        if part.ends_with(['.', ' ']) {
+            return Err("has a name that ends with a dot or a space, which Windows does not keep".into());
+        }
+        let stem = part.split('.').next().unwrap_or(part).trim_end().to_ascii_uppercase();
+        let port = stem.strip_prefix("COM").or(stem.strip_prefix("LPT"));
+        if matches!(&stem[..], "CON" | "PRN" | "AUX" | "NUL") || port.is_some_and(is_port) {
+            return Err(format!("has the name {part}, which stands for a device on Windows"));
+        }
+    }
+    if ends_with_name { Ok(()) } else { Err("names a folder, not a file".into()) }
+}
+
+/// One digit from 1 to 9.  Windows takes the raised 1, 2 and 3 for them too.
+fn is_port(number: &str) -> bool {
+    let mut digits = number.chars();
+    matches!((digits.next(), digits.next()), (Some('1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None))
+}
+
+/// The path without what does not change it, in small letters: Windows does not tell
+/// them from capitals.
+fn plain(path: &str) -> String {
+    path.split('/').filter(|part| *part != ".").collect::<Vec<_>>().join("/").to_lowercase()
+}
+
+fn check_output<'a>(file: &Path, output: &str, mut inputs: impl Iterator<Item = &'a String>) -> Result<(), String> {
+    if inputs.any(|input| plain(input) == plain(output)) {
+        return Err(format!("{output:?} is an input and the output"));
+    }
+    let name = file.file_name().map(|name| name.to_string_lossy().to_lowercase());
+    if name.is_some_and(|name| name == plain(output)) {
+        return Err(format!("the output {output:?} is the project file itself"));
+    }
+    Ok(())
+}
+
+fn folder(file: &Path) -> &Path {
+    file.parent().unwrap_or(Path::new(""))
+}
+
+/// `name` below `root`.  A name that differs from the one on the disk only in capitals is
+/// refused: on Windows it is the same file, on Linux another one.  What is not there yet
+/// has no other spelling.
+fn below(root: &Path, name: &str) -> Result<PathBuf, String> {
+    let mut path = root.to_owned();
+    for part in Path::new(name).components() {
+        if let Component::Normal(part) = part {
+            let here = if path.as_os_str().is_empty() { Path::new(".") } else { &path };
+            if let Some(other) = other_spelling(here, part) {
+                return Err(format!("{name:?}: {} is spelled {} on the disk; Linux tells capitals from small letters", part.to_string_lossy(), other.to_string_lossy()));
+            }
+        }
+        path.push(part);
+    }
+    Ok(path)
+}
+
+/// The name in `folder` that differs from `part` only in capitals, when `part` itself is
+/// not there.  Without the right to list the folder, using the file has to tell.
+fn other_spelling(folder: &Path, part: &OsStr) -> Option<OsString> {
+    let small = part.to_string_lossy().to_lowercase();
+    let mut near = None;
+    for entry in std::fs::read_dir(folder).ok()?.flatten() {
+        let name = entry.file_name();
+        if name == part {
+            return None;
+        }
+        if near.is_none() && name.to_string_lossy().to_lowercase() == small {
+            near = Some(name);
+        }
+    }
+    near
+}
+
+/// Where the input `name` of the project `file` is.
+pub fn input_path(file: &Path, name: &str) -> Result<PathBuf, String> {
+    below(folder(file), name)
+}
+
+/// Where the output `name` of the project `file` goes: into `out_dir`, or beside the project.
+pub fn output_path(file: &Path, out_dir: Option<&Path>, name: &str) -> Result<PathBuf, String> {
+    below(out_dir.unwrap_or(folder(file)), name)
+}

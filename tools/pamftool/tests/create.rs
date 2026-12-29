@@ -1,260 +1,14 @@
 //! Tests of `pamftool create`: a new PAMF from separate streams.
 //!
-//! The H.264 streams are made here, bit by bit: real parameter sets and slice
-//! headers with filler behind them.  They are no pictures a decoder could show,
-//! but everything `create` reads is there.  The finished files are read by the
-//! small demultiplexer below, which shares no code with the tool.
+//! The H.264 streams are made in `h264`.  The finished files are read by the small
+//! demultiplexer below, which shares no code with the tool.
 
+mod h264;
 mod program;
 
-use pamftool::{create_pamf, CreateOptions, FrameRate};
+use h264::*;
+use pamftool::{check_lpcm, create_pamf, video_facts, CreateError, CreateOptions, FrameRate, MAX_ENTRY_PICTURES};
 use std::process::Command;
-
-// ---- synthetic H.264 -------------------------------------------------------
-
-#[derive(Default)]
-struct BitWriter {
-    bits: Vec<bool>,
-}
-
-impl BitWriter {
-    fn u(&mut self, n: u32, v: u32) -> &mut Self {
-        self.bits.extend((0..n).rev().map(|i| v >> i & 1 == 1));
-        self
-    }
-    fn ue(&mut self, v: u32) -> &mut Self {
-        let n = 32 - (v + 1).leading_zeros();
-        self.u(n - 1, 0).u(n, v + 1)
-    }
-    /// The NAL unit with its start code, stop bit and emulation prevention.
-    fn nal(&self, header: u8, filler: usize) -> Vec<u8> {
-        let mut bits = self.bits.clone();
-        bits.push(true);
-        bits.resize(bits.len().div_ceil(8) * 8, false);
-        let mut payload: Vec<u8> = bits.chunks(8).map(|c| c.iter().fold(0, |a, &b| a << 1 | u8::from(b))).collect();
-        payload.extend((0..filler).map(|i| (i % 251) as u8 | 0x10));
-        let mut out = vec![0, 0, 0, 1, header];
-        let mut zeros = 0;
-        for b in payload {
-            if zeros == 2 && b <= 3 {
-                out.push(3);
-                zeros = 0;
-            }
-            zeros = if b == 0 { zeros + 1 } else { 0 };
-            out.push(b);
-        }
-        out
-    }
-}
-
-#[derive(Clone)]
-struct Video {
-    profile: u8,
-    level: u8,
-    width_mbs: u32,
-    height_mbs: u32,
-    poc_type: u32,
-    progressive: bool,
-    crop: Option<[u32; 4]>,
-    aspect: Option<(u8, u16, u16)>,
-    signal: Option<[u8; 3]>,
-    /// num_units_in_tick, time_scale, fixed_frame_rate_flag
-    timing: Option<(u32, u32, bool)>,
-    cabac: bool,
-    slices: u32,
-    delimiters: bool,
-    /// (id, SPS id) of each PPS sent with an IDR picture.
-    sent_pps: Vec<(u32, u32)>,
-    /// The PPS of the first slice of a picture, and of the others.
-    used_pps: [u32; 2],
-}
-
-impl Default for Video {
-    fn default() -> Self {
-        Video {
-            profile: 77,
-            level: 30,
-            width_mbs: 40,
-            height_mbs: 30,
-            poc_type: 0,
-            progressive: true,
-            crop: None,
-            aspect: Some((1, 0, 0)),
-            signal: Some([1, 1, 1]),
-            timing: Some((1001, 60000, true)),
-            cabac: true,
-            slices: 1,
-            delimiters: true,
-            sent_pps: vec![(0, 0)],
-            used_pps: [0, 0],
-        }
-    }
-}
-
-/// One picture in decoding order.
-#[derive(Clone, Copy, Debug)]
-struct Pic {
-    kind: Kind,
-    /// The place in the display order since the last IDR picture.
-    display: u32,
-    filler: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
-    Idr,
-    /// An IDR picture without SPS and PPS.
-    BareIdr,
-    P,
-    B,
-}
-
-impl Video {
-    fn sps(&self) -> Vec<u8> {
-        let mut b = BitWriter::default();
-        b.u(8, self.profile.into()).u(8, 0).u(8, self.level.into()).ue(0);
-        if self.profile == 100 {
-            b.ue(1).ue(0).ue(0).u(1, 0).u(1, 0);
-        }
-        b.ue(0).ue(self.poc_type); // 4 bits of frame_num
-        if self.poc_type == 0 {
-            b.ue(1); // 5 bits of picture order count, so that it wraps
-        }
-        b.ue(2).u(1, 0).ue(self.width_mbs - 1).ue(self.height_mbs - 1);
-        b.u(1, self.progressive.into());
-        if !self.progressive {
-            b.u(1, 0);
-        }
-        b.u(1, 1);
-        match self.crop {
-            Some(c) => {
-                b.u(1, 1);
-                c.iter().for_each(|&v| {
-                    b.ue(v);
-                });
-            }
-            None => {
-                b.u(1, 0);
-            }
-        }
-        b.u(1, 1); // VUI
-        match self.aspect {
-            Some((255, w, h)) => {
-                b.u(1, 1).u(8, 255).u(16, w.into()).u(16, h.into());
-            }
-            Some((code, ..)) => {
-                b.u(1, 1).u(8, code.into());
-            }
-            None => {
-                b.u(1, 0);
-            }
-        }
-        b.u(1, 0);
-        match self.signal {
-            Some(c) => {
-                b.u(1, 1).u(3, 5).u(1, 0).u(1, 1);
-                c.iter().for_each(|&v| {
-                    b.u(8, v.into());
-                });
-            }
-            None => {
-                b.u(1, 0);
-            }
-        }
-        b.u(1, 0);
-        match self.timing {
-            Some((units, scale, fixed)) => {
-                b.u(1, 1).u(32, units).u(32, scale).u(1, fixed.into());
-            }
-            None => {
-                b.u(1, 0);
-            }
-        }
-        b.u(4, 0);
-        b.nal(0x67, 0)
-    }
-
-    fn pps(&self, id: u32, sps_id: u32) -> Vec<u8> {
-        let mut b = BitWriter::default();
-        b.ue(id).ue(sps_id).u(1, self.cabac.into()).u(1, 0).ue(0).ue(0).ue(0).u(1, 0).u(2, 0);
-        b.ue(0).ue(0).ue(0).u(1, 1).u(1, 0).u(1, 0);
-        b.nal(0x68, 0)
-    }
-
-    /// The access units of the stream, one entry per picture.
-    fn units(&self, pics: &[Pic]) -> Vec<Vec<u8>> {
-        let mut frame_num = 0;
-        pics.iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let idr = matches!(p.kind, Kind::Idr | Kind::BareIdr);
-                if idr {
-                    frame_num = 0;
-                }
-                let mut au = Vec::new();
-                if self.delimiters {
-                    au.extend(BitWriter::default().u(3, 7).nal(0x09, 0));
-                }
-                if p.kind == Kind::Idr {
-                    au.extend(self.sps());
-                    self.sent_pps.iter().for_each(|&(id, sps)| au.extend(self.pps(id, sps)));
-                }
-                for s in 0..self.slices {
-                    let mut b = BitWriter::default();
-                    b.ue(s * 40).ue(match p.kind {
-                        Kind::P => 5,
-                        Kind::B => 6,
-                        _ => 7,
-                    });
-                    b.ue(self.used_pps[usize::from(s > 0)]).u(4, frame_num % 16);
-                    if idr {
-                        b.ue(i as u32 % 2);
-                    }
-                    if self.poc_type == 0 {
-                        b.u(5, p.display * 2 % 32);
-                    }
-                    match p.kind {
-                        Kind::P => b.u(1, 0).u(1, 0).u(1, 0), // reference counts, lists, marking
-                        Kind::B => b.u(1, 1).u(1, 0).u(1, 0).u(1, 0),
-                        _ => b.u(2, 0),
-                    };
-                    let header = match p.kind {
-                        Kind::P => 0x41,
-                        Kind::B => 0x01,
-                        _ => 0x65,
-                    };
-                    au.extend(b.nal(header, p.filler / self.slices as usize));
-                }
-                if p.kind != Kind::B {
-                    frame_num += 1;
-                }
-                au
-            })
-            .collect()
-    }
-
-    fn stream(&self, pics: &[Pic]) -> Vec<u8> {
-        self.units(pics).concat()
-    }
-}
-
-/// `groups` IDR periods of `len` pictures.  With `b_pictures`, I P B P B ...:
-/// each P picture is shown after the B picture that follows it.
-fn pictures(groups: usize, len: usize, b_pictures: bool, filler: impl Fn(usize) -> usize) -> Vec<Pic> {
-    let mut out = Vec::new();
-    for _ in 0..groups {
-        for i in 0..len {
-            let (kind, display) = match i {
-                0 => (Kind::Idr, 0),
-                _ if !b_pictures || (i % 2 == 1 && i + 1 == len) => (Kind::P, i),
-                _ if i % 2 == 1 => (Kind::P, i + 1),
-                _ => (Kind::B, i - 1),
-            };
-            out.push(Pic { kind, display: display as u32, filler: filler(out.len()) });
-        }
-    }
-    out
-}
 
 fn lpcm(units: usize) -> Vec<u8> {
     (0..units * 960).map(|i| (i * 7 + i / 960) as u8).collect()
@@ -893,6 +647,64 @@ fn bad_lpcm_is_refused() {
     }
 }
 
+// ---- the facts of a video --------------------------------------------------
+
+#[test]
+fn facts_name_what_is_in_the_video() {
+    let v = Video { profile: 100, level: 41, width_mbs: 120, height_mbs: 68, crop: Some([1, 2, 0, 4]), ..Video::default() };
+    // Entry points at 0 and 7; the IDR picture at 14 has no parameter sets.
+    let mut pics = pictures(3, 7, false, |i| if i == 9 || i == 12 { 5000 } else { 80 });
+    pics[14].kind = Kind::BareIdr;
+    let video = v.stream(&pics);
+    let facts = video_facts(&video).unwrap();
+    assert_eq!((facts.profile, facts.level), (100, 41));
+    assert_eq!((facts.coded_size, facts.shown_size), ((1920, 1088), (1914, 1080)));
+    assert_eq!(facts.stated_rate, Some((60000, 2002)));
+    assert_eq!(facts.frame_rate(None).unwrap().name(), "29.97");
+    assert_eq!((facts.pictures, facts.entry_points, facts.longest_entry), (21, 2, (7, 14)));
+    assert_eq!(facts.largest_picture, (9, v.units(&pics)[9].len()));
+    assert!(facts.check_pictures().is_ok());
+    // Without the fixed flag the numbers are no frame rate.
+    let v = Video { timing: Some((1001, 60000, false)), ..Video::default() };
+    let facts = video_facts(&v.stream(&pics)).unwrap();
+    assert_eq!(facts.stated_rate, None);
+    assert!(matches!(facts.frame_rate(None), Err(CreateError::FrameRateNeeded)));
+    assert_eq!(facts.frame_rate(FrameRate::from_name("25")).unwrap().name(), "25");
+}
+
+/// The facts are there although the video cannot be used, and the reason is the
+/// one that `create` gives.
+#[test]
+fn facts_and_create_give_the_same_verdict() {
+    let base = Video::default;
+    let short = pictures(2, 6, true, |_| 100);
+    let big = |size| pictures(1, 40, false, move |i| if i == 30 || i == 35 { size + i } else { 20 });
+    let cases: [(Video, Vec<Pic>, Option<&str>); 9] = [
+        (base(), short.clone(), None),
+        (base(), short.clone(), Some("29.97")),
+        (base(), short.clone(), Some("25")),
+        (Video { timing: None, ..base() }, short.clone(), None),
+        (Video { timing: Some((1, 30, true)), ..base() }, short, None),
+        (base(), pictures(1, MAX_ENTRY_PICTURES, false, |_| 20), None),
+        (base(), pictures(2, MAX_ENTRY_PICTURES + 1, false, |_| 20), None),
+        (base(), big(3_000_000), None),
+        (base(), big(1_000_000), None),
+    ];
+    let mut refused = 0;
+    for (n, (v, pics, fps)) in cases.into_iter().enumerate() {
+        let video = v.stream(&pics);
+        let option = fps.map(|f| FrameRate::from_name(f).unwrap());
+        let facts = video_facts(&video).unwrap();
+        assert_eq!(facts.pictures, pics.len());
+        let verdict = facts.frame_rate(option).and_then(|_| facts.check_pictures()).map_err(|e| e.to_string());
+        let made = create_pamf(&video, None, &CreateOptions { frame_rate: option, ..Default::default() }).map(|_| ()).map_err(|e| e.to_string());
+        assert_eq!(verdict, made, "case {n}");
+        refused += usize::from(made.is_err());
+    }
+    assert_eq!(refused, 5);
+    assert!(check_lpcm(&[0; 960]).is_ok() && check_lpcm(&[]).is_err() && check_lpcm(&[0; 959]).is_err());
+}
+
 /// Cut and damaged streams give an error or a file, never a panic.
 #[test]
 fn damaged_streams_never_panic() {
@@ -905,7 +717,9 @@ fn damaged_streams_never_panic() {
         for bit in 0..8 {
             let mut bad = video.clone();
             bad[i] ^= 1 << bit;
-            let _ = create_pamf(&bad, None, &options);
+            let made = create_pamf(&bad, None, &options);
+            let facts = video_facts(&bad);
+            assert!(facts.is_ok() || made.is_err(), "byte {i}, bit {bit}");
         }
     }
 }
@@ -935,6 +749,9 @@ fn command_round_trip() {
     let args = ["create", "--video", "v.h264", "--lpcm", "a.pcm", "--fps", "24000/1001", "--mux-rate", "60000", "o.pam"];
     let (code, _, err) = tool(&dir, &args);
     assert_eq!(code, 0, "{err}");
+    // The library function gives the same bytes.
+    let options = CreateOptions { frame_rate: FrameRate::from_name("23.976"), mux_rate: 60_000 };
+    assert!(std::fs::read(dir.join("o.pam")).unwrap() == create_pamf(&video, Some(&lpcm(50)), &options).unwrap());
     let (code, info, _) = tool(&dir, &["info", "o.pam"]);
     assert_eq!(code, 0);
     for want in ["mux rate bound: 60000", "frameRateCode=1", "640x480", "entry points (3)", "80 (LPCM)"] {
@@ -973,6 +790,19 @@ fn an_existing_output_is_safe() {
     let (code, _, err) = tool(&dir, &["create", "--force", "--video", "v.h264", "./v.h264"]);
     assert!(code == 1 && err.contains("input and the output"), "{err}");
     assert!(std::fs::read(dir.join("v.h264")).unwrap() == good);
+    // Nor under a second name.  A folder that is missing is not made.
+    std::fs::hard_link(dir.join("v.h264"), dir.join("second.pam")).unwrap();
+    let (code, err_out, err) = tool(&dir, &["create", "--force", "--video", "v.h264", "second.pam"]);
+    assert!(code == 1 && err_out.is_empty() && err.contains("input and the output"), "{err}");
+    assert!(std::fs::read(dir.join("v.h264")).unwrap() == good && std::fs::read(dir.join("second.pam")).unwrap() == good);
+    for folder in ["new/", "new/.", "./", "."] {
+        let (code, _, err) = tool(&dir, &["create", "--video", "v.h264", folder]);
+        assert!(code == 1 && err.contains("names a folder") && !dir.join("new").exists(), "{folder}: {err}");
+    }
+    let (code, _, err) = tool(&dir, &["create", "--video", "v.h264", "./film.pam"]);
+    assert!(code == 0 && dir.join("film.pam").is_file(), "{err}");
+    let (code, _, err) = tool(&dir, &["create", "--force", "--video", "v.h264", "new/o.pam"]);
+    assert!(code == 1 && err.contains("cannot write") && !dir.join("new").exists(), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

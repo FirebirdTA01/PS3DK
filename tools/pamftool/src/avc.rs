@@ -8,10 +8,14 @@
 //! Everything outside the supported profile is refused by name (see
 //! [`AvcError`]), never guessed at.
 
+use crate::{buffer, list, push, NoMemory};
+
 /// Why an H.264 stream cannot be used.  Pictures are numbered from 0 in decoding
 /// order.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum AvcError {
+    #[error(transparent)]
+    NoMemory(#[from] NoMemory),
     #[error("the video does not start with an access unit delimiter (00 00 00 01 09); encode it with delimiters (x264: --aud)")]
     NoLeadingDelimiter,
     #[error("picture {picture}: a second picture follows without an access unit delimiter; encode the video with delimiters (x264: --aud)")]
@@ -46,7 +50,7 @@ pub(crate) struct SignalType {
 
 /// The parts of a sequence parameter set that the slice headers or the PAMF
 /// header need.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Sps {
     id: u32,
     pub profile: u8,
@@ -427,21 +431,21 @@ fn parse_slice(
 
 /// The NAL units of a byte stream: the offset of the start code (with one
 /// leading zero byte, when there is one) and the bytes of the unit.
-fn nal_units(data: &[u8]) -> Vec<(usize, &[u8])> {
+fn nal_units(data: &[u8]) -> Result<Vec<(usize, &[u8])>, NoMemory> {
     let mut codes = Vec::new();
     let mut i = 0;
     while i + 3 <= data.len() {
         // The third byte decides how far the next start code can be at least.
         match data[i + 2] {
             1 if data[i] == 0 && data[i + 1] == 0 => {
-                codes.push(i);
+                push(&mut codes, i)?;
                 i += 3;
             }
             0 => i += 1,
             _ => i += 3,
         }
     }
-    let mut out = Vec::with_capacity(codes.len());
+    let mut out = buffer(codes.len())?;
     for (k, &code) in codes.iter().enumerate() {
         let end = codes.get(k + 1).copied().unwrap_or(data.len());
         let mut unit = &data[code + 3..end];
@@ -451,12 +455,120 @@ fn nal_units(data: &[u8]) -> Vec<(usize, &[u8])> {
         let start = if code > 0 && data[code - 1] == 0 { code - 1 } else { code };
         out.push((start, unit));
     }
-    out
+    Ok(out)
+}
+
+/// Read an SPS of profile 44, 66, 77, 88, 100, 110, 122 or 244 through to its end,
+/// which `parse_sps` does not do.
+/// `None` means that this is none: the stop bit has to be where the last field ends,
+/// and other bytes that begin like an SPS do not have it there.
+fn read_whole_sps(nal: &[u8]) -> Option<()> {
+    let mut b = Bits::new(nal, HEADER_LIMIT);
+    let profile = b.u(8)?;
+    b.u(16)?; // constraint flags and level
+    b.ue()?;
+    match profile {
+        66 | 77 | 88 => {}
+        44 | 100 | 110 | 122 | 244 => {
+            let chroma = b.ue().filter(|&c| c <= 3)?;
+            if chroma == 3 {
+                b.bit()?; // separate_colour_plane_flag
+            }
+            b.ue()?;
+            b.ue()?;
+            b.bit()?; // qpprime_y_zero_transform_bypass_flag
+            if b.bit()? {
+                for i in 0..if chroma == 3 { 12 } else { 8 } {
+                    if b.bit()? {
+                        skip_scaling_list(&mut b, if i < 6 { 16 } else { 64 })?;
+                    }
+                }
+            }
+        }
+        _ => return None,
+    }
+    b.ue()?; // log2_max_frame_num_minus4
+    match b.ue()? {
+        0 => {
+            b.ue()?;
+        }
+        1 => {
+            b.bit()?; // delta_pic_order_always_zero_flag
+            b.se()?;
+            b.se()?;
+            for _ in 0..b.ue().filter(|&n| n <= 255)? {
+                b.se()?;
+            }
+        }
+        2 => {}
+        _ => return None,
+    }
+    b.ue()?; // max_num_ref_frames
+    b.bit()?;
+    b.ue()?; // the size
+    b.ue()?;
+    if !b.bit()? {
+        b.bit()?; // mb_adaptive_frame_field_flag
+    }
+    b.bit()?;
+    if b.bit()? {
+        for _ in 0..4 {
+            b.ue()?;
+        }
+    }
+    if b.bit()? {
+        parse_vui(&mut b, &mut Sps::default())?;
+        let hrd = [read_hrd(&mut b)?, read_hrd(&mut b)?];
+        if hrd != [false; 2] {
+            b.bit()?; // low_delay_hrd_flag
+        }
+        b.bit()?; // pic_struct_present_flag
+        if b.bit()? {
+            b.bit()?; // motion_vectors_over_pic_boundaries_flag
+            for _ in 0..6 {
+                b.ue()?;
+            }
+        }
+    }
+    let mut end = b.bit()?;
+    while let Some(bit) = b.bit() {
+        end &= !bit;
+    }
+    end.then_some(())
+}
+
+/// Read the flag of an HRD block and the block; returns the flag.
+fn read_hrd(b: &mut Bits) -> Option<bool> {
+    let present = b.bit()?;
+    if present {
+        let count = b.ue().filter(|&n| n <= 31)? + 1;
+        b.u(8)?; // bit_rate_scale, cpb_size_scale
+        for _ in 0..count {
+            b.ue()?;
+            b.ue()?;
+            b.bit()?;
+        }
+        b.u(20)?; // four lengths
+    }
+    Some(present)
+}
+
+/// Whether the data begins as H.264, also of a kind that `create` refuses: with a
+/// whole sequence parameter set, alone or behind an access unit delimiter.
+pub fn begins_as_avc(data: &[u8]) -> bool {
+    let Ok(units) = nal_units(&data[..data.len().min(2 * HEADER_LIMIT)]) else { return false };
+    let kind = |i: usize| units.get(i).and_then(|(_, unit)| unit.first()).map(|header| header & 0x9F);
+    let sps = match (kind(0), kind(1)) {
+        (Some(7), _) => 0,
+        (Some(9), Some(7)) => 1,
+        _ => return false,
+    };
+    data[..units[0].0].iter().all(|&b| b == 0) && read_whole_sps(units[sps].1).is_some()
 }
 
 /// Parse a whole H.264 byte stream.
 pub(crate) fn parse_avc(data: &[u8]) -> Result<AvcStream, AvcError> {
-    let units = nal_units(data);
+    let units = nal_units(data)?;
     match units.first() {
         Some((0, unit)) if unit.first().is_some_and(|h| h & 31 == 9) => {}
         _ => return Err(AvcError::NoLeadingDelimiter),
@@ -466,19 +578,19 @@ pub(crate) fn parse_avc(data: &[u8]) -> Result<AvcStream, AvcError> {
     for (start, unit) in units {
         let header = *unit.first().ok_or(AvcError::Damaged { picture: groups.len().saturating_sub(1), what: "NAL unit" })?;
         if header & 31 == 9 {
-            groups.push((start, Vec::new()));
+            push(&mut groups, (start, Vec::new()))?;
         }
-        groups.last_mut().expect("the first unit is a delimiter").1.push(unit);
+        push(&mut groups.last_mut().expect("the first unit is a delimiter").1, unit)?;
     }
 
     let mut sps: Option<(&[u8], Sps)> = None;
     // Each PPS with the picture that it was last sent with.
     let mut pps_table: std::collections::HashMap<u32, (usize, Pps)> = std::collections::HashMap::new();
-    let mut pps_sent_with: Vec<usize> = Vec::with_capacity(groups.len());
+    let mut pps_sent_with: Vec<usize> = buffer(groups.len())?;
     let mut cabac: Option<bool> = None;
     let mut min_slices = usize::MAX;
-    let mut pictures: Vec<Picture> = Vec::with_capacity(groups.len());
-    let mut order: Vec<i64> = Vec::with_capacity(groups.len());
+    let mut pictures: Vec<Picture> = buffer(groups.len())?;
+    let mut order: Vec<i64> = buffer(groups.len())?;
     let mut idr = Vec::new();
     let mut prev_ref_frame_num = 0u32;
     let (mut prev_msb, mut prev_lsb) = (0i64, 0i64);
@@ -558,7 +670,7 @@ pub(crate) fn parse_avc(data: &[u8]) -> Result<AvcStream, AvcError> {
             if info.frame_num != 0 || !is_reference {
                 return Err(damaged("IDR slice header"));
             }
-            idr.push(picture);
+            push(&mut idr, picture)?;
             (prev_msb, prev_lsb) = (0, 0);
         } else {
             let want = (prev_ref_frame_num + 1) % (1 << s.log2_max_frame_num);
@@ -618,7 +730,7 @@ fn assign_display_order(pictures: &mut [Picture], order: &[i64], idr: &[usize]) 
     let mut step = None;
     for (k, &first) in idr.iter().enumerate() {
         let end = idr.get(k + 1).copied().unwrap_or(pictures.len());
-        let mut sorted: Vec<usize> = (first..end).collect();
+        let mut sorted = list(first..end)?;
         sorted.sort_by_key(|&p| order[p]);
         let uneven = AvcError::UnevenDisplayOrder { first, last: end - 1 };
         if sorted[0] != first {

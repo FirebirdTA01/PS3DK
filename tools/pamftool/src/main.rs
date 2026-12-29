@@ -5,18 +5,22 @@
 //!   pamftool info IN.pam
 //!   pamftool extract IN.pam OUTDIR
 //!   pamftool create --video IN.h264 [--lpcm IN.pcm] OUT.pam
+//!   pamftool build PROJECT.pamfproj [--out-dir DIR]
 //!   pamftool mux --like TEMPLATE.pam OUT.pam STREAM...
 //!   pamftool --version
 //!
 //! `info` prints the header, the stream table (type, channel, parameters), the
 //! presentation times, the mux rate and the entry-point tables.  `extract`
 //! writes each elementary stream to its own file under OUTDIR.  `create` makes
-//! a new PAMF from separate streams, without a template.  `mux` puts
+//! a new PAMF from separate streams, without a template.  `build` does the same with
+//! the inputs and settings of a project file.  `mux` puts
 //! finished elementary streams back together into a PAMF, taking the fields
 //! that are not established from a template file.
 //!
 //! The PAMF header layout was measured from existing files; see the library
 //! module note for the field table and what is still open.
+
+mod place;
 
 use std::process::ExitCode;
 
@@ -36,6 +40,7 @@ fn main() -> ExitCode {
         Some("info") => info_cmd(&args[1..]),
         Some("extract") => extract_cmd(&args[1..]),
         Some("create") => create_cmd(&args[1..]),
+        Some("build") => build_cmd(&args[1..]),
         Some("mux") => mux_cmd(&args[1..]),
         Some("version") | Some("-v") | Some("--version") => {
             println!("{}", version_line());
@@ -62,6 +67,7 @@ fn usage() -> String {
          \x20 pamftool extract [--force] IN.pam OUTDIR\n\
          \x20 pamftool create --video IN.h264 [--lpcm IN.pcm] [--fps RATE]\n\
          \x20                 [--mux-rate N] [--force] OUT.pam\n\
+         \x20 pamftool build [--out-dir DIR] [--force] PROJECT.pamfproj\n\
          \x20 pamftool mux --like TEMPLATE.pam [--force] OUT.pam STREAM...\n\
          \x20 pamftool --version\n\
          \n\
@@ -73,6 +79,9 @@ fn usage() -> String {
          needed when the video states no fixed frame rate: {}.\n\
          --mux-rate is the highest data rate in units of 50 bytes per second\n\
          (default {}, which is {} bytes per second).\n\
+         \n\
+         build makes the PAMF of a project file, as create does.  The output\n\
+         goes beside the project file, or into DIR.\n\
          \n\
          mux takes the fields that are not established\n\
          (some stream-entry parameter bits, the rate codes other than 1, the low\n\
@@ -91,7 +100,7 @@ fn fail(message: String) -> ExitCode {
 }
 
 fn read_input(path: &std::path::Path) -> Result<Vec<u8>, ExitCode> {
-    std::fs::read(path).map_err(|e| fail(format!("cannot read {}: {e}", path.display())))
+    pamftool::read_file(path).map_err(|e| fail(format!("cannot read {}: {e}", path.display())))
 }
 
 /// `pamftool info IN.pam`: print the header, the stream table, the presentation
@@ -223,51 +232,11 @@ fn print_info(file: &pamftool::PamfFile) {
 /// Check that an output path is free to write: it must not exist, or must be a
 /// regular file that --force may replace.  A dangling symlink, a directory, a
 /// symlink to a regular file, or any other non-regular file is refused, with or
-/// without --force; only the NotFound error kind means "free".  Used by both
-/// extract and mux, so the two commands cannot disagree.
+/// without --force; only the NotFound error kind means "free".  The first
+/// check of extract and create; place::check, which every command runs before it writes,
+/// also refuses an output that is one of the inputs.
 fn check_output_path(path: &std::path::Path, force: bool) -> Result<(), ExitCode> {
-    match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(fail(format!("cannot write {}: {e}", path.display()))),
-        Ok(md) => {
-            if !md.is_file() {
-                return Err(fail(format!("{} is not a regular file; refusing to write it", path.display())));
-            }
-            if !force {
-                return Err(fail(format!("{} exists; pass --force to overwrite it", path.display())));
-            }
-            Ok(())
-        }
-    }
-}
-
-/// Check that no output is one of the files that it is made from, whatever names or links
-/// lead to it.  An existing file that cannot be told from them is refused too.  Used by
-/// extract, create and mux, before anything is written.
-fn check_sources<'a>(outputs: impl IntoIterator<Item = &'a std::path::Path>, sources: &[&std::path::Path]) -> Result<(), ExitCode> {
-    for output in outputs {
-        match std::fs::symlink_metadata(output) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(fail(format!("cannot write {}: {e}", output.display()))),
-            Ok(_) => {}
-        }
-        for source in sources {
-            let meta = match std::fs::metadata(source) {
-                Ok(m) => m,
-                Err(e) => return Err(fail(format!("cannot tell whether {} is {}: {e}", output.display(), source.display()))),
-            };
-            // Only a regular file can be the output; opening a pipe again could wait for ever.
-            if !meta.is_file() {
-                continue;
-            }
-            match same_file::is_same_file(output, source) {
-                Ok(false) => {}
-                Ok(true) => return Err(fail(format!("{} is an input and the output: it is the same file as {}", output.display(), source.display()))),
-                Err(e) => return Err(fail(format!("cannot tell whether {} is {}: {e}", output.display(), source.display()))),
-            }
-        }
-    }
-    Ok(())
+    place::may_write(path, path, force).map_err(fail)
 }
 
 /// Open an output path for writing: with --force an existing regular file is
@@ -340,32 +309,18 @@ fn extract_cmd(args: &[std::ffi::OsString]) -> ExitCode {
     };
     let outdir = std::path::Path::new(&positional[1]);
     // Check every pack FIRST, collecting each stream's payload, so that a
-    // refused file leaves no partial output behind.  The shared walker (the same
-    // one mux uses) routes each PES to its stream and excludes the four
-    // private-id bytes of a BD packet from the elementary stream, so extract and
-    // mux can never disagree about where a stream's bytes sit.
-    let spans = match pamftool::walk_packs(&file) {
-        Ok(s) => s,
+    // refused file leaves no partial output behind.
+    let payloads = match pamftool::extract_streams(&file) {
+        Ok(p) => p,
         Err(e) => return fail(e.to_string()),
     };
-    let mut payloads: Vec<Vec<u8>> = vec![Vec::new(); file.streams.len()];
-    for (p, pack_spans) in spans.iter().enumerate() {
-        let pack_base = p * 2048;
-        for s in pack_spans {
-            if let Some(idx) = s.stream_index {
-                // es_offset is relative to the pack, not to the whole data region.
-                let payload = &file.data[pack_base + s.es_offset..pack_base + s.es_offset + s.es_len];
-                payloads[idx].extend_from_slice(payload);
-            }
-        }
-    }
     // Check ALL output paths before the first write: whatever exists there and
     // is not a regular file (directory, symlink, device) is refused, with or
     // without --force.  A dangling symlink is refused too: only NotFound means
     // "free".  With --force a regular file is replaced.
     let mut out_paths: Vec<std::path::PathBuf> = Vec::new();
     for (i, stream) in file.streams.iter().enumerate() {
-        let path = outdir.join(format!("stream-{i}.{}", stream_extension(stream)));
+        let path = outdir.join(stream.file_name(i));
         if let Err(code) = check_output_path(&path, force) {
             return code;
         }
@@ -379,12 +334,9 @@ fn extract_cmd(args: &[std::ffi::OsString]) -> ExitCode {
         return fail(format!("cannot create {}: {e}", outdir.display()));
     }
     for path in &out_paths {
-        if let Err(code) = check_output_path(path, force) {
-            return code;
+        if let Err(why) = place::check(path, path, &[std::path::Path::new(&positional[0])], force) {
+            return fail(why);
         }
-    }
-    if let Err(code) = check_sources(out_paths.iter().map(|p| p.as_path()), &[std::path::Path::new(&positional[0])]) {
-        return code;
     }
     // Write the files.  A real write error halfway (disk full) may leave a part
     // of the files behind; that is the one case where partial output can appear.
@@ -398,24 +350,8 @@ fn extract_cmd(args: &[std::ffi::OsString]) -> ExitCode {
             return fail(format!("write error: {e}"));
         }
     }
-    println!("extracted {} packs to {} streams under {}", spans.len(), file.streams.len(), outdir.display());
+    println!("extracted {} packs to {} streams under {}", file.data.len() / 2048, file.streams.len(), outdir.display());
     ExitCode::SUCCESS
-}
-
-/// The file extension for a stream's elementary stream, by type.  LPCM is
-/// written raw, so it is named .pcm, not .wav (a .wav needs a RIFF header,
-/// which the raw LPCM does not have); the channels, rate and sample size are
-/// documented in docs/tools/pamftool.md.
-fn stream_extension(stream: &pamftool::Stream) -> &'static str {
-    match stream.stream_type {
-        pamftool::StreamType::Avc => "h264",
-        pamftool::StreamType::M2v => "m2v",
-        pamftool::StreamType::Atrac3Plus => "at3",
-        pamftool::StreamType::Lpcm => "pcm",
-        pamftool::StreamType::Ac3 => "ac3",
-        pamftool::StreamType::UserData => "bin",
-        pamftool::StreamType::Unknown(_) => "bin",
-    }
 }
 
 /// `pamftool create --video IN.h264 [--lpcm IN.pcm] OUT.pam`: make a new PAMF.
@@ -481,11 +417,7 @@ fn create_cmd(args: &[std::ffi::OsString]) -> ExitCode {
     if let Err(code) = check_output_path(out_path, force) {
         return code;
     }
-    // --force must not replace one of the inputs.
     let sources: Vec<&std::path::Path> = [Some(video), lpcm].into_iter().flatten().map(std::path::Path::new).collect();
-    if let Err(code) = check_sources([out_path], &sources) {
-        return code;
-    }
     let video = match read_input(std::path::Path::new(video)) {
         Ok(d) => d,
         Err(code) => return code,
@@ -494,20 +426,90 @@ fn create_cmd(args: &[std::ffi::OsString]) -> ExitCode {
         Ok(d) => d,
         Err(code) => return code,
     };
+    // --force must not replace one of the inputs.
+    if let Err(why) = place::check(out_path, out_path, &sources, force) {
+        return fail(format!("create: {why}"));
+    }
     let out = match pamftool::create_pamf(&video, lpcm.as_deref(), &options) {
         Ok(v) => v,
         Err(e) => return fail(e.to_string()),
     };
-    let mut f = match open_output(out_path, force) {
-        Ok(f) => f,
-        Err(code) => return code,
-    };
-    use std::io::Write;
-    if let Err(e) = f.write_all(&out) {
-        return fail(format!("write error: {e}"));
+    if let Err(why) = place::write(out_path, &out, &sources, force) {
+        return fail(why);
     }
     println!("created {} ({} bytes)", out_path.display(), out.len());
     ExitCode::SUCCESS
+}
+
+/// `pamftool build PROJECT.pamfproj`: make the PAMF of a project file.  It has the bytes
+/// that `create` gives with the same inputs and settings.
+fn build_cmd(args: &[std::ffi::OsString]) -> ExitCode {
+    let mut out_dir: Option<&std::path::Path> = None;
+    let mut force = false;
+    let mut positional: Vec<&std::path::Path> = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.to_string_lossy().as_ref() {
+            "--out-dir" if out_dir.is_some() => return fail("build: --out-dir given twice".into()),
+            "--out-dir" => match it.next() {
+                Some(dir) if !dir.is_empty() && !dir.to_string_lossy().starts_with('-') => out_dir = Some(dir.as_ref()),
+                _ => return fail("build: --out-dir needs a value".into()),
+            },
+            "--force" | "-f" => force = true,
+            other if other.starts_with('-') => return fail(format!("unknown option: {other}")),
+            _ => positional.push(arg.as_ref()),
+        }
+    }
+    let [file] = positional[..] else {
+        return fail(format!("build: exactly one project file is needed, {} given", positional.len()));
+    };
+    match build(file, out_dir, force) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => fail(format!("{}: {why}", file.display())),
+    }
+}
+
+fn build(file: &std::path::Path, out_dir: Option<&std::path::Path>, force: bool) -> Result<(), String> {
+    let project = project_file::PamfProject::read(file)?;
+    let mut options = pamftool::CreateOptions::default();
+    if let Some(name) = &project.frame_rate {
+        options.frame_rate = Some(pamftool::FrameRate::from_name(name).ok_or_else(|| {
+            let names = pamftool::FRAME_RATES.map(|r| format!("{:?}", r.name())).join(", ");
+            format!("\"frame_rate\": {name:?} is not one of {names}")
+        })?);
+    }
+    options.mux_rate = project.mux_rate.unwrap_or(options.mux_rate);
+    let video_path = project_file::input_path(file, &project.video)?;
+    let sound_path = project.sound.as_ref().map(|name| project_file::input_path(file, name)).transpose()?;
+    let out_path = project_file::output_path(file, out_dir, &project.output)?;
+    let sources: Vec<&std::path::Path> = [Some(&video_path), sound_path.as_ref()].into_iter().flatten().map(|p| p.as_path()).chain([file]).collect();
+    place::may_write(&out_path, &out_path, force)?;
+    let read = |path: &std::path::Path| pamftool::read_file(path).map_err(|e| format!("cannot read {}: {e}", path.display()));
+    let video = read(&video_path)?;
+    let sound = match &sound_path {
+        None => None,
+        Some(path) => {
+            let named_wav = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+            Some(pamftool::Sound::read(read(path)?, named_wav).map_err(|e| format!("{}: {e}", path.display()))?)
+        }
+    };
+    // Now that the inputs are there, and before the work.
+    place::check(&out_path, &out_path, &sources, force)?;
+    // The library names the options of create.
+    let in_project = |e: pamftool::CreateError| e.to_string().replace("--fps", "\"frame_rate\"").replace("--mux-rate", "\"mux_rate\"");
+    let out = pamftool::create_pamf(&video, sound.as_ref().map(|s| &s.lpcm[..]), &options).map_err(in_project)?;
+    let make = |folder: &std::path::Path| std::fs::create_dir_all(folder).map_err(|e| format!("cannot create {}: {e}", folder.display()));
+    if let Some(dir) = out_dir {
+        make(dir)?;
+        // Only now is it certain what is in it.
+        project_file::output_path(file, out_dir, &project.output)?;
+    }
+    if let Some(folder) = out_path.parent().filter(|folder| !folder.as_os_str().is_empty()) {
+        make(folder)?;
+    }
+    place::write(&out_path, &out, &sources, force)?;
+    println!("created {} ({} bytes)", out_path.display(), out.len());
+    Ok(())
 }
 
 /// `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...`: put finished
@@ -575,14 +577,11 @@ fn mux_cmd(args: &[std::ffi::OsString]) -> ExitCode {
         Err(code) => return code,
     };
     // The output path must be free to write: not a dangling symlink, not a
-    // directory, not any other non-regular file.  Checked with the same helper
-    // extract uses, before anything is written.
-    if let Err(code) = check_output_path(out_path, force) {
-        return code;
-    }
+    // directory, not any other non-regular file, and none of the inputs.  Checked
+    // with the same helper extract uses, before anything is written.
     let sources: Vec<&std::path::Path> = std::iter::once(&like).chain(&positional[1..]).map(std::path::Path::new).collect();
-    if let Err(code) = check_sources([out_path], &sources) {
-        return code;
+    if let Err(why) = place::check(out_path, out_path, &sources, force) {
+        return fail(why);
     }
     let out = match pamftool::mux_pamf(&template, &inputs) {
         Ok(v) => v,
