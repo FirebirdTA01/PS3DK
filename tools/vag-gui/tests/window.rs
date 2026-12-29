@@ -62,7 +62,7 @@ impl Window {
         ps3dk_ui::install(&ctx);
         let mut model = Model::new(Box::new(output));
         model.open(path);
-        let mut window = Window { ctx, app: App::new(model), texts: vec![], copied: String::new(), closing: false, commands: vec![], lanes: 0, wave: Rect::NOTHING, height: 1500.0, modifiers: Modifiers::NONE, time: 0.0 };
+        let mut window = Window { ctx, app: App::new(model), texts: vec![], copied: String::new(), closing: false, commands: vec![], lanes: 0, wave: Rect::NOTHING, height: 1700.0, modifiers: Modifiers::NONE, time: 0.0 };
         window.frame(vec![]);
         window.frame(vec![]);
         window
@@ -1225,4 +1225,49 @@ fn a_muted_fade_is_not_compressed_twice() {
         w.frame(vec![]);
         assert!(!w.sees(text), "{fade}: done again");
     }
+}
+
+#[test]
+fn the_crossfade_says_why_it_is_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    let model = &mut w.app.model;
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "0".into(), "2800".into());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.sees("needs samples before the loop start"));
+    let status = w.app.model.status.clone();
+    w.press("Crossfade the join");
+    assert_eq!((&w.app.model.status, w.app.model.undo_name()), (&status, None), "grey, not refused after the click");
+    w.app.model.loop_start = "28".into();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.sees("at most 28 samples"));
+    w.app.model.crossfade = 28;
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(!w.sees("at most 28 samples"));
+    w.press("Crossfade the join");
+    assert_eq!(w.app.model.undo_name(), Some("Crossfade"));
+    // Two waveforms become one, and the button goes.  A loop is drawn as wide.
+    w.app.model.loop_on = false;
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert_eq!(w.lanes, 2);
+    w.app.model.selection = 0..28;
+    w.frame(vec![]);
+    assert!(w.sees("On 28 selected samples") && w.sees("Always the whole sound"));
+    w.press("Stereo to mono");
+    w.frame(vec![]);
+    assert_eq!((w.lanes, w.app.model.undo_name(), w.sees("Stereo to mono (")), (1, Some("Stereo to mono"), false));
+    assert_eq!(w.app.model.sound.as_ref().unwrap().channels.iter().map(Vec::len).collect::<Vec<_>>(), [2810]);
+    assert!(!w.sees("Always the whole sound"));
+    assert!(!w.texts.iter().any(|(text, rect)| text == "Stereo to mono" && rect.top() < w.height - 60.0), "only in the status");
+}
+
+#[test]
+fn a_mono_sound_has_no_button_for_mono() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = vag_window(dir.path());
+    assert!(w.sees("Remove DC offset") && !w.sees("Stereo to mono") && !w.sees("Always the whole sound"));
 }

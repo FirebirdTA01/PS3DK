@@ -12,7 +12,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-pub use effects::{clips, level, loudest_volume, Done, Effect, PEAK_DB, VOLUME_DB};
+pub use effects::{clips, level, longest_crossfade, loudest_volume, Done, Effect, PEAK_DB, VOLUME_DB};
 
 /// Samples of the opened sound that are still there, one after the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +102,8 @@ pub enum EditError {
     TooLong,
     /// An effect would cut off so many samples.
     TooLoud(usize),
+    NoLoop,
+    CrossfadeLength { count: usize, most: usize },
 }
 
 impl fmt::Display for EditError {
@@ -111,6 +113,8 @@ impl fmt::Display for EditError {
             EditError::NothingLeft => write!(f, "no samples would be left"),
             EditError::OtherRate { clip, sound } => write!(f, "the copied samples have {clip} Hz and the sound has {sound} Hz"),
             EditError::BadClip => write!(f, "the channels of the copied samples do not fit together"),
+            EditError::NoLoop => write!(f, "there is no loop"),
+            EditError::CrossfadeLength { count, most } => write!(f, "a crossfade of {count} samples does not fit; this loop can have 1 to {most}"),
             EditError::TooLong => write!(f, "the sound would be too long"),
             EditError::TooLoud(count) => write!(f, "{count} samples would be too loud and cut off; switch on \"Allow clipping\" to do it anyway"),
         }

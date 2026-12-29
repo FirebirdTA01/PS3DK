@@ -138,6 +138,11 @@ and the place of the loop, and is one step to undo.
 | Change volume | -60 to +24 dB |
 | Normalize | the loudest sample gets the level beside the button; the balance of the channels stays |
 
+**Stereo to mono** is there for a stereo sound.  It makes one channel, the middle of
+both, always of the whole sound, also with a selection; a VAG export is then one file
+instead of a pair.  What is opposite on the two sides cancels out: a sound with a turned
+side becomes silent.
+
 The card shows how loud the sound is now and with the chosen volume; 0 dB is the
 loudest that 16 bits can hold.  While the chosen volume is too loud, the card warns and
 **Change volume** is grey.  Take a lower value, press **Loudest without clipping**, which
@@ -163,6 +168,18 @@ many samples that is.
 The ends can also be dragged in the waveform.  They then go to the nearest block, and
 at least one block stays between them.
 
+When the sound clicks at the jump from the loop end to the start, **Crossfade the join**
+can help.  It mixes the last samples of the loop with as many samples before the loop
+start: first mostly the old ones, at the end only those from before the start, so that
+the jump goes on as the sound did there.  The start and end numbers of the loop stay.
+A fade as long as the loop changes all of it.  A loop hardly changes when both parts
+are already alike.
+
+10 ms are proposed; the samples must be there before the start and inside the loop.  A
+second click fades the same samples once more; to try another length, undo first.
+In an opened VAG the changed samples are compressed a second time, as with every
+effect.
+
 ## Listen
 
 | Button | Plays |
@@ -179,8 +196,8 @@ plays, the waveform moves on with it, unless you have scrolled away.
 The preview decodes the encoded blocks and goes on through the loop with the two
 samples that the prediction needs, as `libsnd3` does.  The first samples after a
 jump can therefore differ from the first pass.  When a loop clicks at the join,
-move its ends to places where the wave has the same height and direction.  Sample
-rates above 384000 Hz are not played.
+move its ends to places where the wave has the same height and direction, or use
+**Crossfade the join**.  Sample rates above 384000 Hz are not played.
 
 This is a preview in software.  What the PS3's sound hardware does at the jump was
 not measured.  The sound is also converted to the rate of the PC's sound device.

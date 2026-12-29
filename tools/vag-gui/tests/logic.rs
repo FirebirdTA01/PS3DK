@@ -1994,3 +1994,81 @@ fn an_effect_behind_the_exported_loop_is_not_mistaken_for_a_cut() {
         assert_eq!(model.unsaved(), None, "{effect}");
     }
 }
+
+#[test]
+fn a_crossfade_repairs_the_second_pass_of_the_encoded_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    // At its highest at the loop start and near its lowest at the end.
+    let samples: Vec<i16> = (0..2940).map(|i| (10_000.0 * ((f64::from(i) - 2800.0) * 0.11).cos()) as i16).collect();
+    let mut model = open(dir.path(), "a.wav", &write_wav(&samples, 1, 22_050).unwrap(), NoDevice);
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "2800".into(), "2940".into());
+    // The decoder takes its last two samples along to the loop start.  When the end
+    // does not fit there, the second pass begins wrong, which is the click.
+    let wrong = |model: &Model| {
+        let sound = model.sound.as_ref().unwrap();
+        let file = encode_vag_channel(&sound.channels[0], sound.rate, "a", Some((2800, 2940))).unwrap();
+        let played: Vec<i16> = VagPlayer::new(&file).unwrap().take(110).flatten().collect();
+        (0..28).map(|i| (i32::from(played[2940 + i]) - i32::from(played[2800 + i])).abs()).max().unwrap()
+    };
+    let before = wrong(&model);
+    assert!(before > 5000, "{before}");
+    model.crossfade = 141;
+    model.crossfade_loop();
+    assert!(model.status.0 == Level::Bad && model.status.1.contains("1 to 140"), "{}", model.status.1);
+    model.crossfade = 84;
+    model.crossfade_loop();
+    assert_eq!(model.status.1, "Crossfade of 84 samples at the join. The loop has changed with it");
+    let after = wrong(&model);
+    assert!(after * 10 < before, "{after} of {before}");
+    assert_eq!(model.loop_range(), Ok(Some((2800, 2940))));
+}
+
+#[test]
+fn mono_is_exported_as_one_file_and_is_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(2), NoDevice);
+    assert_eq!((model.outputs().unwrap().len(), model.crossfade), (2, 220));
+    model.to_mono();
+    assert_eq!((model.status.1.as_str(), model.unsaved()), ("Stereo to mono", Some("the edits")));
+    assert_eq!(model.outputs().unwrap().len(), 1);
+    model.to_mono();
+    assert_eq!(model.status, (Level::Info, "Nothing changed".into()));
+    // The opened file does not have the end in one channel.
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "28".into(), "1400".into());
+    model.export();
+    wait(&mut model);
+    assert_eq!(model.unsaved(), Some("the sound behind the loop end, which was not exported"));
+    model.undo();
+    assert_eq!(model.outputs().unwrap().len(), 2);
+}
+
+#[test]
+fn a_crossfade_in_a_vag_warns() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open_vag(dir.path(), &tone(2800, 0.11), Some((560, 2800)));
+    model.crossfade_loop();
+    assert!(model.is_treated() && !model.is_shifted(), "{}", model.status.1);
+    model.undo();
+    assert!(!model.is_treated() && model.is_vag());
+}
+
+#[test]
+fn undo_of_mono_brings_the_pair_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = open(dir.path(), "a.wav", &wav(2), NoDevice);
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "280".into(), "2800".into());
+    model.set_stem("b".into());
+    let names = |model: &Model| model.outputs().unwrap().iter().map(|p| p.file_name().unwrap().to_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let (old, pair) = (seen(&model), names(&model));
+    assert_eq!(pair, ["b_L.vag", "b_R.vag"]);
+    model.to_mono();
+    assert_eq!(names(&model), ["b.vag"]);
+    model.set_format(Format::Wav);
+    assert_eq!(names(&model), ["b.wav"]);
+    model.set_format(Format::Vag);
+    assert_eq!((names(&model), model.loop_range()), (vec!["b.vag".to_owned()], Ok(Some((280, 2800)))));
+    model.undo();
+    assert_eq!((names(&model), seen(&model) == old), (pair, true));
+    model.redo();
+    assert_eq!((names(&model), model.loop_range()), (vec!["b.vag".to_owned()], Ok(Some((280, 2800)))));
+}

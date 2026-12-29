@@ -547,6 +547,16 @@ impl App {
                         }
                     }
                 });
+                let stereo = self.model.sound.as_ref().is_some_and(|sound| sound.channels.len() > 1);
+                if stereo {
+                    ui.horizontal_wrapped(|ui| {
+                        let hint = "Both channels become their middle. A VAG export is then one file instead of two";
+                        if ui.button("Stereo to mono").on_hover_text(hint).clicked() {
+                            self.model.to_mono();
+                        }
+                        ui.label("Always the whole sound");
+                    });
+                }
                 let decibels = |ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>| {
                     let field = egui::DragValue::new(value).range(range).speed(0.1).fixed_decimals(1).suffix(" dB");
                     if ui.add(field.update_while_editing(false)).changed() {
@@ -648,6 +658,23 @@ impl App {
                 if behind > 0 && !wav {
                     text += &format!(" The {behind} samples behind the end are not written.");
                 }
+                ui::field_message(ui, ui::Tone::Neutral, &text);
+            }
+            let Some(most) = self.model.longest_crossfade() else { return };
+            ui.horizontal_wrapped(|ui| {
+                let ready = !self.model.is_exporting() && self.model.crossfade <= most;
+                let button = ui.add_enabled(ready, egui::Button::new("Crossfade the join"));
+                if button.on_hover_text("Mixes the last samples of the loop with as many before its start. The start and end numbers of the loop stay").clicked() {
+                    self.model.crossfade_loop();
+                }
+                let field = egui::DragValue::new(&mut self.model.crossfade).range(1..=sound_edit::MAX_LEN).suffix(" samples");
+                ui.add(field.update_while_editing(false));
+            });
+            if self.model.crossfade > most {
+                let text = match most {
+                    0 => "A crossfade needs samples before the loop start.".to_owned(),
+                    _ => format!("This loop can have a crossfade of at most {most} samples: they must be there before its start and inside of it."),
+                };
                 ui::field_message(ui, ui::Tone::Neutral, &text);
             }
         });
