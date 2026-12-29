@@ -7073,10 +7073,8 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                         // Declaring a field makes it an lvalue, not an output
                         // write. Only an assignment replaces its undefined base.
                         if (undefinedFieldBases_.count(fieldValue)) continue;
-                        std::fprintf(stderr,
-                                     "[ir_builder] return field %s direct -> %%%u\n",
-                                     fieldKey.c_str(),
-                                     static_cast<unsigned>(fieldValue));
+                        note("[ir_builder] return field " + fieldKey + " direct -> %" +
+                             std::to_string(static_cast<unsigned>(fieldValue)));
                     }
                     else
                     {
@@ -7102,11 +7100,9 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                                 if (auto aliasIt = identityPrefixSwizzleBase_.find(xyzValue);
                                     aliasIt != identityPrefixSwizzleBase_.end())
                                 {
-                                    std::fprintf(stderr,
-                                                 "[ir_builder] unwrap %s.xyz alias %%%u -> %%%u\n",
-                                                 fieldKey.c_str(),
-                                                 static_cast<unsigned>(xyzValue),
-                                                 static_cast<unsigned>(aliasIt->second));
+                                    note("[ir_builder] unwrap " + fieldKey + ".xyz alias %" +
+                                         std::to_string(static_cast<unsigned>(xyzValue)) + " -> %" +
+                                         std::to_string(static_cast<unsigned>(aliasIt->second)));
                                     xyzValue = aliasIt->second;
                                 }
                                 IRTypeInfo fieldTy = getIRType(field.type.get());

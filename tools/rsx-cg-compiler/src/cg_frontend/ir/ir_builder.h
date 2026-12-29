@@ -40,6 +40,10 @@ public:
     void setMergeEntryReturns(bool merge) { mergeEntryReturns_ = merge; }
     bool entryReturnsInsideIf() const { return entryReturnsInsideIf_; }
     int staticLoopsKept() const { return staticLoopsKept_; }
+    // Notes for the person who compiles ("[ir_builder] ..."), one line each
+    // without its line end.  The builder does not print them: the driver may
+    // build one source several times and shows a line once.
+    const std::vector<std::string>& notes() const { return notes_; }
 
     // Type conversion helpers
     static IRTypeInfo getIRType(const CgType& cgType);
@@ -357,6 +361,8 @@ private:
     bool mergeEntryReturns_ = false;
     bool entryReturnsInsideIf_ = false;
     int staticLoopsKept_ = 0;
+    std::vector<std::string> notes_;
+    void note(std::string line) { notes_.push_back(std::move(line)); }
     // arrayStorageKey resolving a row index bound to an integer constant.
     bool storageKey(ExprNode* expr, std::string& key);
 

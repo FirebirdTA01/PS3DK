@@ -522,6 +522,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                                             // number of reads: the passes run again at every retry.
     std::optional<Compiled> plain;          // the program as compiled without it
     std::optional<Compiled> unsimplified;   // the first build
+    std::vector<std::string> notesShown;    // of the IR builder, each line once
     for (;;)
     {
     for (;;)
@@ -535,6 +536,14 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         irBuilder.setKeepStaticLoops(keepStaticLoops);
         irBuilder.setMergeEntryReturns(mergeEntryReturns);
         irModule = irBuilder.build(*ast, semantic);
+        // One source may be built several times here; a note of the builder
+        // is shown once, where its first build gave it.
+        for (const std::string& line : irBuilder.notes())
+            if (std::find(notesShown.begin(), notesShown.end(), line) == notesShown.end())
+            {
+                std::fprintf(stderr, "%s\n", line.c_str());
+                notesShown.push_back(line);
+            }
         const bool loopsKept = keepStaticLoops && irBuilder.staticLoopsKept() > 0;
         if ((irBuilder.hasErrors() || !irModule) && loopsKept)
         {
