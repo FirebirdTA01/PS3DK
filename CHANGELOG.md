@@ -21,7 +21,8 @@ The version stamped into builds is generated from the most recent
 
 - **`vag-gui`: VAG sounds in a window.**  Opens a WAV or VAG file, shows its waveform and loop, and plays
   the source, the encoded sound and the join of the loop.  A loop value that is not on a 28-sample block
-  is refused with the valid ones beside it.  Exports a mono file or a `_L` / `_R` pair, asks before it
+  is refused with the valid ones beside it.  Exports a mono file or a `_L` / `_R` pair, or all
+  samples as one WAV; a VAG can also get only another loop or name, without loss.  Asks before it
   replaces a file, and leaves both old files in place when one of a pair cannot be written.  The `vagconv`
   library has two new parts for it: `vag_info`, and `VagPlayer`, which decodes on through a loop.
   The waveform zooms down to single samples and scrolls; samples are selected with the mouse, keys or
@@ -30,6 +31,8 @@ The version stamped into builds is generated from the most recent
   loop moves with its samples, and the opened file is never changed.  The window asks before edits or a
   loop that were not exported are lost.  With an opened VAG, edits keep to its 28-sample blocks, so that
   encoding it again loses almost no quality; the window warns when an edit has moved the sound off them.
+  Volume, normalize, fades, reverse, mute, invert and removal of a DC offset work on the selection or
+  the whole sound; what would clip is refused unless it is allowed.
   The export proposes a file name that is not the opened file, and a grey **Export** button says why.
   Guide: `docs/tools/vag-gui.md`.
 
@@ -196,6 +199,18 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`pamftool mux --force` and `extract --force` no longer write over their own input.**  With the
+  template or a stream as the output of `mux`, or an input in the output folder that has the name of a
+  stream, the source was lost without a message.  All commands now refuse an output that is one of
+  their inputs, also when it is a hard link to it.  `extract` also checks every output path again
+  after creating the output folder, and non-regular inputs such as named pipes are skipped when
+  comparing against existing outputs.
+
+- **`vagconv` no longer writes over its own input.**  `vagconv encode a.wav a.wav` replaced the sound
+  with the VAG, also through a link and for one file of a stereo pair.  It is refused now, before
+  anything is written.  Each file takes its place when it is complete; if the second rename of a
+  stereo pair fails, the left file is already the new one.
+
 - **`rsx-cg-compiler`: wrong values in fragment loops with a write under a condition.**  In a fragment
   program with a loop whose bound is known only at run time, a variable written under a condition
   inside the loop could be read too early or too late: the step that takes copies out joined two
@@ -212,6 +227,23 @@ The version stamped into builds is generated from the most recent
   static struct may contain an array.  One that is not static is a uniform: `S g = {..};` gives each
   member its default in the container.  A parameter of the entry function that has the name of a uniform
   struct is read again; the members of the uniform were read in its place.
+- **`rsx-cg-compiler`: the semantic names of samplers and uniforms in the container.**  They are recorded as
+  written, also with brackets: `WORLDVIEWPROJECTION`, `TEXUNIT[2]`, `C[5]`, `C1[5]`.  Most of them were empty
+  before.  In fragment programs `C[5]` and `C` no longer name a register, a uniform the program does not use
+  records none, and a used `register(C1024)` or higher is refused.  `sampler2D tex : C[3];` in a uniform
+  struct sampled the wrong texture.
+- **`rsx-cg-compiler`: the names of shader inputs and outputs in the container.**  They are recorded in
+  capitals and with their bracket: `texcoord1` gives `TEXCOORD1`, `TEXCOORD[01]` gives `TEXCOORD[1]`.  A vertex
+  input without a semantic has an empty name, no longer `ATTR0`.  Registers and microcode are the same.
+- **`rsx-cg-compiler`: `uniform S p : C5;` and `register(c5)` on a struct.**  The register was dropped without a
+  message: the members got automatic registers, and a sampler in it used unit 0.  They count up from the given number now.
+  A member keeps its own (`float4 b : C9;`), and names like `TEXUNIT2` reach the samplers.  `TEXUNIT` on a struct with
+  numbers in it is refused.
+
+- **`rsx-cg-compiler`: one output semantic used twice through a struct is refused (C5121).**  Two members with
+  `POSITION`, or a member and an `out` parameter, compiled without a message, and one of the values was lost.
+- **`rsx-cg-compiler`: `out S a, out S b` with a struct inside `S`.**  Members without a semantic got the same
+  output in both, and one of the values was lost.
 - **`rsx-cg-compiler`: `return (int)x;` from a vertex program fills all four components.**  Only the first
   one had the number.
 - **`rsx-cg-compiler`: lost writes to a `static` variable.**  With a parameter or a local of the same name

@@ -7,10 +7,11 @@ use std::time::Duration;
 use eframe::egui::{self, RichText};
 use ps3dk_ui as ui;
 use ps3dk_ui::wave::{snap, Marks, Peaks, WaveView};
+use sound_edit::Effect;
 
 use crate::audio::Device;
 use crate::export::exists;
-use crate::model::{Level, Mode, Model};
+use crate::model::{Format, Level, Mode, Model};
 use crate::sound::{check_name, LoopError, LoopField, Sound};
 
 const APP_NAME: &str = "VAG Sound";
@@ -98,6 +99,7 @@ impl App {
             ui.push_id(self.model.opened, |ui| {
                 self.sound_card(ui);
                 self.edit_card(ui);
+                self.effects_card(ui);
                 self.loop_card(ui);
                 self.preview_card(ui);
                 self.export_card(ui);
@@ -427,7 +429,7 @@ impl App {
         let step = self.model.step();
         let marks = Marks {
             loop_range: self.model.loop_range().ok().flatten().map(|(start, end)| start as usize..end as usize),
-            loop_movable: sound.vag.is_none(),
+            loop_movable: true,
             play: self.model.play_mark(),
             rate,
             step,
@@ -512,6 +514,84 @@ impl App {
         }
     }
 
+    /// The lowest and highest sample that an effect would change.  Not known in the
+    /// frame of an edit, before the waveform is made again.
+    fn extremes(&self) -> Option<(i16, i16)> {
+        let (sound, wave, part) = (self.model.sound.as_ref()?, self.wave.as_ref()?, self.model.effect_range());
+        if part.is_empty() || !wave.peaks.is_of(&sound.channels) {
+            return None;
+        }
+        let sides = (0..wave.peaks.channels()).map(|c| wave.peaks.range(c, part.clone()));
+        sides.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    fn effects_card(&mut self, ui: &mut egui::Ui) {
+        ui::card(ui, |ui| {
+            ui.add_enabled_ui(!self.model.is_exporting(), |ui| {
+                ui::section_label(ui, "Effects");
+                let selected = self.model.selection.len();
+                let on = if selected == 0 { "On the whole sound".to_owned() } else { format!("On {selected} selected samples") };
+                ui::field_message(ui, ui::Tone::Neutral, &on);
+                let mut run = None;
+                ui.horizontal_wrapped(|ui| {
+                    for (effect, hint) in [
+                        (Effect::FadeIn, "From silence to the full sound"),
+                        (Effect::FadeOut, "From the full sound to silence"),
+                        (Effect::Reverse, "Play it backwards"),
+                        (Effect::Mute, "Silence in its place; the length stays"),
+                        (Effect::Invert, "Turn the waveform upside down"),
+                        (Effect::RemoveOffset, "Move each channel so that its mean is 0"),
+                    ] {
+                        if ui.button(effect.name()).on_hover_text(hint).clicked() {
+                            run = Some(effect);
+                        }
+                    }
+                });
+                let decibels = |ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>| {
+                    let field = egui::DragValue::new(value).range(range).speed(0.1).fixed_decimals(1).suffix(" dB");
+                    if ui.add(field.update_while_editing(false)).changed() {
+                        // What is shown is what is done.
+                        *value = (*value * 10.0).round() / 10.0;
+                    }
+                };
+                let known = self.extremes();
+                let clips = known.is_some_and(|(low, high)| sound_edit::clips(low, high, self.model.volume));
+                ui.horizontal_wrapped(|ui| {
+                    let ready = known.is_some() && (!clips || self.model.allow_clipping);
+                    let button = ui.add_enabled(ready, egui::Button::new("Change volume"));
+                    if button.on_disabled_hover_text("It would be too loud. Take a lower value, or switch on \"Allow clipping\"").clicked() {
+                        run = Some(Effect::Volume(self.model.volume));
+                    }
+                    decibels(ui, &mut self.model.volume, sound_edit::VOLUME_DB);
+                    let most = known.and_then(|(low, high)| sound_edit::loudest_volume(low, high));
+                    if ui.add_enabled(most.is_some(), egui::Button::new("Loudest without clipping")).on_hover_text("Puts in the value, changes no sample").clicked() {
+                        self.model.volume = most.unwrap_or(0.0);
+                    }
+                    ui.add_space(ui::SPACE_LG);
+                    if ui.button("Normalize").on_hover_text("The loudest sample gets this level. The balance of the channels stays").clicked() {
+                        run = Some(Effect::Normalize(self.model.peak));
+                    }
+                    decibels(ui, &mut self.model.peak, sound_edit::PEAK_DB);
+                });
+                if let Some((low, high)) = known {
+                    let (tone, text) = match sound_edit::level(low, high) {
+                        None => (ui::Tone::Neutral, "Silence".to_owned()),
+                        Some(now) => {
+                            let text = format!("Loudest now {}, with this volume {}", shown_db(now), shown_db(now + self.model.volume));
+                            if clips { (ui::Tone::Warning, text + ": too loud, the peaks are cut off") } else { (ui::Tone::Neutral, text) }
+                        }
+                    };
+                    ui::field_message(ui, tone, &text);
+                }
+                ui::toggle_row(ui, &mut self.model.allow_clipping, "Allow clipping", |_| {})
+                    .on_hover_text("Effects may cut off what gets louder than 16 bits can hold");
+                if let Some(effect) = run {
+                    self.model.apply_effect(effect);
+                }
+            });
+        });
+    }
+
     fn edit_card(&mut self, ui: &mut egui::Ui) {
         ui::card(ui, |ui| {
             self.edit_row(ui);
@@ -526,9 +606,12 @@ impl App {
                 let text = "The opened file is not changed. Export writes the edited sound.";
                 ui::field_message(ui, ui::Tone::Neutral, text);
             }
-            if self.model.from_vag() && !self.model.is_vag() {
+            // A WAV is not encoded, so it loses nothing.
+            if self.model.from_vag() && !self.model.is_vag() && self.model.format() == Format::Vag {
                 let (tone, text) = if self.model.is_shifted() {
                     (ui::Tone::Warning, "An edit has moved the sound off the blocks of the VAG file. Everything after it is compressed a second time and loses some quality. Undo it, or open the file again to get it as it was.")
+                } else if self.model.is_treated() {
+                    (ui::Tone::Warning, "An effect has changed samples of this VAG. They are compressed a second time and lose some quality.")
                 } else {
                     (ui::Tone::Neutral, "Whole blocks: almost no quality is lost. The sound after an edit can change very slightly, mostly right behind it.")
                 };
@@ -538,19 +621,10 @@ impl App {
     }
 
     fn loop_card(&mut self, ui: &mut egui::Ui) {
-        let vag = self.model.is_vag();
         let len = self.model.sound.as_ref().map_or(0, |s| s.len());
+        let wav = self.model.format() == Format::Wav;
         ui::card(ui, |ui| {
-            let subtitle = if vag { "As the file has it. A VAG file is not encoded again." } else { "In samples; both ends are multiples of 28, one block." };
-            ui::card_header(ui, "Loop", Some(subtitle), |_| {});
-            if vag {
-                let text = match self.model.loop_range() {
-                    Ok(Some((start, end))) => format!("{start} to {end}  (blocks {} to {})", start / 28, end / 28 - 1),
-                    _ => "No loop".into(),
-                };
-                ui.label(text);
-                return;
-            }
+            ui::card_header(ui, "Loop", Some("In samples; both ends are multiples of 28, one block."), |_| {});
             ui.horizontal(|ui| {
                 ui::toggle(ui, &mut self.model.loop_on);
                 ui.label("The sound repeats");
@@ -571,7 +645,7 @@ impl App {
             if let Ok(Some((start, end))) = self.model.loop_range() {
                 let behind = len as u64 - end;
                 let mut text = format!("Blocks {} to {}, {} samples.", start / 28, end / 28 - 1, end - start);
-                if behind > 0 {
+                if behind > 0 && !wav {
                     text += &format!(" The {behind} samples behind the end are not written.");
                 }
                 ui::field_message(ui, ui::Tone::Neutral, &text);
@@ -618,17 +692,26 @@ impl App {
     }
 
     fn export_card(&mut self, ui: &mut egui::Ui) {
-        let vag = self.model.is_vag();
+        let format = self.model.format();
         let stereo = self.model.sound.as_ref().is_some_and(|s| s.channels.len() == 2);
         ui::card(ui, |ui| {
-            let subtitle = match (vag, stereo) {
-                (true, _) => "Write the decoded sound as a WAV file, one pass.",
+            let subtitle = match (format, stereo) {
+                (Format::Wav, _) => "Write all samples as they are, in one WAV file. Nothing is encoded.",
                 (_, true) => "A VAG file holds one channel, so stereo gives two files.",
                 _ => "Write the sound as a VAG file.",
             };
             ui::card_header(ui, "Export", Some(subtitle), |_| {});
             egui::Grid::new("export").num_columns(2).spacing([ui::SPACE_LG, ui::SPACE_SM]).show(ui, |ui| {
-                if !vag {
+                ui::field_label(ui, "Format", None, None);
+                ui.horizontal(|ui| {
+                    for (kind, label) in [(Format::Vag, "VAG"), (Format::Wav, "WAV")] {
+                        if ui.add(egui::Button::new(label).selected(format == kind)).clicked() {
+                            self.model.set_format(kind);
+                        }
+                    }
+                });
+                ui.end_row();
+                if format == Format::Vag {
                     ui::field_label(ui, "Name in the file", None, Some("Up to 16 bytes in the VAG header."));
                     ui.vertical(|ui| {
                         let wrong = check_name(&self.model.name).is_err();
@@ -668,6 +751,9 @@ impl App {
                 });
                 ui.end_row();
             });
+            if format == Format::Wav && self.model.loop_on {
+                ui::field_message(ui, ui::Tone::Neutral, "The loop is not written into a WAV. Export as VAG to keep it.");
+            }
             ui.add_space(ui::SPACE_SM);
             match self.model.outputs() {
                 Ok(paths) => paths.iter().for_each(|p| output_row(ui, p)),
@@ -799,4 +885,9 @@ fn drop_overlay(ctx: &egui::Context) {
     painter.rect_filled(screen, egui::Rounding::ZERO, egui::Color32::from_black_alpha(170));
     painter.rect_stroke(screen.shrink(16.0), egui::Rounding::same(ui::RADIUS_LG), ui::stroke(2.0, p.accent));
     painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Drop to open this sound", egui::FontId::proportional(20.0), egui::Color32::WHITE);
+}
+
+/// Never "-0.0".
+fn shown_db(value: f64) -> String {
+    format!("{:+.1} dB", (value * 10.0).round() / 10.0 + 0.0)
 }

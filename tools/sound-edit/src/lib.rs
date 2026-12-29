@@ -6,9 +6,13 @@
 //!
 //! All channels always have the same length, and a change is made to all of them.
 
+mod effects;
+
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
+
+pub use effects::{clips, level, loudest_volume, Done, Effect, PEAK_DB, VOLUME_DB};
 
 /// Samples of the opened sound that are still there, one after the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,8 +43,13 @@ pub struct State {
     pub opened_loop: Option<Range<usize>>,
     /// The same from the last time the sound was saved.
     pub saved_loop: Option<Range<usize>>,
-    /// What is left of the opened sound, in the order of the places.
+    /// What is left of the opened sound with its old samples, in order.
     pub pieces: Vec<Piece>,
+    /// The same, but an effect takes nothing out of it: which place of the opened
+    /// sound each sample stands for, whatever its value is now.
+    pub places: Vec<Piece>,
+    /// Where an effect has changed samples of the opened sound, in order.
+    pub treated: Vec<Range<usize>>,
     pub selection: Range<usize>,
 }
 
@@ -48,18 +57,13 @@ impl State {
     /// A sound as it was opened.
     pub fn new(channels: Arc<Vec<Vec<i16>>>, rate: u32, loop_range: Option<Range<usize>>) -> State {
         let pieces = vec![Piece { at: 0, from: 0, len: channels[0].len() }];
-        State { channels, rate, opened_loop: loop_range.clone(), saved_loop: loop_range.clone(), loop_range, pieces, selection: 0..0 }
+        State { channels, rate, opened_loop: loop_range.clone(), saved_loop: loop_range.clone(), loop_range, places: pieces.clone(), pieces, treated: Vec::new(), selection: 0..0 }
     }
 
     /// Whether samples of the opened sound that filled a block of `size` samples
     /// do not fill a block any more.
     pub fn shifted(&self, size: usize) -> bool {
-        self.shifted_from(size, 0)
-    }
-
-    /// The same for the samples from `place` on.
-    pub fn shifted_from(&self, size: usize, place: usize) -> bool {
-        self.pieces.iter().filter_map(|p| p.within(place..usize::MAX)).any(|p| {
+        self.pieces.iter().any(|p| {
             let skip = p.from.next_multiple_of(size) - p.from;
             skip + size <= p.len && (p.at + skip) % size != 0
         })
@@ -96,6 +100,8 @@ pub enum EditError {
     /// The clip has no channel, or channels of different lengths.
     BadClip,
     TooLong,
+    /// An effect would cut off so many samples.
+    TooLoud(usize),
 }
 
 impl fmt::Display for EditError {
@@ -106,6 +112,7 @@ impl fmt::Display for EditError {
             EditError::OtherRate { clip, sound } => write!(f, "the copied samples have {clip} Hz and the sound has {sound} Hz"),
             EditError::BadClip => write!(f, "the channels of the copied samples do not fit together"),
             EditError::TooLong => write!(f, "the sound would be too long"),
+            EditError::TooLoud(count) => write!(f, "{count} samples would be too loud and cut off; switch on \"Allow clipping\" to do it anyway"),
         }
     }
 }
@@ -268,9 +275,12 @@ impl Editor {
         let (loop_range, change) = trimmed_loop(self.now.loop_range.as_ref(), &part);
         let opened_loop = trimmed_loop(self.now.opened_loop.as_ref(), &part).0;
         let saved_loop = trimmed_loop(self.now.saved_loop.as_ref(), &part).0;
-        let pieces = self.now.pieces.iter().filter_map(|p| p.within(part.clone())).map(|p| Piece { at: p.at - part.start, ..p }).collect();
+        let kept = |old: &[Piece]| old.iter().filter_map(|p| p.within(part.clone())).map(|p| Piece { at: p.at - part.start, ..p }).collect();
+        let (pieces, places) = (kept(&self.now.pieces), kept(&self.now.places));
+        let treated = self.now.treated.iter().map(|r| r.start.max(part.start)..r.end.min(part.end)).filter(|r| !r.is_empty());
+        let treated = treated.map(|r| r.start - part.start..r.end - part.start).collect();
         let selection = 0..part.len();
-        self.apply("Trim", State { channels: Arc::new(channels), rate: self.now.rate, loop_range, opened_loop, saved_loop, pieces, selection });
+        self.apply("Trim", State { channels: Arc::new(channels), rate: self.now.rate, loop_range, opened_loop, saved_loop, pieces, places, treated, selection });
         Ok(change)
     }
 
@@ -302,8 +312,10 @@ impl Editor {
         let opened_loop = moved_loop(self.now.opened_loop.as_ref(), &part, added).0;
         let saved_loop = moved_loop(self.now.saved_loop.as_ref(), &part, added).0;
         let pieces = moved_pieces(&self.now.pieces, &part, added);
+        let places = moved_pieces(&self.now.places, &part, added);
+        let treated = moved_ranges(&self.now.treated, &part, added);
         let selection = part.start..part.start + added;
-        self.apply(name, State { channels: Arc::new(channels), rate: self.now.rate, loop_range, opened_loop, saved_loop, pieces, selection });
+        self.apply(name, State { channels: Arc::new(channels), rate: self.now.rate, loop_range, opened_loop, saved_loop, pieces, places, treated, selection });
         Ok(change)
     }
 }
@@ -325,6 +337,13 @@ fn moved_pieces(old: &[Piece], part: &Range<usize>, added: usize) -> Vec<Piece> 
         }
     }
     new
+}
+
+/// The ranges after `added` samples took the place of `part`.
+fn moved_ranges(old: &[Range<usize>], part: &Range<usize>, added: usize) -> Vec<Range<usize>> {
+    let behind = |place: usize| place - part.len() + added;
+    let sides = old.iter().flat_map(|r| [r.start..r.end.min(part.start), behind(r.start.max(part.end))..behind(r.end.max(part.end))]);
+    sides.filter(|r| r.start < r.end).collect()
 }
 
 /// Where a loop is when only `part` is kept.

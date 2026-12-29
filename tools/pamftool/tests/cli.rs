@@ -11,6 +11,8 @@
 //!   time; the file must still be refused or parsed, never panic and never
 //!   hang, and a flipped size/offset field must be refused.
 
+mod program;
+
 use std::process::Command;
 
 /// A fresh temp folder for one test run, named with the process id so that
@@ -23,7 +25,7 @@ fn temp_dir(test: &str) -> std::path::PathBuf {
 }
 
 fn pamftool() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_pamftool"))
+    Command::new(program::pamftool())
 }
 
 fn run(args: &[&str]) -> std::process::Output {
@@ -1761,7 +1763,7 @@ fn mux_refuses_bad_like() {
 /// A dangling symlink at an output path is refused, not followed: its target is
 /// not created, and no other stream file is written.  Checked for extract and
 /// for mux.
-#[cfg(unix)]
+#[cfg(unix)] // uses POSIX symlinks (Windows symlinks require elevated privileges)
 #[test]
 fn dangling_symlink_output_is_refused() {
     let dir = temp_dir("dangling-symlink");
@@ -1902,7 +1904,7 @@ fn non_regular_output_is_refused() {
 /// existing file succeeds, on a missing one exits 1 with a message, and no output
 /// contains "panicked".  std::env::args() panics on such a path on Linux; the
 /// tool must use args_os and keep the path as OsString.
-#[cfg(unix)]
+#[cfg(unix)] // uses OsStringExt for raw non-UTF-8 POSIX byte paths
 #[test]
 fn non_utf8_path_works() {
     use std::ffi::OsString;
@@ -1941,7 +1943,7 @@ fn non_utf8_path_works() {
     std::fs::write(&full, [hdr, data].concat()).unwrap();
 
     // info on the existing file succeeds.
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pamftool"))
+    let out = std::process::Command::new(program::pamftool())
         .arg("info").arg(&full).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "info on a non-UTF-8 path must succeed, stderr: {}", String::from_utf8_lossy(&out.stderr));
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -1949,7 +1951,7 @@ fn non_utf8_path_works() {
 
     // info on a missing non-UTF-8 path exits 1 with a message.
     let missing = dir.join(OsString::from_vec(b"missing\xFF.pam".to_vec()));
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pamftool"))
+    let out = std::process::Command::new(program::pamftool())
         .arg("info").arg(&missing).output().unwrap();
     assert_eq!(out.status.code(), Some(1), "info on a missing non-UTF-8 path must exit 1");
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -2267,7 +2269,6 @@ fn extract_second_output_exists_is_refused() {
 /// has a second hard link elsewhere; after mux --force the output is right and
 /// the other link keeps its old bytes.  Without the remove_file in open_output,
 /// the truncate-in-place write makes both links hold the second stream.
-#[cfg(unix)]
 #[test]
 fn hard_linked_outputs_are_separated_by_force() {
     let dir = temp_dir("hardlink-outputs");

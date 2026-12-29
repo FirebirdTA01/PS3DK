@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, ViewportCommand, ViewportEvent, ViewportId};
 use vag_gui::audio::{Output, Playing, Progress, Renderer, Source};
 use vag_gui::gui::App;
-use vag_gui::model::{Level, Model};
+use vag_gui::model::{Format, Level, Model};
 use vagconv::{decode_vag, encode_vag_channel, vag_info, write_wav};
 
 struct NoDevice;
@@ -62,7 +62,7 @@ impl Window {
         ps3dk_ui::install(&ctx);
         let mut model = Model::new(Box::new(output));
         model.open(path);
-        let mut window = Window { ctx, app: App::new(model), texts: vec![], copied: String::new(), closing: false, commands: vec![], lanes: 0, wave: Rect::NOTHING, height: 1200.0, modifiers: Modifiers::NONE, time: 0.0 };
+        let mut window = Window { ctx, app: App::new(model), texts: vec![], copied: String::new(), closing: false, commands: vec![], lanes: 0, wave: Rect::NOTHING, height: 1500.0, modifiers: Modifiers::NONE, time: 0.0 };
         window.frame(vec![]);
         window.frame(vec![]);
         window
@@ -626,7 +626,8 @@ fn an_edited_vag_warns_about_its_quality() {
     let mut w = Window::open(&path);
     // The badge, and the warning.
     let seen = |w: &Window| {
-        let badge = |text: &str| w.texts.iter().any(|(t, _)| t == text);
+        // Above the edit buttons: the export has buttons with the same texts.
+        let badge = |text: &str| w.texts.iter().any(|(t, at)| t == text && at.top() < w.at("Cut").y);
         (badge("VAG"), badge("WAV"), w.sees("almost no quality is lost"))
     };
     assert_eq!(seen(&w), (true, false, false));
@@ -1068,4 +1069,160 @@ fn typing_the_proposal_makes_the_name_automatic() {
     w.key(Key::Enter, Modifiers::NONE);
     w.app.model.undo();
     assert_eq!(w.app.model.stem(), "bell");
+}
+
+#[test]
+fn the_format_is_chosen_in_the_export_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(&stereo(dir.path()));
+    assert!(w.sees("bell_L.vag") && w.sees("Name in the file"));
+    w.app.model.loop_on = true;
+    w.frame(vec![]);
+    assert!(!w.sees("The loop is not written into a WAV") && w.sees("samples behind the end are not written"));
+    // The badge of the sound has the same text, further up.
+    let format = |w: &mut Window, name: &str| {
+        let pos = w.texts.iter().filter(|(t, _)| t == name).map(|t| t.1.center()).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        w.click(pos);
+    };
+    format(&mut w, "WAV");
+    w.frame(vec![]);
+    assert!(w.sees("bell_edited.wav") && !w.sees("bell_L.vag") && !w.sees("Name in the file"));
+    assert!(w.sees("The loop is not written into a WAV") && !w.sees("samples behind the end are not written"));
+    w.press("Export");
+    assert!(dir.path().join("bell_edited.wav").exists());
+    format(&mut w, "VAG");
+    w.frame(vec![]);
+    assert!(w.sees("bell_L.vag") && w.sees("bell_R.vag"));
+}
+
+#[test]
+fn a_wav_has_no_warning_about_quality() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    let seen = |w: &mut Window, format| {
+        w.app.model.set_format(format);
+        w.frame(vec![]);
+        w.frame(vec![]);
+        (w.sees("almost no quality is lost"), w.sees("compressed a second time"))
+    };
+    w.app.model.selection = 0..28;
+    w.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(seen(&mut w, Format::Wav), (false, false));
+    assert_eq!(seen(&mut w, Format::Vag), (true, false));
+    w.app.model.set_whole_blocks(false);
+    w.app.model.selection = 0..5;
+    assert!(w.app.model.copy());
+    w.app.model.selection = 100..100;
+    w.app.model.paste();
+    // The status says the same for both, also when the format is chosen afterwards.
+    for (format, warned) in [(Format::Vag, true), (Format::Wav, false), (Format::Vag, true)] {
+        assert_eq!(seen(&mut w, format), (false, warned));
+        assert_eq!(w.app.model.status.1, "Pasted 5 samples");
+    }
+}
+
+#[test]
+fn the_effects_say_what_they_change_and_how_loud_it_gets() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.wav");
+    fs::write(&path, write_wav(&[16_384, -8192, 0, 5].repeat(1000), 1, 22_050).unwrap()).unwrap();
+    let mut w = Window::open(&path);
+    assert!(w.sees("On the whole sound") && w.sees("Loudest now -6.0 dB, with this volume -6.0 dB"));
+    w.type_over("0.0 dB", "12");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.sees("with this volume +6.0 dB: too loud"));
+    // Grey: nothing happens.
+    w.press("Change volume");
+    assert_eq!(w.app.model.undo_name(), None);
+    w.press("Loudest without clipping");
+    assert_eq!((w.app.model.volume, w.app.model.undo_name()), (6.0, None), "only the value");
+    w.press("Change volume");
+    assert_eq!((w.app.model.undo_name(), w.sees("too loud")), (Some("Volume"), true), "the same again would be too much");
+    w.press("Allow clipping");
+    w.press("Change volume");
+    assert!(w.app.model.status.1.contains("cut off"), "{}", w.app.model.status.1);
+    w.app.model.selection = 0..1008;
+    w.frame(vec![]);
+    assert!(w.sees("On 1008 selected samples"));
+    w.press("Mute");
+    w.frame(vec![]);
+    assert!(w.texts.iter().any(|(text, _)| text == "Silence"), "not only a hint");
+    let volume = w.app.model.volume;
+    w.press("Loudest without clipping");
+    assert_eq!(w.app.model.volume, volume, "off for silence");
+    assert!(w.app.model.sound.as_ref().unwrap().channels[0][..1008].iter().all(|&s| s == 0));
+}
+
+#[test]
+fn an_effect_on_a_vag_warns_until_it_is_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    let text = "An effect has changed samples of this VAG";
+    w.press("Fade in");
+    w.frame(vec![]);
+    assert!(w.sees(text));
+    w.app.model.set_format(Format::Wav);
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(!w.sees(text), "a WAV is not encoded");
+    w.app.model.set_format(Format::Vag);
+    w.key(Key::Z, Modifiers::COMMAND);
+    w.frame(vec![]);
+    assert!(!w.sees(text) && w.app.model.is_vag());
+}
+
+#[test]
+fn silence_in_a_vag_is_not_compressed_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    w.app.model.selection = 280..560;
+    w.frame(vec![]);
+    w.press("Mute");
+    w.frame(vec![]);
+    assert!(w.sees("almost no quality is lost") && !w.sees("compressed a second time"));
+    // Only what is beside the silence.
+    w.app.model.selection = 252..588;
+    w.frame(vec![]);
+    w.press("Invert");
+    w.frame(vec![]);
+    assert!(w.sees("compressed a second time"));
+    w.press("Mute");
+    w.frame(vec![]);
+    assert!(!w.sees("compressed a second time"));
+}
+
+#[test]
+fn moved_blocks_are_named_before_an_effect() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    w.app.model.set_whole_blocks(false);
+    w.app.model.selection = 100..105;
+    w.key(Key::Delete, Modifiers::NONE);
+    w.app.model.selection = 1000..2000;
+    w.frame(vec![]);
+    w.press("Invert");
+    w.frame(vec![]);
+    assert!(w.app.model.is_treated());
+    assert!(w.sees("An edit has moved the sound off the blocks") && !w.sees("An effect has changed samples"));
+}
+
+#[test]
+fn a_muted_fade_is_not_compressed_twice() {
+    for fade in ["Fade in", "Fade out"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = vag_window(dir.path());
+        let text = "compressed a second time";
+        w.press(fade);
+        w.frame(vec![]);
+        assert!(w.sees(text));
+        w.press("Mute");
+        w.frame(vec![]);
+        assert!(!w.sees(text) && w.app.model.undo_name() == Some("Mute"), "{fade}");
+        w.key(Key::Z, Modifiers::COMMAND);
+        w.frame(vec![]);
+        assert!(w.sees(text), "{fade}: undone");
+        w.key(Key::Y, Modifiers::COMMAND);
+        w.frame(vec![]);
+        assert!(!w.sees(text), "{fade}: done again");
+    }
 }

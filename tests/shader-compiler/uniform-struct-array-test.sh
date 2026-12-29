@@ -101,6 +101,19 @@ for name, src, want in [
     ('sampler_member_struct', 'struct S { sampler2D tex : TEXUNIT3; };' + NL + 'uniform S s;' + NL +
      'float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(s.tex, uv); }',
      ([('s.tex', 0x803, 'TEXUNIT3', 1)], [3])),
+] + [
+    # A bracket names the unit too, C[3] as well (measured).
+    ('sampler_member_%s_%d' % (word, i), 'struct S { sampler2D tex : %s; };' % name + NL + body,
+     ([('s[0].tex', 0x803, name, 0), ('s[1].tex', 0x803, name, 1)] if i == 1 else [('s.tex', 0x803, name, 1)], [3]))
+    for word, name in (('unit', 'TEXUNIT[3]'), ('constant', 'C[3]'))
+    for i, body in enumerate((
+        'uniform S s;' + NL + 'float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(s.tex, uv); }',
+        'uniform S s[2];' + NL + 'float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(s[1].tex, uv); }',
+        'float4 main(float2 uv : TEXCOORD0, uniform S s) : COLOR { return tex2D(s.tex, uv); }'))
+] + [
+    ('sampler_parameter_bracket', 'struct S { sampler2D tex; };' + NL +
+     'float4 main(float2 uv : TEXCOORD0, uniform S s : TEXUNIT[3]) : COLOR { return tex2D(s.tex, uv); }',
+     ([('s.tex', 0x803, 'TEXUNIT[3]', 1)], [3])),
 ]:
     p, o = compile_one(name, src, 'sce_fp_rsx')
     if p.returncode != 0 or not o.exists():

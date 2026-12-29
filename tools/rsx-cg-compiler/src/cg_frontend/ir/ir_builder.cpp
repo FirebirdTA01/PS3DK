@@ -3,6 +3,7 @@
 #include "ir_builder.h"
 #include "../frontend/ast_walk.h"
 #include "../frontend/typed_texture_table.h"
+#include "../../fp_sampler_bindings.h"
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -98,21 +99,57 @@ std::optional<float> angleConversionScale(const std::string& name)
     return std::nullopt;
 }
 
-// A sampler member of a file-scope uniform struct keeps its binding
-// (`struct S { sampler2D tex : TEXUNIT3; }; uniform S s[2];`): measured, the
-// established compiler records "s[k].tex" with semantic TEXUNIT3 on unit 3, read or not.
-// The member globals used to carry no semantic and sampled unit 0.
-void carrySamplerFieldBinding(IRGlobal& member, const StructField& field)
+// The binding of one member of a file-scope uniform struct (measured).  Its own
+// semantic wins.  Else it takes the one of the struct: `uniform S p : C5` gives
+// the members c5, c6, ..., one register per matrix row and array element, and
+// each records C5.  A sampler takes the unit at the current position and does
+// not move it; a member with its own semantic does not move it either.  A plain
+// C, or any other name, is only recorded.  Returns false for a TEXUNIT on a
+// number, which the established compiler refuses.
+template<class Semantic>
+bool bindUniformMember(IRGlobal& member, const StructField& field, const Semantic& outer, int& position)
 {
-    if (!field.type || !field.type->isSampler() || field.semantic.isEmpty()) return;
-    member.semanticName = field.semantic.name;
-    member.rawSemanticName = field.semantic.rawName;
-    member.semanticIndex = field.semantic.index;
-    if (field.semantic.hasExplicitRegister())
+    const auto take = [&](const Semantic& semantic) {
+        member.semanticName = semantic.name;
+        member.rawSemanticName = semantic.rawName;
+        member.bracketText = semantic.bracket;
+        member.semanticIndex = semantic.index;
+        if (semantic.hasExplicitRegister())
+        {
+            member.explicitRegisterBank = semantic.explicitRegisterBank;
+            member.explicitRegisterIndex = semantic.explicitRegisterIndex;
+        }
+    };
+    const bool sampler = field.type &&
+        (field.type->isSampler() || (field.type->elementType && field.type->elementType->isSampler()));
+    if (!field.semantic.isEmpty()) { take(field.semantic); return true; }
+    if (outer.isEmpty()) return true;
+
+    take(outer);
+    const char bank = member.explicitRegisterBank;
+    if (bank == 'C' || bank == 'S')
     {
-        member.explicitRegisterBank = field.semantic.explicitRegisterBank;
-        member.explicitRegisterIndex = field.semantic.explicitRegisterIndex;
+        // As a name, so that every member records the number that was written.
+        member.semanticName = bank == 'C' ? "C" : "TEXUNIT";
+        member.semanticIndex = member.explicitRegisterIndex;
+        member.rawSemanticName = member.semanticName + std::to_string(member.semanticIndex);
+        member.bracketText.clear();
+        member.explicitRegisterBank = IRGlobal{}.explicitRegisterBank;
+        member.explicitRegisterIndex = IRGlobal{}.explicitRegisterIndex;
     }
+    std::string name = member.semanticName;
+    for (char& letter : name) letter = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+    if (name == "TEXUNIT") return sampler;
+    if (name != "C") return true;
+    const std::string& written = member.rawSemanticName;
+    const bool numbered = !member.bracketText.empty() ||
+        (!written.empty() && std::isdigit(static_cast<unsigned char>(written.back())));
+    if (numbered) member.semanticIndex += position;
+    else if (!sampler) member.semanticName.clear();
+    if (!sampler)
+        position += (member.type.isMatrix() ? member.type.matrixRows : 1) *
+                    (member.type.isArray() ? member.type.arraySize : 1);
+    return true;
 }
 
 // Broadcast a one-element vector to n copies of that element.  Written as
@@ -1520,6 +1557,7 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
             {
                 global.semanticName = varDecl->semantic.name;
                 global.rawSemanticName = varDecl->semantic.rawName;
+                global.bracketText = varDecl->semantic.bracket;
                 global.semanticIndex = varDecl->semantic.index;
             }
 
@@ -1651,6 +1689,7 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                     // ("u.in1.a"), the way the established compiler lists it; before
                     // this the inner struct became one struct-typed global no
                     // read could use, and the program was refused.
+                    int position = 0;  // of a C<n> on the struct
                     const auto flatten = [&](const auto& self, const std::vector<StructField>& members,
                                              const std::string& prefix, const ExprNode* value) -> void {
                         const auto defaults = memberDefaults(value, members, prefix);
@@ -1674,7 +1713,9 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                             memberGlobal.type = fieldIRType;
                             memberGlobal.valueId = module_->allocateGlobalId();
                             memberGlobal.storage = StorageQualifier::Uniform;
-                            carrySamplerFieldBinding(memberGlobal, field);
+                            if (!bindUniformMember(memberGlobal, field, varDecl->semantic, position))
+                                error(varDecl->loc, "TEXUNIT on the uniform struct '" + varDecl->name +
+                                      "' would bind '" + qualifiedName + "', which is not a sampler");
                             setUniformDefault(memberGlobal, field.type.get(), defaults[i]);
                             module_->addGlobal(memberGlobal);
                             nameToValue_[qualifiedName] = memberGlobal.valueId;
@@ -1695,6 +1736,7 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                 if (const std::vector<StructField>* fields = getStructFields(varDecl->type->elementType.get()))
                 {
                     uint32_t element = 0, leaf = 0;
+                    int position = 0;  // of a C<n> on the struct
                     const auto flatten = [&](const auto& self, const std::vector<StructField>& members,
                                              const std::string& prefix, const ExprNode* value) -> void {
                         const auto defaults = memberDefaults(value, members, prefix);
@@ -1713,7 +1755,9 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
                             memberGlobal.type = getIRType(field.type.get());
                             memberGlobal.valueId = module_->allocateGlobalId();
                             memberGlobal.storage = StorageQualifier::Uniform;
-                            carrySamplerFieldBinding(memberGlobal, field);
+                            if (!bindUniformMember(memberGlobal, field, varDecl->semantic, position))
+                                error(varDecl->loc, "TEXUNIT on the uniform struct '" + varDecl->name +
+                                      "' would bind '" + qualifiedName + "', which is not a sampler");
                             setUniformDefault(memberGlobal, field.type.get(), defaults[i]);
                             memberGlobal.uniformStructMember = IRUniformStructMemberOrigin{
                                 global.valueId, element, leaf++,
@@ -1805,7 +1849,8 @@ bool IRBuilder::isDefaultedFragmentOutput(const ParamDecl* param) const
     return false;
 }
 
-// The semantics of the entry's plain outputs, as the established compiler
+// The semantics of the entry's plain outputs and of the members of its struct
+// outputs, as the established compiler
 // checks them, whether or not the program writes them (measured).  An `inout`
 // needs one that is an input and an output of the stage.
 void IRBuilder::checkEntryOutputSemantics(const FunctionDecl* decl)
@@ -1817,8 +1862,15 @@ void IRBuilder::checkEntryOutputSemantics(const FunctionDecl* decl)
         return s;
     };
     std::set<std::pair<std::string, int>> bound;
-    const auto occupy = [&](const Semantic& s, TypeNode* type, const SourceLocation& loc) {
-        if (s.isEmpty() || !type || getStructFields(type)) return;
+    std::function<void(const Semantic&, TypeNode*, const SourceLocation&)> occupy =
+        [&](const Semantic& s, TypeNode* type, const SourceLocation& loc) {
+        if (!type) return;
+        if (const auto* fields = getStructFields(type))
+        {
+            for (const auto& field : *fields) occupy(field.semantic, field.type.get(), loc);
+            return;
+        }
+        if (s.isEmpty()) return;
         const IRTypeInfo t = getIRType(type);
         if (t.isArray() || t.isMatrix()) return;
         std::string name = upper(s.name);
@@ -2023,7 +2075,14 @@ void IRBuilder::bindImplicitOutputs(FunctionDecl* decl)
                 {
                     const std::string path = prefix + field.name;
                     if (!field.semantic.isEmpty()) continue;
-                    if (const auto* inner = getStructFields(field.type.get())) members(*inner, path + ".");
+                    if (getStructFields(field.type.get()))
+                    {
+                        // The copy of the outer struct still shares its inner
+                        // types: `out S a, out S b` had one slot for a.n.t and b.n.t.
+                        auto own = std::make_shared<TypeNode>(*field.type);
+                        const_cast<StructField&>(field).type = own;
+                        members(*getStructFields(own.get()), path + ".");
+                    }
                     else if (isWritten(param.get(), path))
                     {
                         // Each declaration owns its copy of the struct's fields,
@@ -2118,6 +2177,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 output.storage = StorageQualifier::Out;
                 output.semanticName = field.semantic.name;
                 output.rawSemanticName = field.semantic.rawName;
+                output.bracketText = field.semantic.bracket;
                 output.semanticIndex = field.semantic.index;
                 if (output.type.isArray() && !output.type.isMatrix())
                 {
@@ -2210,6 +2270,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 member.semanticIndex = param->semantic.index;
             }
             member.rawSemanticName = raw;
+            member.bracketText = param->semantic.bracket;
         };
         // A UNIFORM STRUCT ENTRY PARAMETER is a set of uniforms, one per
         // member, named `param.member` and sharing the parameter's paramno
@@ -2291,6 +2352,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                         {
                             member.semanticName = field.semantic.name;
                             member.rawSemanticName = field.semantic.rawName;
+                            member.bracketText = field.semantic.bracket;
                             member.semanticIndex = field.semantic.index;
                             if (field.semantic.hasExplicitRegister())
                             {
@@ -2357,6 +2419,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                     {
                         member.semanticName = field.semantic.name;
                         member.rawSemanticName = field.semantic.rawName;
+                        member.bracketText = field.semantic.bracket;
                         member.semanticIndex = field.semantic.index;
                         if (field.semantic.hasExplicitRegister())
                         {
@@ -2383,15 +2446,16 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             param->type->baseType == BaseType::Struct && !param->type->isArray())
         {
             // `: TEXUNITn` on a struct (semantic analysis admits only that):
-            // record text for every member; the samplers bound above.
-            irParam.structRecordSemantic = param->semantic.rawName.empty()
-                ? param->semantic.name + std::to_string(param->semantic.index)
-                : param->semantic.rawName;
+            // record text for every member; the samplers bound above.  The
+            // text is the written spelling: capitals, bracket as a number.
+            irParam.structRecordSemantic = rsx_cg::writtenSemanticText(
+                param->semantic.rawName, param->semantic.name, param->semantic.bracket);
         }
         else if (!param->semantic.isEmpty())
         {
             irParam.semanticName    = param->semantic.name;
             irParam.rawSemanticName = param->semantic.rawName;
+            irParam.bracketText     = param->semantic.bracket;
             irParam.semanticIndex   = param->semantic.index;
             irParam.inferredSemantic = param->semantic.inferred;
         }
@@ -2574,6 +2638,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                     IRInputMember m;
                     m.semanticName     = field.semantic.name;
                     m.rawSemanticName  = field.semantic.rawName;
+                    m.bracketText      = field.semantic.bracket;
                     m.semanticIndex    = field.semantic.index;
                     m.inferredSemantic = field.semantic.inferred || field.semantic.isEmpty();
                     if (!type.isArray())
@@ -2791,6 +2856,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 auto load = std::make_unique<IRInstruction>(IROp::LoadAttribute, value, elementType);
                 load->semanticName = semantic;
                 load->rawSemanticName = sem.rawName;
+                load->bracketText = sem.bracket;
                 load->inferredSemantic = sem.inferred;
                 load->semanticIndex = base + (repeated ? 0 : i);
                 load->structParamName = root;
@@ -2909,6 +2975,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 inst->addOperand(merged);
                 inst->semanticName    = sem.name;
                 inst->rawSemanticName = sem.rawName;
+                inst->bracketText     = sem.bracket;
                 inst->semanticIndex   = sem.index;
                 currentBlock_->addInstruction(std::move(inst));
                 emitReturn(merged);
@@ -3022,6 +3089,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 store->addOperand(bound->second);
                 store->semanticName = sem;
                 store->rawSemanticName = defaultedOut ? std::string("COLOR") : param->semantic.rawName;
+                store->bracketText = defaultedOut ? std::string() : param->semantic.bracket;
                 store->semanticIndex = semIndex;
                 store->inferredSemantic = param->semantic.inferred;
                 currentBlock_->addInstruction(std::move(store));
@@ -6806,6 +6874,7 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
             inst->addOperand(retValue);
             inst->semanticName    = sem.name;
             inst->rawSemanticName = sem.rawName;
+            inst->bracketText     = sem.bracket;
             inst->semanticIndex   = sem.index;
             currentBlock_->addInstruction(std::move(inst));
         }
@@ -6987,6 +7056,7 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                             output->addOperand(elements[i]);
                             output->semanticName = field.semantic.name;
                             output->rawSemanticName = field.semantic.rawName;
+                            output->bracketText = field.semantic.bracket;
                             output->inferredSemantic = field.semantic.inferred;
                             output->semanticIndex = field.semantic.index + static_cast<int>(i);
                             output->fieldName = fieldPath + "[" + std::to_string(i) + "]";
@@ -7073,6 +7143,7 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                     inst->addOperand(fieldValue);
                     inst->semanticName    = sem.name;
                     inst->rawSemanticName = sem.rawName;
+                    inst->bracketText     = sem.bracket;
                     inst->inferredSemantic = sem.inferred;
                     inst->semanticIndex   = sem.index;
                     inst->fieldName       = fieldPath;
@@ -12291,6 +12362,7 @@ bool IRBuilder::emitInputMemberLoad(const ParamDecl* param, const std::string& m
         auto inst = std::make_unique<IRInstruction>(IROp::LoadAttribute, valueId, fieldType);
         inst->semanticName     = field.semantic.name;
         inst->rawSemanticName  = field.semantic.rawName;
+        inst->bracketText      = field.semantic.bracket;
         inst->inferredSemantic = field.semantic.inferred;
         inst->semanticIndex    = field.semantic.isEmpty()
             ? static_cast<int>(fieldIdx)
@@ -13484,6 +13556,7 @@ void IRBuilder::emitEntryStructOutputs(ExprNode* target)
         store->addOperand(value->second);
         store->semanticName = field->semantic.name;
         store->rawSemanticName = field->semantic.rawName;
+        store->bracketText = field->semantic.bracket;
         store->inferredSemantic = field->semantic.inferred;
         store->semanticIndex = field->semantic.index;
         store->fieldName = fieldPath;
@@ -13747,6 +13820,7 @@ void IRBuilder::storeOutStructs(const SourceLocation& loc)
                 output->addOperand(value->second);
                 output->semanticName = field.semantic.name;
                 output->rawSemanticName = field.semantic.rawName;
+                output->bracketText = field.semantic.bracket;
                 output->inferredSemantic = field.semantic.inferred;
                 output->semanticIndex = field.semantic.index;
                 output->fieldName = name;
@@ -15690,6 +15764,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
                 inst->addOperand(value);
                 inst->semanticName    = defaultedOut ? "COLOR" : param->semantic.name;
                 inst->rawSemanticName = defaultedOut ? "COLOR" : param->semantic.rawName;
+                inst->bracketText     = defaultedOut ? "" : param->semantic.bracket;
                 inst->semanticIndex   = defaultedOut ? 0 : param->semantic.index;
                 inst->inferredSemantic = param->semantic.inferred;
                 currentBlock_->addInstruction(std::move(inst));
@@ -15933,6 +16008,8 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
                         defaultedOut ? std::string("COLOR") : param->semantic.name;
                     const std::string outSemRaw =
                         defaultedOut ? std::string("COLOR") : param->semantic.rawName;
+                    const std::string outSemBracket =
+                        defaultedOut ? std::string() : param->semantic.bracket;
                     const int outSemIndex =
                         defaultedOut ? 0 : param->semantic.index;
                     if ((param->storage == StorageQualifier::Out ||
@@ -15972,6 +16049,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
                         inst->addOperand(currentVec);
                         inst->semanticName    = outSemName;
                         inst->rawSemanticName = outSemRaw;
+                        inst->bracketText     = outSemBracket;
                         inst->semanticIndex   = outSemIndex;
                         inst->inferredSemantic = param->semantic.inferred;
                         currentBlock_->addInstruction(std::move(inst));
@@ -18442,6 +18520,7 @@ void IRBuilder::emitStructOutputs(ExprNode* structExpr, const std::vector<Struct
             inst->addOperand(fieldValue);
             inst->semanticName    = field.semantic.name;
             inst->rawSemanticName = field.semantic.rawName;
+            inst->bracketText     = field.semantic.bracket;
             inst->inferredSemantic = field.semantic.inferred;
             inst->semanticIndex   = field.semantic.index;
             inst->fieldName       = field.name;
