@@ -235,12 +235,18 @@ def main():
             del os.environ['RSX_FP_ZERO_LOADS']
         else:
             os.environ['RSX_FP_ZERO_LOADS'] = kept
-    if small.registers(on) > small.registers(off):
-        bad.append('test_02_add.fcg, loads of 0 kept: %d registers, %d without the step'
-                   % (small.registers(on), small.registers(off)))
-    # The case is there: a joined form that is shorter was built and taken.
-    if not any(', taken:' in line for line in report):
-        bad.append('test_02_add.fcg, loads of 0 kept: no joined form was taken, the case is gone: %s' % report[:1])
+    # The trade is there: the joined form that was taken on the way is shorter
+    # than the program with the moves alone and needs more registers.  It is
+    # not written out: the program is the one without the step, byte for byte.
+    trials = [re.fullmatch(r'join-lanes: distance \d+, taken: (\d+) instructions in (\d+) registers, without \d+ in \d+', line)
+              for line in report]
+    trials = [tuple(map(int, m.groups())) for m in trials if m]
+    if not any(n < length(off) and r > small.registers(off) for n, r in trials):
+        bad.append('test_02_add.fcg, loads of 0 kept: no joined form that is shorter and needs more registers than '
+                   '%d in %d was taken, the case is gone: %s' % (length(off), small.registers(off), report[:1]))
+    if on != off:
+        bad.append('test_02_add.fcg, loads of 0 kept: %d instructions in %d registers, %d in %d without the step: '
+                   'not the same program' % (length(on), small.registers(on), length(off), small.registers(off)))
     print('test_02_add.fcg, loads of 0 kept: %d instructions in %d registers, without the step %d in %d'
           % (length(on), small.registers(on), length(off), small.registers(off)))
     for line in bad:
