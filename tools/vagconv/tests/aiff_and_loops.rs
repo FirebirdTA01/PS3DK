@@ -944,6 +944,54 @@ fn wav_smpl_respects_riff_bounds_and_short_4_to_7_byte_smpl_tag() {
             p.stored_loop
         );
     }
+
+    // (6) Only 1..=3 bytes of an smpl tag inside RIFF: ignored on BOTH sides (not a full 4-byte tag).
+    for tag_len in 1..=3usize {
+        // Behind data, cut at EOF and cut at riff_end with extra bytes after RIFF.
+        let mut behind_eof = plain.clone();
+        behind_eof.extend_from_slice(&smpl[..tag_len]);
+        let declared = (behind_eof.len() - 8) as u32;
+        behind_eof[4..8].copy_from_slice(&declared.to_le_bytes());
+        let p = parse_wav_sound(&behind_eof).unwrap();
+        assert_eq!(p.samples, samples, "behind EOF tag_len={tag_len}");
+        assert_eq!(p.stored_loop, None, "behind EOF tag_len={tag_len}");
+
+        let mut behind_riff = behind_eof.clone();
+        behind_riff.extend_from_slice(&smpl[tag_len..]);
+        let p = parse_wav_sound(&behind_riff).unwrap();
+        assert_eq!(p.samples, samples, "behind RIFF tag_len={tag_len}");
+        assert_eq!(p.stored_loop, None, "behind RIFF tag_len={tag_len}");
+
+        // Before data, riff_end cuts inside the 4-byte "smpl" tag (1..=3 bytes inside RIFF).
+        let mut before_riff = wav_from_chunks(&[
+            wav_fmt_chunk(1, 44100),
+            smpl.clone(),
+            wav_data_chunk(&samples),
+        ]);
+        let cut_riff_size = (4 + wav_fmt_chunk(1, 44100).len() + tag_len) as u32;
+        before_riff[4..8].copy_from_slice(&cut_riff_size.to_le_bytes());
+        let p = parse_wav_sound(&before_riff).unwrap();
+        assert_eq!(p.samples, samples, "before RIFF tag_len={tag_len}");
+        assert_eq!(p.stored_loop, None, "before RIFF tag_len={tag_len}");
+    }
+
+    // (7) Before data, 4..=7 bytes of smpl inside RIFF: all four tag bytes are inside, so truncated smpl.
+    for tag_len in 4..=7usize {
+        let mut before_riff = wav_from_chunks(&[
+            wav_fmt_chunk(1, 44100),
+            smpl.clone(),
+            wav_data_chunk(&samples),
+        ]);
+        let cut_riff_size = (4 + wav_fmt_chunk(1, 44100).len() + tag_len) as u32;
+        before_riff[4..8].copy_from_slice(&cut_riff_size.to_le_bytes());
+        let p = parse_wav_sound(&before_riff).unwrap();
+        assert_eq!(p.samples, samples, "before RIFF tag_len={tag_len}");
+        assert!(
+            matches!(p.stored_loop, Some(StoredLoop::Unsupported(ref m)) if m.contains("truncated smpl")),
+            "before RIFF tag_len={tag_len}: {:?}",
+            p.stored_loop
+        );
+    }
 }
 
 #[test]

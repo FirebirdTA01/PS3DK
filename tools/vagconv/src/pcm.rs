@@ -185,8 +185,9 @@ pub fn parse_wav_sound(data: &[u8]) -> Result<PcmSound, VagError> {
                 };
             }
             b"smpl" => {
-                // RIFF boundary applies to pre-data smpl too, without cutting off PCM.
-                if pos < riff_end {
+                // RIFF boundary applies to pre-data smpl too, without cutting off PCM:
+                // an smpl tag counts only when all four tag bytes lie inside the RIFF.
+                if pos + 4 <= riff_end {
                     if pos + 8 > riff_end || body_end.is_none_or(|e| e > riff_end) {
                         smpl_err = Some("truncated smpl chunk".into());
                     } else if smpl_body.is_some() || smpl_err.is_some() {
@@ -196,7 +197,7 @@ pub fn parse_wav_sound(data: &[u8]) -> Result<PcmSound, VagError> {
                     }
                 }
                 let Some(end) = body_end.filter(|&e| e <= data.len()) else {
-                    if pos >= riff_end {
+                    if pos + 4 > riff_end {
                         return Err(VagError::Truncated);
                     }
                     break;
