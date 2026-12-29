@@ -874,7 +874,7 @@ fn mistyped_commands_are_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(unix)] // Unix resolves x/new/.. only after mkdir (Windows collapses .. lexically before mkdir)
 #[test]
 fn extract_rechecks_existing_file_after_mkdir() {
     let dir = temp_dir("extract-recheck-file");
@@ -892,7 +892,7 @@ fn extract_rechecks_existing_file_after_mkdir() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(unix)] // uses POSIX symlinks and Unix post-mkdir x/new/.. resolution
 #[test]
 fn extract_rechecks_symlink_after_mkdir_with_force() {
     let dir = temp_dir("extract-recheck-symlink");
@@ -912,7 +912,7 @@ fn extract_rechecks_symlink_after_mkdir_with_force() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(unix)] // uses POSIX mkfifo named pipes
 #[test]
 fn extract_from_fifo_with_force_does_not_hang() {
     use std::process::Stdio;
@@ -936,7 +936,7 @@ fn extract_from_fifo_with_force_does_not_hang() {
         std::fs::write(&fifo_writer, &pamf_writer).expect("write to fifo failed");
     });
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pamftool"))
+    let mut child = Command::new(program::pamftool())
         .current_dir(&dir)
         .args(["extract", "--force", "in.pam", "x"])
         .stdout(Stdio::piped())
