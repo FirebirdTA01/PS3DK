@@ -1041,3 +1041,96 @@ fn mistyped_commands_are_refused() {
     assert!(!dir.join("o.pam").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn extract_rechecks_existing_file_after_mkdir() {
+    let dir = temp_dir("extract-recheck-file");
+    let video = Video::default().stream(&pictures(1, 5, false, |_| 100));
+    let pcm = lpcm(4);
+    let pamf = create_pamf(&video, Some(&pcm), &CreateOptions::default()).unwrap();
+    std::fs::write(dir.join("in.pam"), &pamf).unwrap();
+    std::fs::create_dir(dir.join("x")).unwrap();
+    std::fs::write(dir.join("x/stream-1.pcm"), "old").unwrap();
+
+    let (code, _, err) = tool(&dir, &["extract", "in.pam", "x/new/.."]);
+    assert!(code == 1 && err.contains("stream-1.pcm"), "code={code} err={err:?}");
+    assert_eq!(std::fs::read(dir.join("x/stream-1.pcm")).unwrap(), b"old");
+    assert!(!dir.join("x/stream-0.h264").exists(), "stream-0.h264 must not be created");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn extract_rechecks_symlink_after_mkdir_with_force() {
+    let dir = temp_dir("extract-recheck-symlink");
+    let video = Video::default().stream(&pictures(1, 5, false, |_| 100));
+    let pcm = lpcm(4);
+    let pamf = create_pamf(&video, Some(&pcm), &CreateOptions::default()).unwrap();
+    std::fs::write(dir.join("in.pam"), &pamf).unwrap();
+    std::fs::create_dir(dir.join("x")).unwrap();
+    std::fs::write(dir.join("target.pcm"), "old").unwrap();
+    std::os::unix::fs::symlink(dir.join("target.pcm"), dir.join("x/stream-1.pcm")).unwrap();
+
+    let (code, _, err) = tool(&dir, &["extract", "--force", "in.pam", "x/new/.."]);
+    assert!(code == 1 && err.contains("not a regular file"), "code={code} err={err:?}");
+    assert!(std::fs::symlink_metadata(dir.join("x/stream-1.pcm")).unwrap().is_symlink());
+    assert_eq!(std::fs::read(dir.join("target.pcm")).unwrap(), b"old");
+    assert!(!dir.join("x/stream-0.h264").exists(), "stream-0.h264 must not be created");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn extract_from_fifo_with_force_does_not_hang() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let dir = temp_dir("extract-fifo");
+    let video = Video::default().stream(&pictures(1, 5, false, |_| 100));
+    let pcm = lpcm(4);
+    let pamf = create_pamf(&video, Some(&pcm), &CreateOptions::default()).unwrap();
+    let fifo = dir.join("in.pam");
+    let mkfifo = Command::new("mkfifo").arg(&fifo).status().expect("failed to run mkfifo");
+    assert!(mkfifo.success(), "mkfifo failed: {mkfifo}");
+
+    std::fs::create_dir(dir.join("x")).unwrap();
+    std::fs::write(dir.join("x/stream-0.h264"), "old").unwrap();
+    std::fs::write(dir.join("x/stream-1.pcm"), "old").unwrap();
+
+    let fifo_writer = fifo.clone();
+    let pamf_writer = pamf.clone();
+    let writer = std::thread::spawn(move || {
+        std::fs::write(&fifo_writer, &pamf_writer).expect("write to fifo failed");
+    });
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pamftool"))
+        .current_dir(&dir)
+        .args(["extract", "--force", "in.pam", "x"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn pamftool");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&dir);
+            panic!("pamftool extract --force hung on FIFO input past 10s");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+
+    writer.join().unwrap();
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(status.code(), Some(0), "expected exit 0, got {:?}: {err}", status.code());
+    assert_eq!(std::fs::read(dir.join("x/stream-0.h264")).unwrap(), video);
+    assert_eq!(std::fs::read(dir.join("x/stream-1.pcm")).unwrap(), pcm);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -252,6 +252,14 @@ fn check_sources<'a>(outputs: impl IntoIterator<Item = &'a std::path::Path>, sou
             Ok(_) => {}
         }
         for source in sources {
+            let meta = match std::fs::metadata(source) {
+                Ok(m) => m,
+                Err(e) => return Err(fail(format!("cannot tell whether {} is {}: {e}", output.display(), source.display()))),
+            };
+            // Only a regular file can be the output; opening a pipe again could wait for ever.
+            if !meta.is_file() {
+                continue;
+            }
             match same_file::is_same_file(output, source) {
                 Ok(false) => {}
                 Ok(true) => return Err(fail(format!("{} is an input and the output: it is the same file as {}", output.display(), source.display()))),
@@ -365,9 +373,15 @@ fn extract_cmd(args: &[std::ffi::OsString]) -> ExitCode {
     }
     // Every pack checked out and every output path free: only now is the output
     // directory created, so a refused file leaves no empty directory behind.
-    // A path like "in/new/.." leads to "in" only now, so the outputs are compared here.
+    // A path like "in/new/.." leads to "in" only now, so every output path and
+    // its inputs are checked again here before anything is written.
     if let Err(e) = std::fs::create_dir_all(outdir) {
         return fail(format!("cannot create {}: {e}", outdir.display()));
+    }
+    for path in &out_paths {
+        if let Err(code) = check_output_path(path, force) {
+            return code;
+        }
     }
     if let Err(code) = check_sources(out_paths.iter().map(|p| p.as_path()), &[std::path::Path::new(&positional[0])]) {
         return code;

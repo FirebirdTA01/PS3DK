@@ -169,7 +169,9 @@ The version stamped into builds is generated from the most recent
 - **`pamftool mux --force` and `extract --force` no longer write over their own input.**  With the
   template or a stream as the output of `mux`, or an input in the output folder that has the name of a
   stream, the source was lost without a message.  All commands now refuse an output that is one of
-  their inputs, also when it is a hard link to it.
+  their inputs, also when it is a hard link to it.  `extract` also checks every output path again
+  after creating the output folder, and non-regular inputs such as named pipes are skipped when
+  comparing against existing outputs.
 
 - **`vagconv` no longer writes over its own input.**  `vagconv encode a.wav a.wav` replaced the sound
   with the VAG, also through a link and for one file of a stereo pair.  It is refused now, before
