@@ -974,6 +974,52 @@ fn an_existing_output_is_safe() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// create, mux and extract, with --force, by the same name and by a hard link.
+#[test]
+fn a_source_is_never_replaced() {
+    let dir = temp_dir("sources");
+    std::fs::write(dir.join("v.h264"), Video::default().stream(&pictures(1, 5, false, |_| 100))).unwrap();
+    std::fs::write(dir.join("a.pcm"), lpcm(4)).unwrap();
+    std::fs::write(dir.join("other.pcm"), vec![0; 4 * 960]).unwrap();
+    let good = |args: &[&str]| assert_eq!(tool(&dir, args).0, 0, "{args:?}");
+    good(&["create", "--video", "v.h264", "--lpcm", "a.pcm", "t.pam"]);
+    // Extracting this one would write a stream under its own name.
+    std::fs::create_dir(dir.join("x")).unwrap();
+    std::fs::copy(dir.join("t.pam"), dir.join("x/stream-1.pcm")).unwrap();
+    for (source, link) in [("t.pam", "t2.pam"), ("v.h264", "v2.pam"), ("a.pcm", "a2.pam"), ("x/stream-1.pcm", "in.pam")] {
+        std::fs::hard_link(dir.join(source), dir.join(link)).unwrap();
+    }
+    let all = ["t.pam", "v.h264", "a.pcm", "other.pcm", "x/stream-1.pcm"];
+    let read = || all.map(|name| std::fs::read(dir.join(name)).unwrap());
+    let before = read();
+    let mut cases = Vec::new();
+    for out in ["t.pam", "./t.pam", "t2.pam"] {
+        cases.push((vec!["mux", "--like", "t.pam", "--force", out, "v.h264", "other.pcm"], out, "t.pam"));
+    }
+    for (out, source) in [("v.h264", "v.h264"), ("v2.pam", "v.h264"), ("a.pcm", "a.pcm"), ("a2.pam", "a.pcm")] {
+        cases.push((vec!["mux", "--like", "t.pam", "--force", out, "v.h264", "a.pcm"], out, source));
+        cases.push((vec!["create", "--force", "--video", "v.h264", "--lpcm", "a.pcm", out], out, source));
+    }
+    for input in ["x/stream-1.pcm", "in.pam"] {
+        for folder in ["x", "x/new/.."] {
+            let _ = std::fs::remove_dir(dir.join("x/new"));
+            let (code, _, err) = tool(&dir, &["extract", "--force", input, folder]);
+            assert!(code == 1 && err.contains("stream-1.pcm is an input and the output") && err.contains(input), "{folder}: {err}");
+            // Nothing is written before all outputs are checked.
+            assert!(read() == before && !dir.join("x/stream-0.h264").exists());
+        }
+    }
+    for (args, out, source) in cases {
+        let (code, _, err) = tool(&dir, &args);
+        assert!(code == 1 && err.contains(&format!("{out} is an input and the output: it is the same file as {source}")), "{args:?}: {err}");
+        assert!(read() == before, "{args:?}");
+    }
+    // Any other file is replaced as before.
+    good(&["mux", "--like", "t.pam", "--force", "other.pcm", "v.h264", "a.pcm"]);
+    assert!(std::fs::read(dir.join("other.pcm")).unwrap() == before[0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn mistyped_commands_are_refused() {
     let dir = temp_dir("options");
@@ -993,5 +1039,98 @@ fn mistyped_commands_are_refused() {
         assert!(code == 1 && err.contains(want), "{args:?}: {err}");
     }
     assert!(!dir.join("o.pam").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn extract_rechecks_existing_file_after_mkdir() {
+    let dir = temp_dir("extract-recheck-file");
+    let video = Video::default().stream(&pictures(1, 5, false, |_| 100));
+    let pcm = lpcm(4);
+    let pamf = create_pamf(&video, Some(&pcm), &CreateOptions::default()).unwrap();
+    std::fs::write(dir.join("in.pam"), &pamf).unwrap();
+    std::fs::create_dir(dir.join("x")).unwrap();
+    std::fs::write(dir.join("x/stream-1.pcm"), "old").unwrap();
+
+    let (code, _, err) = tool(&dir, &["extract", "in.pam", "x/new/.."]);
+    assert!(code == 1 && err.contains("stream-1.pcm"), "code={code} err={err:?}");
+    assert_eq!(std::fs::read(dir.join("x/stream-1.pcm")).unwrap(), b"old");
+    assert!(!dir.join("x/stream-0.h264").exists(), "stream-0.h264 must not be created");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn extract_rechecks_symlink_after_mkdir_with_force() {
+    let dir = temp_dir("extract-recheck-symlink");
+    let video = Video::default().stream(&pictures(1, 5, false, |_| 100));
+    let pcm = lpcm(4);
+    let pamf = create_pamf(&video, Some(&pcm), &CreateOptions::default()).unwrap();
+    std::fs::write(dir.join("in.pam"), &pamf).unwrap();
+    std::fs::create_dir(dir.join("x")).unwrap();
+    std::fs::write(dir.join("target.pcm"), "old").unwrap();
+    std::os::unix::fs::symlink(dir.join("target.pcm"), dir.join("x/stream-1.pcm")).unwrap();
+
+    let (code, _, err) = tool(&dir, &["extract", "--force", "in.pam", "x/new/.."]);
+    assert!(code == 1 && err.contains("not a regular file"), "code={code} err={err:?}");
+    assert!(std::fs::symlink_metadata(dir.join("x/stream-1.pcm")).unwrap().is_symlink());
+    assert_eq!(std::fs::read(dir.join("target.pcm")).unwrap(), b"old");
+    assert!(!dir.join("x/stream-0.h264").exists(), "stream-0.h264 must not be created");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn extract_from_fifo_with_force_does_not_hang() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let dir = temp_dir("extract-fifo");
+    let video = Video::default().stream(&pictures(1, 5, false, |_| 100));
+    let pcm = lpcm(4);
+    let pamf = create_pamf(&video, Some(&pcm), &CreateOptions::default()).unwrap();
+    let fifo = dir.join("in.pam");
+    let mkfifo = Command::new("mkfifo").arg(&fifo).status().expect("failed to run mkfifo");
+    assert!(mkfifo.success(), "mkfifo failed: {mkfifo}");
+
+    std::fs::create_dir(dir.join("x")).unwrap();
+    std::fs::write(dir.join("x/stream-0.h264"), "old").unwrap();
+    std::fs::write(dir.join("x/stream-1.pcm"), "old").unwrap();
+
+    let fifo_writer = fifo.clone();
+    let pamf_writer = pamf.clone();
+    let writer = std::thread::spawn(move || {
+        std::fs::write(&fifo_writer, &pamf_writer).expect("write to fifo failed");
+    });
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pamftool"))
+        .current_dir(&dir)
+        .args(["extract", "--force", "in.pam", "x"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn pamftool");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&dir);
+            panic!("pamftool extract --force hung on FIFO input past 10s");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+
+    writer.join().unwrap();
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(status.code(), Some(0), "expected exit 0, got {:?}: {err}", status.code());
+    assert_eq!(std::fs::read(dir.join("x/stream-0.h264")).unwrap(), video);
+    assert_eq!(std::fs::read(dir.join("x/stream-1.pcm")).unwrap(), pcm);
     let _ = std::fs::remove_dir_all(&dir);
 }

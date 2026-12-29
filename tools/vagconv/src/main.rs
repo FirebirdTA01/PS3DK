@@ -10,6 +10,8 @@
 //! Exit status: 0 success, 1 usage or I/O error, 4 format error (unsupported
 //! or malformed input).
 
+mod output;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use vagconv::{count_sound_samples, decode_vag, encode_vag, parse_wav, write_wav, VagError};
@@ -227,13 +229,13 @@ fn encode_cmd(args: &[String]) -> ExitCode {
 
     // A VAG file holds one channel.  A stereo WAV is written as two files.
     if channels == 2 && channels_out.len() == 2 {
+        if let Err(why) = output::check_file_name(&output) {
+            return fail(why);
+        }
         let l_path = stereo_path(&output, "L");
         let r_path = stereo_path(&output, "R");
-        if let Err(e) = std::fs::write(&l_path, &channels_out[0]) {
-            return fail(format!("cannot write {}: {e}", l_path.display()));
-        }
-        if let Err(e) = std::fs::write(&r_path, &channels_out[1]) {
-            return fail(format!("cannot write {}: {e}", r_path.display()));
+        if let Err(why) = output::write(&[(&l_path, &channels_out[0]), (&r_path, &channels_out[1])], &input) {
+            return fail(why);
         }
         eprintln!(
             "vagconv: wrote {} ({} bytes) and {} ({} bytes)",
@@ -243,8 +245,8 @@ fn encode_cmd(args: &[String]) -> ExitCode {
             channels_out[1].len()
         );
     } else {
-        if let Err(e) = std::fs::write(&output, &channels_out[0]) {
-            return fail(format!("cannot write {}: {e}", output.display()));
+        if let Err(why) = output::write(&[(&output, &channels_out[0])], &input) {
+            return fail(why);
         }
         eprintln!("vagconv: wrote {} ({} bytes)", output.display(), channels_out[0].len());
     }
@@ -322,8 +324,8 @@ fn decode_cmd(args: &[String]) -> ExitCode {
         Err(e) => return fail(format!("{e}")),
     };
 
-    if let Err(e) = std::fs::write(&output, &wav_data) {
-        return fail(format!("cannot write {}: {e}", output.display()));
+    if let Err(why) = output::write(&[(&output, &wav_data)], &input) {
+        return fail(why);
     }
 
     eprintln!(

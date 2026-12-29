@@ -53,6 +53,15 @@ two files: `OUT_L.vag` and `OUT_R.vag`, the left and right channels.  A mono
 WAV is written as the one file you name.  `decode` writes a mono WAV with the
 sample rate from the VAG header.
 
+## Output files
+
+An output that is the input is refused before anything is written, also through
+a link or a hard link (and for either channel of a stereo pair).  An output
+path that names a folder (such as `new/` or `new/.`) is refused as well.  An
+existing output file is replaced without a question, each file only when it is
+complete, so for a stereo pair the left file can already be new if the rename
+of the right one fails.
+
 ## What the VAG format stores
 
 - The file header is 48 bytes, all numbers big-endian: `0x00` "VAGp", `0x04`

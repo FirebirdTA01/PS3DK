@@ -17,4 +17,5 @@ path = "src/lib.rs"
 
 [dependencies]
 ps3dk-version.workspace = true
+same-file = "1.0"
 thiserror.workspace = true
