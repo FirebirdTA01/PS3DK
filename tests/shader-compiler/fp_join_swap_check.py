@@ -75,6 +75,9 @@ INPUTS = small.INPUTS + [
 
 def build(compiler, text, swap, move):
     env = dict(os.environ)
+    # The step that joins equal operations before the program is finished
+    # (fp_join_lanes_check.py) would join these pairs first.
+    env['RSX_FP_JOIN_LANES'] = '0'
     for name, value in (('RSX_FP_JOIN_SWAP', swap), ('RSX_FP_JOIN_MOVE', move)):
         env.pop(name, None)
         if value is not None:
