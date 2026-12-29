@@ -5,6 +5,8 @@
 //! but everything `create` reads is there.  The finished files are read by the
 //! small demultiplexer below, which shares no code with the tool.
 
+mod program;
+
 use pamftool::{create_pamf, CreateOptions, FrameRate};
 use std::process::Command;
 
@@ -919,7 +921,7 @@ fn temp_dir(test: &str) -> std::path::PathBuf {
 
 /// Run the tool in `dir`: exit status, standard output, standard error.
 fn tool(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_pamftool")).current_dir(dir).args(args).output().unwrap();
+    let out = Command::new(program::pamftool()).current_dir(dir).args(args).output().unwrap();
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     (out.status.code().unwrap(), text(&out.stdout), text(&out.stderr))
 }
@@ -1042,7 +1044,7 @@ fn mistyped_commands_are_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(unix)] // Unix resolves x/new/.. only after mkdir (Windows collapses .. lexically before mkdir)
 #[test]
 fn extract_rechecks_existing_file_after_mkdir() {
     let dir = temp_dir("extract-recheck-file");
@@ -1060,7 +1062,7 @@ fn extract_rechecks_existing_file_after_mkdir() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(unix)] // uses POSIX symlinks and Unix post-mkdir x/new/.. resolution
 #[test]
 fn extract_rechecks_symlink_after_mkdir_with_force() {
     let dir = temp_dir("extract-recheck-symlink");
@@ -1080,7 +1082,7 @@ fn extract_rechecks_symlink_after_mkdir_with_force() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(unix)] // uses POSIX mkfifo named pipes
 #[test]
 fn extract_from_fifo_with_force_does_not_hang() {
     use std::process::Stdio;
@@ -1104,7 +1106,7 @@ fn extract_from_fifo_with_force_does_not_hang() {
         std::fs::write(&fifo_writer, &pamf_writer).expect("write to fifo failed");
     });
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pamftool"))
+    let mut child = Command::new(program::pamftool())
         .current_dir(&dir)
         .args(["extract", "--force", "in.pam", "x"])
         .stdout(Stdio::piped())

@@ -12,7 +12,11 @@ fn temp_dir(test: &str) -> std::path::PathBuf {
 }
 
 fn vagconv() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_vagconv"))
+    let program: std::path::PathBuf = match std::env::var_os("PS3DK_TEST_PROGRAM_DIR").filter(|dir| !dir.is_empty()) {
+        Some(dir) => std::env::current_dir().unwrap().join(dir).join(format!("vagconv{}", std::env::consts::EXE_SUFFIX)),
+        None => env!("CARGO_BIN_EXE_vagconv").into(),
+    };
+    Command::new(program)
 }
 
 fn run(args: &[&str]) -> std::process::Output {
@@ -162,7 +166,7 @@ fn the_input_is_never_the_output() {
         (["decode", "m.vag", "m.vag"], "m.vag"),
         (["decode", "m.vag", "hard.wav"], "hard.wav"),
     ];
-    #[cfg(unix)]
+    #[cfg(unix)] // uses POSIX symlinks (Windows symlinks require elevated privileges)
     {
         std::os::unix::fs::symlink("m.wav", dir.join("link.vag")).unwrap();
         cases.push((["encode", "m.wav", "link.vag"], "link.vag"));
@@ -217,7 +221,7 @@ fn outputs_take_their_places_when_they_are_complete() {
 }
 
 /// What the system does with an output that is no plain file stays as it was.
-#[cfg(unix)]
+#[cfg(unix)] // uses POSIX symlinks, Unix file mode bits, and /dev/stdout
 #[test]
 fn links_devices_and_rights_are_kept() {
     use std::os::unix::fs::PermissionsExt;
