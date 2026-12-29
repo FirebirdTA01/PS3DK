@@ -380,7 +380,7 @@ the header is limited by the real file size; reading from a pipe waits until the
 pipe is closed.  The input must end (a pipe or device without an end never
 finishes) and must fit into memory.  No input panics or loops for ever.
 
-The commands (extract, create and mux, not the parser) additionally refuse:
+The commands (extract, create, build and mux, not the parser) additionally refuse:
 
 - a mistyped option (any argument starting with `-` that is not a known one),
 - `--like` with no value, with a value starting with `-`, or given twice (mux),
@@ -393,8 +393,9 @@ The commands (extract, create and mux, not the parser) additionally refuse:
   `--force`, and
 - an existing output file without `--force`.
 
-With `--force` the old file is removed before the new one is written, so if the
-writing fails (disk full, no permission to create the file) the old output is
-gone and the new one may be missing or incomplete; keep a copy if you need the
-old file.  A real write error halfway (disk full) may leave a part of the files
+`create` and `build` write beside the output, so the old file stays when the writing
+fails.  With `extract --force` and `mux --force` the old file is removed before the new
+one is written, so if the writing fails (disk full, no permission to create the file)
+the old output is gone and the new one may be missing or incomplete; keep a copy if you
+need the old file.  A real write error halfway (disk full) may leave a part of the files
 behind; that is the one case where partial output can appear.
