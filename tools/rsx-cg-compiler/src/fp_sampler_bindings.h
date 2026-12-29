@@ -90,18 +90,26 @@ inline int recordedSamplerUnit(const Declaration& declaration, int unitCount, bo
 // compiler records it: the name in capitals, with the bracket appended when
 // present, its content parsed as a number and re-printed (C[010] -> C[8]).
 // Empty when no name was written; an inferred semantic keeps its empty name.
-template<class Declaration>
-inline std::string writtenSemantic(const Declaration& declaration) {
+inline std::string writtenSemanticText(const std::string& rawName,
+                                       const std::string& name,
+                                       const std::string& bracketText) {
     std::string out;
-    if (!declaration.rawSemanticName.empty())
-        out = samplerSemanticUpper(declaration.rawSemanticName);
-    else if (!declaration.semanticName.empty())
-        out = samplerSemanticUpper(declaration.semanticName);
-    if (!out.empty() && !declaration.bracketText.empty()) {
-        const long long index = std::stoll(declaration.bracketText, nullptr, 0);
+    if (!rawName.empty())
+        out = samplerSemanticUpper(rawName);
+    else if (!name.empty())
+        out = samplerSemanticUpper(name);
+    if (!out.empty() && !bracketText.empty()) {
+        const long long index = std::stoll(bracketText, nullptr, 0);
         out += "[" + std::to_string(index) + "]";
     }
     return out;
+}
+
+template<class Declaration>
+inline std::string writtenSemantic(const Declaration& declaration) {
+    return writtenSemanticText(declaration.rawSemanticName,
+                               declaration.semanticName,
+                               declaration.bracketText);
 }
 
 // The semantic string of a sampler's record.  The general rule (measured):

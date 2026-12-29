@@ -427,6 +427,7 @@ public:
     std::string semanticName;        // For shader I/O operations (digit-stripped)
     std::string rawSemanticName;     // For shader I/O operations (source spelling, e.g. "POSITION0")
     std::string bracketText;          // For sampler/uniform I/O: bracket content; empty if no bracket
+    bool unnamed = false;            // no semantic written: the container records no name
     bool inferredSemantic = false;   // an input member bound by the implicit-TEXCOORD rule: no semantic string
     SourceLocation loc;              // Source expression/statement for diagnostics.
     // Struct-flattened entry params:
@@ -506,6 +507,7 @@ struct IRParameter
     std::string bracketText;      // for samplers/uniforms: bracket content (e.g. "5" from C[5]); empty if no bracket
     int semanticIndex = 0;
     bool inferredSemantic = false;  // semantic was assigned by the unbound-input default pass
+    bool unnamed = false;           // no semantic written: the container records no name
     // An input array without a semantic: the slot of each element, -1 for an
     // element that has none because nothing reads it.  Set by the binding pass.
     std::vector<int> elementSlots;
@@ -630,6 +632,7 @@ struct IRGlobal
     std::string semanticName;
     std::string rawSemanticName;  // Preserve :C009 for reflection, as parameters do.
     std::string bracketText;      // for samplers/uniforms: bracket content (e.g. "5" from C[5]); empty if no bracket
+    bool unnamed = false;         // no semantic written: the container records no name
     int semanticIndex = 0;
 
     // For uniforms: buffer index and offset

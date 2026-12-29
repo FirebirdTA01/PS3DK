@@ -3,6 +3,7 @@
 #include "ir_builder.h"
 #include "../frontend/ast_walk.h"
 #include "../frontend/typed_texture_table.h"
+#include "../../fp_sampler_bindings.h"
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -2389,10 +2390,11 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             param->type->baseType == BaseType::Struct && !param->type->isArray())
         {
             // `: TEXUNITn` on a struct (semantic analysis admits only that):
-            // record text for every member; the samplers bound above.
-            irParam.structRecordSemantic = param->semantic.rawName.empty()
-                ? param->semantic.name + std::to_string(param->semantic.index)
-                : param->semantic.rawName;
+            // record text for every member; the samplers bound above.  The
+            // text is the written spelling: capitals, bracket as a number.
+            irParam.structRecordSemantic = rsx_cg::writtenSemanticText(
+                param->semantic.rawName, param->semantic.name, param->semantic.bracket);
+            irParam.bracketText = param->semantic.bracket;
         }
         else if (!param->semantic.isEmpty())
         {
@@ -2799,6 +2801,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 auto load = std::make_unique<IRInstruction>(IROp::LoadAttribute, value, elementType);
                 load->semanticName = semantic;
                 load->rawSemanticName = sem.rawName;
+                load->bracketText = sem.bracket;
                 load->inferredSemantic = sem.inferred;
                 load->semanticIndex = base + (repeated ? 0 : i);
                 load->structParamName = root;
@@ -3031,6 +3034,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 store->addOperand(bound->second);
                 store->semanticName = sem;
                 store->rawSemanticName = defaultedOut ? std::string("COLOR") : param->semantic.rawName;
+                store->bracketText = defaultedOut ? std::string() : param->semantic.bracket;
                 store->semanticIndex = semIndex;
                 store->inferredSemantic = param->semantic.inferred;
                 currentBlock_->addInstruction(std::move(store));

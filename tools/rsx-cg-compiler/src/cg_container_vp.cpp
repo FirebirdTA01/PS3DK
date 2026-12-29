@@ -567,7 +567,7 @@ VpContainerResult emitVertexContainerImpl(
             }
             ParamDesc e;
             e.name      = name;
-            e.semantic  = rsx_cg::writtenSemantic(p);
+            e.semantic  = p.unnamed ? std::string{} : rsx_cg::writtenSemantic(p);
             e.type      = cgTypeForIRType(elementType);
             e.var       = kCgVarying;
             e.direction = kCgIn;
@@ -688,7 +688,7 @@ VpContainerResult emitVertexContainerImpl(
                     ParamDesc d;
                     d.name      = (!in.structParamName.empty() ? in.structParamName + "." : std::string{})
                                 + in.fieldName;
-                    d.semantic  = rsx_cg::writtenSemantic(in);
+                    d.semantic  = in.unnamed ? std::string{} : rsx_cg::writtenSemantic(in);
                     d.type      = cgTypeForIRType(in.resultType);
                     d.var       = kCgVarying;
                     d.direction = kCgIn;
@@ -790,7 +790,7 @@ VpContainerResult emitVertexContainerImpl(
 
             ParamDesc d;
             d.name      = p.name;
-            d.semantic  = rsx_cg::writtenSemantic(p);
+            d.semantic  = p.unnamed ? std::string{} : rsx_cg::writtenSemantic(p);
             d.type      = cgTypeForIRType(p.type);
             d.paramno   = irParamOrdinal(entry->parameters[i], i);
 
@@ -1061,7 +1061,7 @@ VpContainerResult emitVertexContainerImpl(
         }
         ParamDesc d;
         d.name      = p.name;
-        d.semantic  = rsx_cg::writtenSemantic(p);
+        d.semantic  = p.unnamed ? std::string{} : rsx_cg::writtenSemantic(p);
         d.type      = cgTypeForIRType(p.type);
         d.paramno   = irParamOrdinal(entry->parameters[i], i);
 
