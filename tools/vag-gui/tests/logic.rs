@@ -808,14 +808,15 @@ fn the_default_device_plays() {
     assert!(!playing.progress.has_failed() && !playing.progress.is_finished());
 }
 
-/// Starts the built program by the path that cargo sets while it compiles.  A
-/// test program that was cross-built on Linux for Windows has a Linux path here,
-/// so there this test must be skipped (`--skip the_command_line`) and does not
-/// count as run on Windows.
+/// Cross-built test programs need the path on the host running the tests.
 #[test]
 fn the_command_line_needs_no_screen() {
+    let program: std::path::PathBuf = match std::env::var_os("PS3DK_TEST_PROGRAM_DIR").filter(|dir| !dir.is_empty()) {
+        Some(dir) => std::env::current_dir().unwrap().join(dir).join(format!("vag-gui{}", std::env::consts::EXE_SUFFIX)),
+        None => env!("CARGO_BIN_EXE_vag-gui").into(),
+    };
     let run = |arg: &str| {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_vag-gui"));
+        let mut command = std::process::Command::new(&program);
         command.arg(arg).env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").output().unwrap()
     };
     for arg in ["--version", "-v"] {

@@ -151,6 +151,12 @@ pub struct Existing {
     id: FileId,
 }
 
+impl Existing {
+    pub(crate) fn check_again(&self) -> Result<(), String> {
+        check_replace(&self.path, std::slice::from_ref(self)).map(drop)
+    }
+}
+
 /// Those of `paths` that exist.
 pub fn existing(paths: &[PathBuf]) -> Result<Vec<Existing>, String> {
     let mut found = Vec::new();

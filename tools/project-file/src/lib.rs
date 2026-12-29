@@ -18,7 +18,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, Visitor};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The version of the format that this library knows.
 pub const VERSION: u64 = 1;
@@ -57,7 +57,8 @@ impl PamfProject {
 }
 
 /// The loop setting of a VAG project.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum VagLoop {
     /// No loop (`"loop": "none"`).
     None,
@@ -66,37 +67,127 @@ pub enum VagLoop {
     /// Loop the entire sound (`"loop": "whole"`).
     Whole,
     /// Explicit loop range in samples (`"loop": {"start": N, "end": N}`).
+    #[serde(untagged)]
     Range { start: u64, end: u64 },
 }
 
 /// The project of a VAG sound.  The settings are the options of `vagconv encode`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct VagProject {
-    #[serde(rename = "project")]
-    _project: IgnoredAny,
-    #[serde(rename = "version")]
-    _version: IgnoredAny,
+    project: String,
+    version: u64,
     #[serde(deserialize_with = "vag_input")]
     pub input: String,
     #[serde(deserialize_with = "vag_output")]
     pub output: String,
-    #[serde(default, deserialize_with = "vag_name")]
+    #[serde(default, deserialize_with = "vag_name", skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(default, deserialize_with = "vag_rate")]
+    #[serde(default, deserialize_with = "vag_rate", skip_serializing_if = "Option::is_none")]
     pub rate: Option<u32>,
     /// `None` when `"loop"` is omitted; `Some(VagLoop::None)` when `"loop": "none"` is given.
-    #[serde(default, rename = "loop", deserialize_with = "vag_loop")]
+    #[serde(default, rename = "loop", deserialize_with = "vag_loop", skip_serializing_if = "Option::is_none")]
     pub loop_mode: Option<VagLoop>,
 }
 
 impl VagProject {
+    /// Express the two disk paths relative to the new project file.
+    pub fn new(file: &Path, input: &Path, output: &Path) -> Result<Self, String> {
+        let base = disk_path(file)?;
+        Ok(Self {
+            project: "vag".into(),
+            version: VERSION,
+            output: relative(folder(&base), output, false)?,
+            input: relative(folder(&base), input, true)?,
+            name: None,
+            rate: None,
+            loop_mode: None,
+        })
+    }
+
     pub fn read(file: &Path) -> Result<VagProject, String> {
-        let text = read_text(file)?;
-        let project: VagProject = parse(&text, "vag")?;
+        Self::read_with_bytes(file).map(|(project, _)| project)
+    }
+
+    /// Keep the exact document, including its byte order mark and whitespace,
+    /// so an editor can recognize outside changes before replacing it.
+    pub fn read_with_bytes(file: &Path) -> Result<(Self, Vec<u8>), String> {
+        let bytes = read_bytes(file)?;
+        Ok((Self::from_text(file, text(&bytes)?)?, bytes))
+    }
+
+    fn from_text(file: &Path, text: &str) -> Result<Self, String> {
+        let project: VagProject = parse(text, "vag")?;
         check_output(file, &project.output, [&project.input].into_iter())?;
         Ok(project)
     }
+
+    /// Save beside the sources. For Save As, also protect the original project.
+    pub fn write(&self, file: &Path, protect: &[&Path], force: bool) -> Result<(), String> {
+        self.write_with_bytes(file, protect, force).map(drop)
+    }
+
+    /// Return the bytes we wrote, so a later external edit cannot become the baseline.
+    pub fn write_with_bytes(&self, file: &Path, protect: &[&Path], force: bool) -> Result<Vec<u8>, String> {
+        let mut text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        text.push('\n');
+        if text.len() as u64 > LONGEST {
+            return Err("the project file has more than 1 MiB".into());
+        }
+        // Use the reader's rules before replacing a previous version.
+        Self::from_text(file, &text)?;
+        let input = input_path(file, &self.input)?;
+        let mut sources = vec![input.as_path()];
+        sources.extend_from_slice(protect);
+        place::write(file, text.as_bytes(), &sources, force)?;
+        let (saved, bytes) = Self::read_with_bytes(file)?;
+        if &saved != self || bytes != text.as_bytes() {
+            return Err(format!("{} changed while saving", file.display()));
+        }
+        Ok(bytes)
+    }
+}
+
+fn disk_path(file: &Path) -> Result<PathBuf, String> {
+    let path = std::path::absolute(file).map_err(|e| e.to_string())?;
+    // Use the spelling and drive prefix of the nearest existing directory.
+    // Keep the final name, including when it is a link or does not exist yet.
+    #[cfg(windows)]
+    for parent in path.ancestors().skip(1) {
+        if let Ok(real) = parent.canonicalize() {
+            return Ok(real.join(path.strip_prefix(parent).unwrap()));
+        }
+    }
+    Ok(path)
+}
+
+fn relative(base: &Path, target: &Path, input: bool) -> Result<String, String> {
+    let path = disk_path(target)?;
+    let common = base.components().zip(path.components()).take_while(|(a, b)| a == b).count();
+    if common == 0 {
+        return Err(format!("{} is on another drive and has no relative path", target.display()));
+    }
+    let mut parts = Vec::new();
+    for part in base.components().skip(common) {
+        // Going back through a symlink or a parent component need not lead to the same folder.
+        if !matches!(part, Component::Normal(_)) {
+            return Err(format!("cannot make {} relative to {}", target.display(), base.display()));
+        }
+        parts.push("..");
+    }
+    for part in path.components().skip(common) {
+        parts.push(part.as_os_str().to_str().ok_or("a project path must be UTF-8")?);
+    }
+    let name = parts.join("/");
+    check_path(&name, input).map_err(|e| format!("{name:?} {e}"))?;
+    if input && parts.contains(&"..") {
+        // A parent reached through a directory link can contain a different file of the same name.
+        let source = path.canonicalize().map_err(|e| format!("cannot find source {}: {e}", path.display()))?;
+        if base.join(&name).canonicalize().ok() != Some(source) {
+            return Err(format!("{name:?} does not reach the source {}", path.display()));
+        }
+    }
+    Ok(name)
 }
 
 /// What every project begins with, whatever else is in it.
@@ -108,16 +199,24 @@ struct Head {
     version: u64,
 }
 
-fn read_text(file: &Path) -> Result<String, String> {
+fn read_bytes(file: &Path) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
     let read = std::fs::File::open(file).and_then(|f| f.take(LONGEST + 1).read_to_end(&mut data));
     read.map_err(|e| format!("cannot read it: {e}"))?;
     if data.len() as u64 > LONGEST {
         return Err("it is no project file: it has more than 1 MiB".into());
     }
+    Ok(data)
+}
+
+fn text(data: &[u8]) -> Result<&str, String> {
     // Some editors and shells on Windows put a byte order mark at the start.
-    let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&data);
-    String::from_utf8(text.to_vec()).map_err(|_| "it is not UTF-8 text; save it as UTF-8".into())
+    let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
+    std::str::from_utf8(text).map_err(|_| "it is not UTF-8 text; save it as UTF-8".into())
+}
+
+fn read_text(file: &Path) -> Result<String, String> {
+    text(&read_bytes(file)?).map(str::to_owned)
 }
 
 fn parse<'a, T: Deserialize<'a>>(text: &'a str, wanted: &str) -> Result<T, String> {
