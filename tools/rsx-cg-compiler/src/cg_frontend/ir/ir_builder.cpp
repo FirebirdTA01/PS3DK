@@ -2838,6 +2838,9 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             std::transform(semantic.begin(), semantic.end(), semantic.begin(),
                 [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
             int base = sem.index;
+            // Rule A: a semantic written WITHOUT a number on an array puts every
+            // element on the same input register; only a numbered one counts up.
+            const bool bare = sem.bracket.empty() && sem.rawName == sem.name;
             bool repeated = false;
             if (vertex && (semantic == "POSITION" || semantic == "NORMAL" ||
                      semantic == "TANGENT" || semantic == "BINORMAL" ||
@@ -2858,7 +2861,8 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 load->rawSemanticName = sem.rawName;
                 load->bracketText = sem.bracket;
                 load->inferredSemantic = sem.inferred;
-                load->semanticIndex = base + (repeated ? 0 : i);
+                load->bareSemantic = bare;
+                load->semanticIndex = base + (repeated || bare ? 0 : i);
                 load->structParamName = root;
                 load->fieldName = path + "[" + std::to_string(i) + "]";
                 currentBlock_->addInstruction(std::move(load));
