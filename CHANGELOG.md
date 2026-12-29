@@ -21,7 +21,8 @@ The version stamped into builds is generated from the most recent
 
 - **`vag-gui`: VAG sounds in a window.**  Opens a WAV or VAG file, shows its waveform and loop, and plays
   the source, the encoded sound and the join of the loop.  A loop value that is not on a 28-sample block
-  is refused with the valid ones beside it.  Exports a mono file or a `_L` / `_R` pair, asks before it
+  is refused with the valid ones beside it.  Exports a mono file or a `_L` / `_R` pair, or all
+  samples as one WAV; a VAG can also get only another loop or name, without loss.  Asks before it
   replaces a file, and leaves both old files in place when one of a pair cannot be written.  The `vagconv`
   library has two new parts for it: `vag_info`, and `VagPlayer`, which decodes on through a loop.
   The waveform zooms down to single samples and scrolls; samples are selected with the mouse, keys or
