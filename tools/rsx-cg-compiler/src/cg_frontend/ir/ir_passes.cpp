@@ -934,14 +934,15 @@ bool CommonSubexprElimination::runOnFunction(IRFunction& func)
             // Only consider pure operations, and texture reads when asked.
             // A read is not "pure" for the other passes (it is never moved),
             // but two equal reads give the same value.
-            const bool textureRead = m_mergeTextureReads &&
-                (inst->op == IROp::TexSample || inst->op == IROp::TexSampleLod ||
-                 inst->op == IROp::TexSampleGrad || inst->op == IROp::TexSampleProj ||
-                 inst->op == IROp::TexSampleBias);
-            if (m_askTextureReads && regionDepth == 0 && inst->result != InvalidIRValue &&
-                (inst->op == IROp::TexSample || inst->op == IROp::TexSampleLod ||
-                 inst->op == IROp::TexSampleGrad || inst->op == IROp::TexSampleProj ||
-                 inst->op == IROp::TexSampleBias))
+            // One list of the reads for merging and for asking, so that the
+            // two cannot drift apart.
+            const bool isTextureRead =
+                inst->op == IROp::TexSample || inst->op == IROp::TexSampleLod ||
+                inst->op == IROp::TexSampleGrad || inst->op == IROp::TexSampleProj ||
+                inst->op == IROp::TexSampleBias;
+            const bool textureRead = m_mergeTextureReads && isTextureRead;
+            if (m_askTextureReads && isTextureRead && regionDepth == 0 &&
+                inst->result != InvalidIRValue)
             {
                 // What mergeTextureReads does below, without the merge.
                 auto& asked = m_askMap[inst.get()];

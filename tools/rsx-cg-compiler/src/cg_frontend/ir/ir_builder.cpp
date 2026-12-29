@@ -1372,6 +1372,7 @@ std::unique_ptr<IRModule> IRBuilder::build(TranslationUnit& unit, const Semantic
 {
     semantic_ = &semantic;
     module_ = std::make_unique<IRModule>(unit.filename);
+    notes_.clear();     // a builder used twice gives the notes of this build
     globalDeclarations_.clear();
     staticStructs_.clear();
     startValueSlots_.clear();
