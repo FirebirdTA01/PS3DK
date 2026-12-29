@@ -1,9 +1,10 @@
 # vagconv
 
-`vagconv` converts between WAV files (PCM 16-bit, 1 or 2 channels) and VAG
-files (SPU ADPCM).  VAG is the compressed audio format the PS3's sound hardware
-plays: 28 samples per 16-byte block, each block carrying its own shift and
-filter, encoded with the same adaptive-prediction rules the SDK's `libsn` uses.
+`vagconv` converts between WAV or AIFF/AIFF-C files (PCM 16-bit, 1 or 2
+channels) and VAG files (SPU ADPCM).  VAG is the compressed audio format the
+PS3's sound hardware plays: 28 samples per 16-byte block, each block carrying
+its own shift and filter, encoded with the same adaptive-prediction rules the
+SDK's `libsn` uses.
 
 The VAG rules implemented here are the published format, checked against the
 SDK's own decoder (`sdk/libsnd3/com.c`) with hand-worked blocks and
@@ -27,24 +28,46 @@ cargo build --release --manifest-path tools/Cargo.toml -p vagconv
 ## Usage
 
 ```
-vagconv encode IN.wav OUT.vag [--loop START:END] [--name TEXT] [--rate HZ]
+vagconv encode IN OUT.vag [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ]
 vagconv decode IN.vag OUT.wav
-vagconv info IN.vag
+vagconv info IN
 ```
 
 ```cmd
-:: convert a WAV to a VAG stream
+:: convert a WAV or AIFF to a VAG stream
 vagconv.exe encode music.wav music.vag
+vagconv.exe encode music.aiff music.vag --file-loop
+vagconv.exe encode drone.wav drone.vag --whole-loop
 
 :: convert a VAG stream back to a WAV
 vagconv.exe decode music.vag music.wav
 
-:: show a VAG stream's block and sample count
+:: show info for a VAG, WAV, AIFF or AIFF-C file
 vagconv.exe info music.vag
+vagconv.exe info music.aiff
 ```
 
 Exit status: 0 on success, 1 on a usage or I/O error, 4 on a format error
 (unsupported or malformed input).
+
+## Supported input formats
+
+`encode` and `info` detect the input format from its content bytes, not its
+filename extension:
+
+- **WAV (`RIFF`/`WAVE`)**: 16-bit little-endian PCM, 1 or 2 channels, with
+  optional `smpl` loop chunk.
+- **AIFF (`FORM`/`AIFF`)**: 16-bit big-endian PCM, 1 or 2 channels, 80-bit
+  IEEE 754 extended integer sample rate, honoring `SSND` `offset` and
+  requiring `COMM` frame count and `SSND` payload size to match, with optional
+  `INST` sustain loop and `MARK` markers.
+- **AIFF-C (`FORM`/`AIFC`)**: accepted only for compression types `NONE`
+  (big-endian PCM) and `sowt` (little-endian PCM); every other compression
+  type is refused by name.
+
+`info` on a VAG file prints its header and decoded sample count as before; on
+a WAV, AIFF or AIFF-C file it prints the format, sample rate, channel count,
+samples per channel and stored loop.
 
 ## A VAG file holds one channel
 
@@ -99,10 +122,30 @@ this last block gives no samples.
 
 ## Loop range
 
-The loop range is given in samples, not blocks: `--loop START:END`.  Both ends
-must be multiples of 28 (one block), START must be before END, and END must not
-be behind the end of the sound.  An invalid range is refused before any output
-file is written.
+Loop options for `encode` are mutually exclusive (`--loop`, `--file-loop` and
+`--whole-loop` cannot be combined):
+
+- `--loop START:END`: explicit loop range in samples (half-open `[START, END)`).
+  Both ends must be multiples of 28 (one block), `START < END`, and `END` must
+  not be past the end of the sound.  Unaligned values are refused with the
+  nearest valid multiples of 28 (never beyond the end of the sound).
+- `--file-loop`: take the forward loop stored in the input file — the WAV `smpl`
+  chunk (where the stored end is inclusive, so exclusive end is `end + 1`) or
+  the AIFF `INST` sustain loop with `MARK` markers (which stand between samples,
+  so the end marker is already exclusive).  Backward loops, ping-pong loops,
+  non-zero `smpl` fractions, multiple `smpl` loops, release loops, sustain+release
+  pairs, missing markers and damaged loop chunks are refused by name; nothing is
+  chosen silently.  A `smpl` play count other than 0 is accepted with a note on
+  stderr that a VAG loop repeats for ever.
+- `--whole-loop`: loop the entire sound from 0 to its length.  If the length is
+  not a multiple of 28, it is refused and tells you to cut it to the multiple of
+  28 below (never naming a value past the end of the sound).
+
+Without any loop option, the encoded output stays unchanged (no loop is written);
+if the input file carries a stored loop, a note on stderr mentions it and points
+to `--file-loop`.  Damaged `smpl`, `MARK` or `INST` chunks never stop a plain
+encode without `--file-loop`.  An invalid loop is always refused before any
+output file is written.
 
 ## Quality
 

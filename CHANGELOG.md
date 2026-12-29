@@ -37,6 +37,15 @@ The version stamped into builds is generated from the most recent
   The export proposes a file name that is not the opened file, and a grey **Export** button says why.
   Guide: `docs/tools/vag-gui.md`.
 
+- **`vagconv`: AIFF/AIFF-C input, stored loops (`--file-loop`), `--whole-loop`, and `info` on WAV/AIFF.**
+  `vagconv encode` and `info` now read 16-bit PCM mono and stereo AIFF and AIFF-C (`NONE` and `sowt`)
+  beside WAV, detected by content rather than filename.  `encode --file-loop` takes the forward loop
+  from a WAV `smpl` chunk (inclusive end) or AIFF `INST`/`MARK` sustain loop (exclusive marker end);
+  `--whole-loop` loops the entire sound; unaligned loops are refused with the nearest valid multiples
+  of 28 within the sound, and unsupported loop types (backward, ping-pong, sustain+release, non-zero
+  fraction, multiple loops) are refused by name.  Without a loop option, output stays byte-identical
+  and a note on stderr mentions any unused stored loop.  See `docs/tools/vagconv.md`.
+
 - **`pamftool create`: a new PAMF from separate streams.**  One progressive H.264 stream and, if
   wanted, one LPCM stream (48 kHz, 16 bit, stereo) become a PAMF without a template: header, times,
   packs and entry points are computed, and `extract` gives the streams back unchanged.  Everything
