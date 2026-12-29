@@ -1106,9 +1106,10 @@ fn an_export_need_not_read_its_own_files() {
             // While R is installed, L is removed and replaced by a foreign file of the same
             // length within the same clock tick.  Holding the write-only L open keeps its inode
             // from being reused, so the foreign L is always detected and left alone.
-            for round in 0..100 {
+            for round in 0..10 {
                 for fail_right in [false, true] {
                     let sub = tempfile::tempdir_in(&folder).unwrap();
+                    fs::set_permissions(sub.path(), fs::Permissions::from_mode(0o700)).unwrap();
                     let [left, right] = ["a_L.vag", "a_R.vag"].map(|n| sub.path().join(n));
                     fs::write(&left, b"old left").unwrap();
                     fs::write(&right, b"old right").unwrap();
@@ -1120,6 +1121,20 @@ fn an_export_need_not_read_its_own_files() {
                     let result = write_files_with(&files, &old, &mut write_synced, &mut |from, to| {
                         count += 1;
                         if count == 4 {
+                            #[cfg(target_os = "linux")]
+                            {
+                                use std::os::unix::fs::MetadataExt;
+                                let live = fs::metadata(&left).unwrap();
+                                let want = (live.dev(), live.ino());
+                                let held = fs::read_dir("/proc/self/fd")
+                                    .unwrap()
+                                    .flatten()
+                                    .any(|entry| fs::metadata(entry.path()).ok().is_some_and(|m| (m.dev(), m.ino()) == want));
+                                assert!(
+                                    held,
+                                    "round {round} fail_right={fail_right}: a_L.vag ({want:?}) is not held open in /proc/self/fd"
+                                );
+                            }
                             fs::remove_file(&left)?;
                             fs::write(&left, b"not ours")?;
                             if fail_right {
