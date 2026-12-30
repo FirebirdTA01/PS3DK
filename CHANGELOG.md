@@ -230,6 +230,15 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`sprxlinker`: no file is an error, and `--help` works.**  Without a file
+  argument (and with `--lp64` alone) it printed the usage on stdout and exited
+  0, so a Makefile variable that expanded to nothing (`sprxlinker $(ELF)`)
+  looked like success and the program was not fixed up.  It now prints the
+  usage on stderr and exits 1.  `-h` and `--help` print the usage on stdout and
+  exit 0; an argument that begins with `-` and is not known is refused by name
+  (`unknown option: <arg>`, exit 1) instead of being taken as a file name.  A
+  path that begins with `./-` is still a path.
+
 - **`pamftool mux --force` and `extract --force` no longer write over their own input.**  With the
   template or a stream as the output of `mux`, or an input in the output folder that has the name of a
   stream, the source was lost without a message.  All commands now refuse an output that is one of

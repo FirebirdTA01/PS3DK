@@ -40,9 +40,14 @@ sprxlinker [--lp64] <elf>
 |---|---|
 | `<elf>` | ELF to fix up, **modified in place** |
 | `--lp64` | Accepted for old build rules; it changes nothing. Whether a call needs an LP64 TOC restore is read from the stubs themselves |
+| `-h`, `--help` | Print `Usage: sprxlinker [--lp64] [elf path]` on stdout, exit 0 |
 
-With no ELF argument it prints `Usage: sprxlinker [--lp64] [elf path]` and
-exits 0. A second path is an error (`unexpected argument`).
+With no ELF argument (and with `--lp64` alone) it prints
+`Usage: sprxlinker [--lp64] [elf path]` on stderr and exits 1, so a Makefile
+variable that expands to nothing fails the build. An argument that begins with
+`-` and is not known is an unknown option (`unknown option: <arg>`, exit 1);
+a path that begins with `./-` is still a path. A second path is an error
+(`unexpected argument`).
 
 ```sh
 powerpc64-ps3-elf-strip app.elf -o build/app.elf
@@ -88,6 +93,7 @@ error. Messages, all on stderr and prefixed `sprx-linker:`:
 | `.sys_proc_prx_param magic mismatch (expected 0x1b434cec at offset 4).` | The parameter section is not the expected one (exit 1) |
 | `the import call at 0x... is followed by 0x..., not a nop, ...` / `... is the last word of .text ...` | An LP64 import call has no slot for its TOC restore (exit 1) |
 | `unable to open elf file` / `libelf could not read elf file` | Bad path or not an ELF (exit 1) |
+| `unknown option: <arg>` | An argument that begins with `-` and is not `--lp64`, `-h` or `--help` (exit 1) |
 
 ## Build integration
 

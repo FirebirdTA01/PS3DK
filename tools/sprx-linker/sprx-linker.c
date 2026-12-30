@@ -267,6 +267,12 @@ int main(int argc, char *argv[])
 		   the stubs say which calls need a TOC restore. */
 		if(!strcmp(argv[i], "--lp64")) {
 			continue;
+		} else if(!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
+			printf("Usage: %s [--lp64] [elf path]\n", argv[0]);
+			return 0;
+		} else if(argv[i][0] == '-') {
+			fprintf(stderr, "sprx-linker: unknown option: %s\n", argv[i]);
+			return 1;
 		} else if(!elf_path) {
 			elf_path = argv[i];
 		} else {
@@ -276,8 +282,8 @@ int main(int argc, char *argv[])
 	}
 
 	if(!elf_path) {
-		printf("Usage: %s [--lp64] [elf path]\n", argv[0]);
-		return 0;
+		fprintf(stderr, "Usage: %s [--lp64] [elf path]\n", argv[0]);
+		return 1;
 	}
 
 	int fd = open(elf_path, OFLAGS);
