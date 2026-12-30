@@ -1,6 +1,6 @@
 //! Synthetic H.264 streams, made bit by bit: real parameter sets and slice headers
 //! with filler behind them.  No decoder could show these pictures, but everything
-//! that pamftool reads is there.
+//! that pamftool reads is there.  The tests of pamf-gui use this file too.
 
 #![allow(dead_code)]
 

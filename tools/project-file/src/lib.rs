@@ -11,6 +11,7 @@
 //! build something else than its writer wanted.
 
 pub mod place;
+pub mod replace;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;

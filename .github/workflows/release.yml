@@ -284,7 +284,7 @@ jobs:
             * fself              - libz
             * bin2s, cgcomp      - glibc (cgcomp also needs NVIDIA's libCg.so
                                    at run time for legacy Cg shaders)
-            * sfo-gui, ps3dk-prof-viewer
+            * sfo-gui, ps3dk-prof-viewer, pamf-gui
                                  - Linux desktop OpenGL/display libraries
                                    loaded by the user's GUI session (for
                                    example libX11/libxcb/libxkbcommon/
@@ -293,7 +293,7 @@ jobs:
                                    and ALSA (libasound.so.2) for every use,
                                    also without a sound device
             * the remaining Rust tools - glibc/libgcc_s:
-          $(./scripts/list-rust-bins.sh | grep -vxE 'sfo-gui|ps3dk-prof-viewer|vag-gui|xmb-media' | sed 's/^/      /')
+          $(./scripts/list-rust-bins.sh | grep -vxE 'sfo-gui|ps3dk-prof-viewer|pamf-gui|vag-gui|xmb-media' | sed 's/^/      /')
 
           See CHANGELOG.md for what changed in this release.
           EOF

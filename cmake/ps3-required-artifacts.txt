@@ -59,6 +59,7 @@ host_bin  bin/make_sprx.exe
 host_bin  bin/nidgen.exe
 host_bin  bin/package_finalize.exe
 host_bin  bin/pamftool.exe
+host_bin  bin/pamf-gui.exe
 host_bin  bin/pkg.exe
 host_bin  bin/prx-gen.exe
 host_bin  bin/ps3dk-prof.exe

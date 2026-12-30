@@ -1,7 +1,7 @@
 # pamftool
 
 Inspect, extract, create and rebuild PAMF (PlayStation Advanced Media Format)
-files.
+files. [`pamf-gui`](pamf-gui.md) offers the same operations in a window.
 
 ## What PAMF is
 

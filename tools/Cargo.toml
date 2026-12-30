@@ -18,6 +18,7 @@ members = [
     "vag-gui",
     "gtfconv",
     "pamftool",
+    "pamf-gui",
 ]
 # ps3dk-version (the version string every tool prints) and project-file are
 # libraries and are not listed here: they join the workspace as path dependencies,
