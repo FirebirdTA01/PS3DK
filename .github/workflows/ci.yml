@@ -2146,6 +2146,11 @@ jobs:
       - name: Test ps3_add_self output directory override and default behavior
         run: bash tests/sdk/cmake-self-output-dir-test.sh
 
+      # ps3_add_self accepts TITLE, APPID and CONTENTID but has no effect for
+      # them; each set keyword draws one warning naming it and ps3_add_pkg.
+      - name: Test ps3_add_self keyword warnings
+        run: bash tests/sdk/cmake-self-keywords-test.sh
+
       # Building samples out-of-tree must keep samples/ pristine without source pollution.
       - name: Test out-of-tree sample builds keep samples directory clean
         run: bash tests/sdk/samples-clean-build-test.sh
