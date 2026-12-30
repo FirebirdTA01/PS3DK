@@ -33,7 +33,7 @@ gtfconv --version
 
 | Option | Meaning |
 |---|---|
-| `-h`, `--help` | Print the version line and usage to stderr, exit 1. |
+| `-h`, `--help` | Print the version line and usage, exit 0. |
 | `-v`, `--version` | Print `gtfconv: version <v> (PS3 Custom Toolchain)`, exit 0. |
 | `version` | The bare word `version` also prints the version line, exit 0. |
 

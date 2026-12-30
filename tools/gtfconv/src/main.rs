@@ -17,9 +17,15 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
+    if args.is_empty() {
         eprintln!("{}", usage());
         return ExitCode::FAILURE;
+    }
+    // -h / --help print to stdout and exit 0, as the other tools of the
+    // workspace do.
+    if args[0] == "-h" || args[0] == "--help" {
+        println!("{}", usage());
+        return ExitCode::SUCCESS;
     }
     match args[0].as_str() {
         "dds2gtf" => dds2gtf_cmd(&args[1..]),
