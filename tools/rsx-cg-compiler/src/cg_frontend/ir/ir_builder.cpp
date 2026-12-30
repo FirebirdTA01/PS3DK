@@ -11378,7 +11378,6 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         auto it = nameToValue_.find(callee->parameters[i]->name);
         copyOutValues.push_back(it == nameToValue_.end() ? InvalidIRValue : it->second);
     }
-    auto inlineSwizzles = identityPrefixSwizzleBase_;
     const auto bodyNames = nameToValue_;
     const auto bodyArrays = localArrayValues_;
     const auto bodyStash = shadowedGlobals_;
@@ -11388,6 +11387,9 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     // a stash entry that existed before the call keeps the helper's update
     for (const auto& kv : bodyStash) if (savedStash.count(kv.first)) shadowedGlobals_[kv.first] = kv.second;
     for (const auto& kv : bodyStashArrays) if (savedStashArrays.count(kv.first)) shadowedGlobalArrays_[kv.first] = kv.second;
+    // Keep the body's map for the new keys below. Restore the caller's
+    // bindings first, including keys the body overwrote before an error.
+    auto inlineSwizzles = std::move(identityPrefixSwizzleBase_);
     identityPrefixSwizzleBase_ = std::move(savedSwizzles);
     // A struct returned BY VALUE (`Plan q = compute(...)`): the return
     // statement bound the callee's whole-struct base plus its tracked array

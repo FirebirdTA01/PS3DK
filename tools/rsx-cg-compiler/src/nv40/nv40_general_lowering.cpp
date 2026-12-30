@@ -11816,6 +11816,39 @@ private:
         return op == VOp::Tex || op == VOp::Txp || op == VOp::TexGrad;
     }
 
+    // Removing D = MOV S changes reads of D to reads of S and deletes a
+    // writer of D. An earlier MOV can become eligible only if it mentions
+    // one of those temps. The erased MOV is no barrier, reader masks stay
+    // fixed and replacing a different temp in a reader can only add an
+    // input or literal conflict. A narrower read can unblock an earlier MOV.
+    static size_t modifierRestart(const std::vector<VInstr>& code, size_t i)
+    {
+        const auto& copy = code[i];
+        const auto& src = copy.srcs[0];
+        // The reader scan counts all three slots, even on a unary MOV.
+        if (copy.srcs[1].kind == VSrcKind::Temp || copy.srcs[2].kind == VSrcKind::Temp)
+            return 0;
+        const auto overlaps = [](const auto& a, const auto& b) {
+            // Match virtual IDs regardless of precision. Conservatively
+            // include both halves H[2n] and H[2n+1] of a full R[n] too.
+            return a.index == b.index || (a.fp16 != b.fp16 &&
+                (a.fp16 ? a.index / 2 == b.index : b.index / 2 == a.index));
+        };
+        const auto touched = [&](const auto& r) {
+            return overlaps(r, copy.dst) || (src.kind == VSrcKind::Temp && overlaps(r, src));
+        };
+        for (size_t k = 0; k < i; ++k) {
+            const auto& prior = code[k];
+            if (!plainFragmentMov(prior) || prior.dst.none || prior.dst.output ||
+                prior.dst.outputPin || prior.dst.preferredPhys >= 0)
+                continue;
+            if (touched(prior.dst) ||
+                (prior.srcs[0].kind == VSrcKind::Temp && touched(prior.srcs[0])))
+                return k;
+        }
+        return i;
+    }
+
     // FP: abs() and negation are source modifiers.  `MOV R2.x, |R1.x|;
     // MUL R0, R3, R2.xxxx` is `MUL R0, R3, |R1.xxxx|` (the established compiler reads
     // |r0.w| in the consumer), and the copy is dropped.  Only a temp copied
@@ -11835,10 +11868,17 @@ private:
             return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
                    vi.op == VOp::Kil;
         };
+        size_t restart = 0;
         bool changed = true;
         while (changed) {
             changed = false;
-            for (size_t i = 0; i < code.size() && !changed; ++i) {
+            size_t first = restart;
+#ifdef RSX_FP_CHECK_FOLD_RESTART
+            // Scan the prefix as well. The two searches have the same
+            // suffix, so they differ exactly when the prefix has a fold.
+            first = 0;
+#endif
+            for (size_t i = first; i < code.size() && !changed; ++i) {
                 const VInstr& mov = code[i];
                 if (!plainFragmentMov(mov) || mov.dst.none || mov.dst.output ||
                     mov.dst.outputPin || mov.dst.preferredPhys >= 0)
@@ -11926,6 +11966,16 @@ private:
                     for (size_t m = i + 1; m < k && ok; ++m)
                         if (barrier(code[m]) || (!fixedSource && writesTemp(code[m], s.index))) ok = false;
                 if (!ok) continue;
+#ifdef RSX_FP_CHECK_FOLD_RESTART
+#ifdef RSX_FP_RECORD_FOLD
+                RSX_FP_RECORD_FOLD(i);
+#endif
+                if (i < restart) {
+                    std::fprintf(stderr, "modifier restart at %zu skips fold at %zu\n", restart, i);
+                    std::abort();
+                }
+#endif
+                restart = modifierRestart(code, i);
                 for (const auto& [k, n] : uses) {
                     VSrc& r = code[k].srcs[n];
                     const auto swz = r.swizzle;
