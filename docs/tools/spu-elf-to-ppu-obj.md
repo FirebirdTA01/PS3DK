@@ -159,9 +159,8 @@ A change in a header that a C, C++ or `.S` source includes, directly or not,
 builds that object and the image again. With Makefiles and a CMake before 4.0,
 an object whose header was deleted is built on every call until `cmake` runs
 again (or the build folder is new); the program is never an old one. With NMake,
-give the build folder in its long spelling: under a short 8.3 name
-(`LONGNA~1`) CMake does not connect the headers to the objects, and
-`ps3_add_spu_image` warns.
+use the long path to the build folder so header edits take effect.
+See [NMake build paths](rsx-cg-compiler.md#nmake-build-paths).
 
 The other options: `LIBS` are `-l` names searched in the SPU library
 directories (two or more are wrapped in `--start-group`/`--end-group`);

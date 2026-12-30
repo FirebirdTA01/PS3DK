@@ -941,6 +941,20 @@ function(ps3_make_sdata output input)
         VERBATIM)
 endfunction()
 
+# With an 8.3 build path, NMake and the dependency lists can name the
+# same output differently. Check each directory and warn once per configure.
+function(_ps3_warn_nmake_short_path)
+    get_property(_short_path_said GLOBAL PROPERTY _PS3_NMAKE_SHORT_PATH_SAID)
+    if(CMAKE_GENERATOR STREQUAL "NMake Makefiles" AND NOT _short_path_said
+            AND CMAKE_CURRENT_BINARY_DIR MATCHES "~[0-9]+(\\.[^/]*)?(/|$)")
+        set_property(GLOBAL PROPERTY _PS3_NMAKE_SHORT_PATH_SAID TRUE)
+        message(WARNING "The build folder has a short Windows name: "
+            "${CMAKE_CURRENT_BINARY_DIR}\n"
+            "With NMake, SPU programs or shaders may not be built again when a header changes. "
+            "Give the folder by its long path, or use Ninja.")
+    endif()
+endfunction()
+
 # -----------------------------------------------------------------------------
 # ps3_add_vag(<project.vagproj> [STEREO] [OUT_DIR <dir>] [OUTPUT_VARIABLE <var>])
 # -----------------------------------------------------------------------------
@@ -1301,17 +1315,7 @@ function(ps3_add_spu_image target)
     endif()
     list(APPEND _spu_cflags "-I${PS3DK}/spu/include" ${_PSI_CFLAGS})
 
-    # Under a short 8.3 path NMake knows the objects by another name than the
-    # header lists do, and an old SPU program would stay without a message.
-    get_property(_short_path_said GLOBAL PROPERTY _PS3_SPU_SHORT_PATH_SAID)
-    if(CMAKE_GENERATOR STREQUAL "NMake Makefiles" AND NOT _short_path_said
-            AND CMAKE_CURRENT_BINARY_DIR MATCHES "~[0-9]+(\\.[^/]*)?(/|$)")
-        set_property(GLOBAL PROPERTY _PS3_SPU_SHORT_PATH_SAID TRUE)
-        message(WARNING "ps3_add_spu_image: the build folder has a short Windows name: "
-            "${CMAKE_CURRENT_BINARY_DIR}\n"
-            "With NMake, SPU programs may not be built again when a header changes. "
-            "Give the folder by its long path, or use Ninja.")
-    endif()
+    _ps3_warn_nmake_short_path()
 
     # Compile each source -> .o via add_custom_command
     set(_spu_objs)
@@ -1848,6 +1852,7 @@ function(ps3_add_cg_shader_rsxcgc target file)
     set(_dep_flags "")
     set(_dep_rule "")
     if(_supported)
+        _ps3_warn_nmake_short_path()
         set(_dep_flags --depfile "${_compiled}.d")
         set(_dep_rule DEPFILE "${_compiled}.d")
     else()
