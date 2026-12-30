@@ -14,7 +14,7 @@ status=0
 # name@pattern (sed BRE)@replacement; a name prefixed 'mix:' mutates ms_mix.c, 'render:' ms_render.c, others ms_core.c
 mutants=(
   'formula-step@149161 + 3530 \* c->streams@149161 + 3531 * c->streams'
-  'autoclose-moredata@				ms_stream_finish(sys, s);@				ms_event_push(sys, s, MS_CB_MOREDATA, 0, 0); st->status = MS_ST_CLOSED;'
+  'autoclose-moredata@^		ms_stream_finish(sys, s);@		ms_event_push(sys, s, MS_CB_MOREDATA, 0, 0); st->status = MS_ST_CLOSED;'
   'buffers-do-not-take-turns@st->buf\[1\] = finished; st->size\[1\] = size;@st->buf[1] = 0; st->size[1] = 0;'
   'end-reports-playing-buffer@MS_CB_FINISHSTREAM, st->buf\[1\], (int)st->size\[1\]);@MS_CB_FINISHSTREAM, st->buf[0], (int)st->size[0]);'
   'end-ignores-autoclose@const int closes = st->flags \& MS_STREAM_AUTOCLOSE;@const int closes = 0;'
@@ -49,11 +49,11 @@ mutants=(
   'mix:pause-fade-advances@if (pause_fade \&\& !stopping) continue;@(void)0;'
   'mix:stop-without-fade@const int ending = stopping || pause_fade;@const int ending = pause_fade;'
   'mix:release-never-ends@const int released = st->releasing \&\& st->release_value <= 0.0f;@const int released = 0;'
-  'mix:history-not-kept@if (whole) copy_ahead(st, (whole - 1u) \* fb, st->hist, fb);@(void)0;'
-  'mix:history-wrong-frame@if (whole) copy_ahead(st, (whole - 1u) \* fb, st->hist, fb);@if (whole) copy_ahead(st, whole * fb, st->hist, fb);'
+  'mix:history-not-kept@if (whole \&\& !adpcm) copy_ahead(st, (whole - 1u) \* fb, st->hist, fb);@(void)0;'
+  'mix:history-wrong-frame@if (whole \&\& !adpcm) copy_ahead(st, (whole - 1u) \* fb, st->hist, fb);@if (whole) copy_ahead(st, whole * fb, st->hist, fb);'
   'mix:look-ahead-stops-at-second@for (int b = 0; done < bytes \&\& st->buf\[b\]; b = !b) {@for (int b = 0, n = 0; n < 2 && done < bytes && st->buf[b]; b = !b, n++) {'
   'mix:release-forgets-autoclose@if (released) st->releasing = 0;@if (released) { st->releasing = 0; st->flags = 0; }'
-  'mix:last-period-raises-moredata@if (stopping || released) {@if (stopping || released) { for (uint32_t n = whole; n-- && (st->status & MS_ST_ON);) ms_stream_consume(sys, s, fb); whole = 0;'
+  'mix:last-period-raises-moredata@} else if (ends) {@} else if (ends) { for (uint32_t n = whole; n-- && (st->status & MS_ST_ON);) ms_stream_consume(sys, s, fb); whole = 0;'
   'render:fade-out-not-mirrored@1.0f - fc : 1.0f + fc@1.0f - fc : 1.0f - fc'
   'mix:stop-finishes-at-once@const int stopping = st->stop_pending \&\& (st->status \& MS_ST_ON);@const int stopping = 0; if (st->stop_pending && (st->status & MS_ST_ON)) { st->stop_pending = 0; ms_event_push(sys, s, MS_CB_FINISHSTREAM, 0, 0); st->status = MS_ST_OFF; continue; }'
   'render:env-gain-ignored@resample(v, in, &p, ch) \* g);@resample(v, in, &p, ch));'
@@ -86,7 +86,7 @@ one() {   # one MUTANT: prints its line
     echo "  FAIL $name: the mutation changed nothing"; return
   fi
   if ! "$CC" -std=c11 -O1 -w -o "$d/core" "$d/tests/sdk/libmstream-core-host.c" \
-       "$d/sdk/libmstream/ms_core.c" "$d/sdk/libmstream/ms_dsp.c" "$d/sdk/libmstream/ms_mix.c" "$d/sdk/libmstream/ms_fx_plan.c" "$d/sdk/libmstream/ms_render.c" "$d/sdk/libmstream/ms_fft.c" -lm 2> "$d/build.err"; then
+       "$d/sdk/libmstream/ms_core.c" "$d/sdk/libmstream/ms_dsp.c" "$d/sdk/libmstream/ms_mix.c" "$d/sdk/libmstream/ms_adpcm.c" "$d/sdk/libmstream/ms_fx_plan.c" "$d/sdk/libmstream/ms_render.c" "$d/sdk/libmstream/ms_fft.c" -lm 2> "$d/build.err"; then
     echo "  FAIL $name: did not build"; return
   fi
   "$d/core" > "$d/run.out" 2>&1

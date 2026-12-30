@@ -2,10 +2,12 @@
  * worker with effects and the host test.
  *
  * Local store: only one target's block is here at a time (`block`); the others wait in main
- * memory.  `store` holds staged input while voices are rendered, work space and a bus's 8 channels
- * while its chain runs, and at the end the finished period.  The effects' work memory lies over
- * `block`: before a chain's effects run, the target that is here goes to main memory. */
+ * memory.  `store` holds a VAG stream while it is decoded, staged input while voices are rendered,
+ * work space and a bus's 8 channels while its chain runs, and at the end the finished period.  The
+ * effects' work memory lies over `block`: before a chain's effects run, the target that is here goes
+ * to main memory. */
 #include <string.h>
+#include "ms_adpcm.h"
 #include "ms_fft.h"
 #include "ms_fx.h"
 #include "ms_resample.h"
@@ -65,6 +67,33 @@ static void window(float *x) { for (int n = 0; n < N; n++) x[n] *= ms_eq_window[
 static void unwindow(float *x) { for (int n = 0; n < N; n++) x[n] /= ms_eq_window[n]; }
 
 static int zero(const float *x, int n) { for (int i = 0; i < n; i++) if (x[i] != 0.0f) return 0; return 1; }
+
+/* ---- VAG streams ---- */
+
+/* The most groups a voice needs: MS_FX_BLOCK frames at twice the rate, three more, and the start inside a group.
+ * The shortest buffer with sound gives two groups for 30 samples (one of 28 and a cut-off one of 2). */
+#define MOST_GROUPS (2u * ((2u * MS_FX_BLOCK + 3u + MS_ADPCM_SAMPLES) / 30u + 2u))
+_Static_assert(MS_ADPCM_MAX_PITCH == 2 * MS_OUTPUT_RATE, "twice the rate");
+_Static_assert(sizeof(ms_adpcm) + MOST_GROUPS * MS_ADPCM_CHANNELS * MS_ADPCM_BLOCK +
+               (MOST_GROUPS * MS_ADPCM_SAMPLES + 1u) * 2u * MS_ADPCM_CHANNELS + 15u <= sizeof store, "a VAG stream fits");
+
+/* Decodes each record of the batch once, in `store`; the samples and the history go back to the staging area, where
+ * the voices read the samples like any others.  The samples end inside 16 bytes that are the record's own. */
+static void decode(const ms_voice *voices, uint32_t count, uint64_t staging_ea)
+{
+	for (uint32_t i = 0; i < count; i++) {
+		const ms_voice *v = &voices[i];
+		if (!v->adpcm || (i && v->adpcm == voices[i - 1].adpcm)) continue;
+		const uint32_t at = MS_ADPCM_AT(v), pcm = v->in_offset - at;   /* the samples are behind the blocks */
+		const uint32_t groups = (pcm - (uint32_t)sizeof(ms_adpcm)) / ((uint32_t)v->channels * MS_ADPCM_BLOCK);
+		if (groups > MOST_GROUPS) continue;
+		uint8_t *const here = (uint8_t *)store;
+		ms_fx_get(here, staging_ea + at, pcm);
+		ms_adpcm_decode((ms_adpcm *)(void *)here);
+		ms_fx_put(here + pcm, staging_ea + at + pcm, (ms_adpcm_bytes(groups, v->channels) - pcm + 15u) & ~15u);
+		ms_fx_put(here, staging_ea + at, sizeof(((ms_adpcm *)0)->next));
+	}
+}
 
 /* ---- staged input, as much of it at a time as `store` holds ---- */
 
@@ -308,6 +337,7 @@ uint32_t ms_fx_render(const ms_fx_job *j, const ms_voice *voices, uint32_t count
 		kept = 0;
 	}
 	ms_fx_pages(job);
+	decode(voices, count, staging_ea);
 
 	/* the voices, target by target: each change of target moves two blocks */
 	uint64_t targets = 0;

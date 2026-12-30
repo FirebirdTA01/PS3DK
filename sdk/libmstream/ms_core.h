@@ -4,6 +4,7 @@
 #ifndef MS_CORE_H
 #define MS_CORE_H
 #include "ms_names.h"
+#include "ms_adpcm.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -70,6 +71,10 @@ typedef struct ms_stream {
 	uint32_t env_release_ms;                /* CellMSEnvelope.ReleaseRate: ms to fall by full scale */
 	float release_value;                    /* the envelope value while releasing */
 	uint8_t hist[MS_CHANNELS * 4];          /* the last consumed input frame (cubic interpolation) */
+	/* CELL_MS_ADPCM (ms_adpcm.h): `offset` stays at a group of blocks, adpcm_at counts the samples used of it */
+	uint32_t adpcm_hist[2][2];              /* [channel][newest first]: the decoder's values before that group */
+	uint32_t adpcm_state;                   /* changes when the history is no longer the running batch's */
+	uint32_t adpcm_at;
 	const float *eq_bands;                  /* cellMSCoreSetEQ: the caller's 512 band factors */
 	float dry_played[MS_CHANNELS][MS_CHANNELS];   /* the last period's effective volumes outside any equaliser: 0 when silent */
 	/* bytes: the streams and their effect slots share the published memory size (MS_STREAM_ROOM) */
@@ -183,6 +188,18 @@ static inline ms_slot *ms_bus_slots(const ms_system *sys, int b) { return ms_str
 /* Lay the system out in `memory` (size from ms_needed_size).  0, or -1 when the
  * layout would not fit (a build-time bug; the host test proves it never does). */
 int ms_system_init(ms_system *sys, void *memory, const ms_config *c);
+
+/* A CELL_MS_ADPCM stream begins anew at a block: no history, and what a running batch brings back is dropped. */
+void ms_adpcm_reset(ms_stream *st);
+/* Such a stream moves on by `frames`: like ms_stream_consume, or, without `turns`, no further than the end of the
+ * playing buffer and without a callback.  Returns the groups of blocks that are used up. */
+uint32_t ms_adpcm_consume(ms_system *sys, int s, uint32_t frames, int turns);
+/* The samples of the group of blocks at `at` of a buffer of `size` bytes, 0 at its end.  A buffer below one block
+ * has none (measured). */
+static inline uint32_t ms_adpcm_group(uint32_t size, uint32_t at)
+{
+	return size < MS_ADPCM_BLOCK || at >= size ? 0 : ms_adpcm_samples(size - at);
+}
 
 /* streams: lowest free number, or -1 when none is free */
 int ms_stream_open(ms_system *sys);

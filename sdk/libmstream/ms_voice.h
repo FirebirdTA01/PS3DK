@@ -26,6 +26,7 @@
 #define MS_IN_PCM16_BE 0
 #define MS_IN_PCM16_LE 1
 #define MS_IN_FLOAT32  2
+#define MS_IN_ADPCM    3   /* a stream's; its voices read what ms_adpcm.h decodes, as MS_IN_PCM16_BE */
 
 /* Where a voice goes (only the worker with effects, ms_fx.h, knows more than the first). */
 #define MS_TARGET_OUTPUT 0
@@ -48,6 +49,7 @@ typedef struct ms_voice {
 	uint32_t eq_offset;                    /* bytes into the staging area of the 512 band factors, 0: no equaliser */
 	int32_t target;                        /* MS_TARGET_*: where the sound goes (0 without effects) */
 	int32_t raw;                           /* the target is a bus that works on samples: no window */
+	uint32_t adpcm;                        /* 1 + the place of its ms_adpcm record in the staging area; 0: none */
 } __attribute__((aligned(16))) ms_voice;
 
 /* Bytes one input frame occupies (all channels), 0 for formats not handled. */

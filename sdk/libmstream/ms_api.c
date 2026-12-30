@@ -115,13 +115,21 @@ int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *data)
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return -1;
 	if (!data || data->numChannels < 1 || data->numChannels > MS_CHANNELS) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
+	/* CELL_MS_ADPCM: one or two channels; a start inside the buffer must be at a block, because there is no way to
+	 * decode from the middle of one (the platform plays noise there) */
+	if (data->inputType == CELL_MS_ADPCM && (data->numChannels > MS_ADPCM_CHANNELS || data->initialOffset < 0 ||
+	    (data->initialOffset && ((uint32_t)data->initialOffset % (MS_ADPCM_BLOCK * (uint32_t)data->numChannels) ||
+	                             (uint32_t)data->initialOffset >= data->FirstBufferSize)))) {
+		ms_set_error(CELL_MS_ERROR_INVAL); return -1;
+	}
 	if (st->info_set) { ms_set_error(CELL_MS_ERROR_BADMODE); return -1; }   /* measured: once for each open */
 	st->subbus = data->SubBusGroup;
 	ms_stream_route_reset(st, data->SubBusGroup, ms_sys.config.subs);
 	st->buf[0] = (const uint8_t *)data->FirstBuffer; st->size[0] = data->FirstBufferSize;
 	st->buf[1] = (const uint8_t *)data->SecondBuffer; st->size[1] = data->SecondBufferSize;
 	st->offset = (uint32_t)(data->initialOffset > 0 ? data->initialOffset : 0);
-	st->frac = 0;
+	st->frac = 0; st->adpcm_at = 0;
+	ms_adpcm_reset(st);
 	st->pitch = data->Pitch; st->channels = data->numChannels; st->initial_offset = data->initialOffset;
 	st->input_type = data->inputType; st->flags = data->flags;
 	st->info_set = 1;
@@ -149,6 +157,8 @@ void cellMSStreamSetFirstRead(const int streamNo, const void *Addr, const int si
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return;
 	st->buf[0] = (const uint8_t *)Addr; st->size[0] = size > 0 ? (uint32_t)size : 0; st->offset = 0; st->frac = 0;
+	st->adpcm_at = 0;
+	ms_adpcm_reset(st);   /* measured */
 }
 
 void cellMSStreamSetSecondRead(const int streamNo, const void *Addr, const int size)

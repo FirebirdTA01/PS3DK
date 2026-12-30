@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "ms_adpcm.h"
 #include "ms_fx_plan.h"
 #include "ms_mix.h"
 
@@ -68,6 +69,7 @@ static uint8_t staging[MS_STAGE_BYTES] __attribute__((aligned(128)));
 static float out[512 * 8], plain[512 * 8];
 static int refuse, batches, room, fresh;   /* fresh: the next batch is the first of a new worker */
 
+void spoil_store(void);
 static int render_fx(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
 {
 	(void)ctx; (void)staged; batches++;
@@ -78,6 +80,7 @@ static int render_fx(void *ctx, uint32_t count, uint32_t staged, int batch, int 
 	const ms_fx_chain *const c = (const ms_fx_chain *)(uintptr_t)j->chains_ea;
 	for (uint32_t i = 0; i < j->stream_chains; i++) CHECK(c[i].first_out + c[i].wet_outs <= MS_FX_MAX_OUTS - MS_MAX_FX_PATHS);   /* the rest is for the buses */
 	const float *o = 0;
+	spoil_store();
 	sys.fx_alive = ms_fx_render(ms_fx_current(), voices, count, (uint64_t)(uintptr_t)staging, &o, batch, final);
 	CHECK(!o == !final); if (o) memcpy(out, o, sizeof out);
 	return 0;
@@ -182,8 +185,98 @@ static void compare(const char *what, int effects, int equalisers, float toleran
 static float block[1536];   /* what a first block gives: two periods of channel 0 */
 static void two(void) { for (int t = 0; t < 2; t++) { period(); for (int i = 0; i < 512; i++) block[t * 512 + i] = out[8 * i]; } }
 
+/* ---- VAG streams: the same scene with the sound as VAG blocks and as 16-bit PCM is the same, bit by bit ---- */
+
+enum { STREAMS = 20, GROUPS = 240 };
+static uint8_t vag[STREAMS][GROUPS * 32], pcm[STREAMS][GROUPS * 28 * 4];
+static float heard_pcm[7][512 * 8];
+static void vag_sound(int s, int channels, int groups)
+{
+	static struct { ms_adpcm r; uint8_t data[GROUPS * 32 + GROUPS * 28 * 4 + 16]; } one_record __attribute__((aligned(16)));
+	uint8_t *const blocks = one_record.data;
+	for (int i = 0; i < groups * channels * 16; i++) vag[s][i] = (uint8_t)(rnd() * 256.0f);
+	for (int i = 0; i < groups * channels; i++) { vag[s][16 * i] = (uint8_t)(pick(5) << 4 | (3 + pick(5))); }
+	memset(&one_record.r, 0, sizeof one_record.r); memcpy(blocks, vag[s], (size_t)(groups * channels * 16));
+	for (int i = 0; i < groups * channels; i++) blocks[16 * i + 1] = 28;
+	one_record.r.groups = one_record.r.keep = (uint32_t)groups; one_record.r.channels = (uint32_t)channels;
+	ms_adpcm_decode(&one_record.r);
+	memcpy(pcm[s], blocks + groups * channels * 16 + 2 * channels, (size_t)(groups * channels * 56));
+}
+static ms_stream *vag_stream(int as_vag, int s, int channels, uint32_t groups, int pitch)
+{
+	ms_stream *x = stream(1, 0);
+	x->buf[0] = as_vag ? vag[s] : pcm[s]; x->size[0] = groups * (uint32_t)channels * (as_vag ? 16u : 56u);
+	x->channels = channels; x->pitch = pitch; x->input_type = as_vag ? MS_IN_ADPCM : MS_IN_PCM16_BE; x->dry[0][0] = 0.0f;
+	return x;
+}
+static void vag_scene(int as_vag, int time, int bus_effect, int equalisers)
+{
+	static const int pitches[5] = { 48000, 96000, 22050, 44100, 31000 };
+	system_of(STREAMS, 1, 1); sys.time_buses = time ? 2 : 0;
+	for (int c = 0; c < 8; c++) sys.bus_vol[1][1][c][c] = 0.5f;
+	if (equalisers) { sys.bus_eq_bands[1] = bands[1]; sys.bus_eq_dry[1] = sys.bus_eq_wet[1] = 1; }
+	for (int s = 0; s < STREAMS; s++) {
+		const int ch = 1 + (s & 1);
+		ms_stream *x = vag_stream(as_vag, s, ch, s == 7 ? 40 : GROUPS, pitches[s % 5]);
+		for (int c = 0; c < ch; c++) { x->dry[c][s % 8] = 0.1f; x->wet[c][(s + 3) % 8] = 0.2f; x->wet_in_gains[c] = 0.7f; }
+		if (equalisers && s % 3 == 0) { x->eq_bands = bands[0]; x->eq_dry = x->eq_wet = 1; }
+		if (s % 2 == 1) put(ms_stream_slots(&sys, s), 0, time ? GAIN_T : GAIN_F)->gain = 0.5f;
+		if (s == 5) { memset(x->dry, 0, sizeof x->dry); memset(x->wet, 0, sizeof x->wet); }   /* silent, its effect runs */
+		if (s == 7) { x->flags = MS_STREAM_AUTOCLOSE; ((params *)(void *)ms_stream_slots(&sys, s)->param)->keep = 1; }
+	}
+	if (bus_effect) put(ms_bus_slots(&sys, 1), 2, time ? GAIN_T : GAIN_F)->gain = 0.5f;
+}
+static int same_log(const params *a, const params *b) { return a->calls == b->calls && !memcmp(a->state, b->state, sizeof a->state) && !memcmp(a->in, b->in, sizeof a->in); }
+static void vag_streams(void)
+{
+	seed = 77; for (int k = 0; k < 4; k++) for (int i = 0; i < 512; i++) bands[k][i] = 0.2f + rnd();
+	for (int s = 0; s < STREAMS; s++) vag_sound(s, 1 + (s & 1), GROUPS);
+	for (int c = 0; c < 8; c++) {
+		params log[2][2]; int same = 1, loud = 0;
+		for (int as_vag = 0; as_vag < 2; as_vag++) {
+			vag_scene(as_vag, c & 1, c >> 1 & 1, c >> 2);
+			for (int t = 0; t < 7; t++) {
+				if (t == 3 || t == 5) for (int s = 2; s < 5; s += 2) sys.streams[s].bypass_dry = sys.streams[s].bypass_wet = t == 3;   /* only decoded, beside others */
+				period(); CHECK(batches > 1);
+				if (!as_vag) memcpy(heard_pcm[t], out, sizeof out);
+				else {
+					/* a silent PCM stream takes no voice, a silent VAG stream does: the batches end at other streams then,
+					 * and the last bit of a sum depends on the order */
+					float most = 0.0f; for (int i = 0; i < 512 * 8; i++) most = fmaxf(most, fabsf(out[i] - heard_pcm[t][i]));
+					if (most > (t >= 3 && t <= 5 ? 1e-6f : 0.0f)) { printf("VAG scene %d: period %d differs by %g\n", c, t, (double)most); same = 0; }
+				}
+				for (int i = 0; i < 512 * 8; i++) if (fabsf(out[i]) > 0.001f) loud = 1;
+			}
+			log[as_vag][0] = *(params *)(void *)ms_stream_slots(&sys, 5)->param; log[as_vag][1] = *(params *)(void *)ms_stream_slots(&sys, 7)->param;
+		}
+		CHECK(same && loud);
+		CHECK(log[0][0].calls == 7 && same_log(&log[0][0], &log[1][0]));
+		CHECK(log[0][1].state[6] >> 16 > 0 && same_log(&log[0][1], &log[1][1]));   /* the data ended, the effect goes on */
+	}
+	/* the largest record: twice the rate, two channels, and a buffer that gives two blocks for 30 samples */
+	for (int k = 0; k < 2; k++) vag[0][16 * k] = 4;
+	vag[0][32] = 4; vag[0][34] = 0x35; vag[0][35] = 0x77;
+	{
+		static struct { ms_adpcm r; uint8_t data[64 + 58 * 4 + 16]; } r __attribute__((aligned(16)));
+		memset(&r, 0, sizeof r); memcpy(r.data, vag[0], 35); r.data[1] = 28; r.data[33] = 2; r.r.groups = r.r.keep = 2; r.r.channels = 2;
+		ms_adpcm_decode(&r.r); memcpy(pcm[0], r.data + 64 + 4, 30 * 4);
+	}
+	int same = 1, loud = 0;
+	for (int as_vag = 0; as_vag < 2; as_vag++) {
+		system_of(2, 1, 1); ms_stream *x = vag_stream(as_vag, 0, 2, 1, 96000);
+		x->buf[1] = x->buf[0]; x->size[0] = x->size[1] = as_vag ? 35 : 120;
+		x->dry[0][0] = x->dry[1][1] = 1.0f; x->eq_bands = bands[0]; x->eq_dry = 1; put(ms_stream_slots(&sys, 0), 0, PASS_F);
+		for (int t = 0; t < 4; t++) {
+			period(); if (!as_vag) memcpy(heard_pcm[t], out, sizeof out); else if (memcmp(heard_pcm[t], out, sizeof out)) same = 0;
+			for (int i = 0; i < 512 * 8; i++) if (fabsf(out[i]) > 0.001f) loud = 1;
+		}
+	}
+	CHECK(same && loud);
+}
+
 int main(void)
 {
+	vag_streams();
 	/* smooth sound: what effects on frequencies lose at 24 kHz is not in it */
 	for (size_t i = 0; i < sizeof in / 2; i++) samples((int)i, (float)(0.25 * sin((double)i * 0.011) + 0.2 * sin((double)i * 0.0037 + 1.0)));
 	compare("no effects, no equalisers", 0, 0, 1e-6f);

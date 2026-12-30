@@ -53,6 +53,12 @@ The version stamped into builds is generated from the most recent
   SPU with `vagconv decode`, before it plays, and prints how long 1, 16 and 64 voices take.  It has not
   been run on a console yet.
 
+- **`libmstream`: VAG streams play.**  A stream with the input type `CELL_MS_ADPCM` was accepted and stayed
+  silent; now it sounds, decoded on the SPU, with one or two channels.  The samples follow the platform's
+  arithmetic, not that of `vagconv decode`.  `cellMSStreamSetInfo` refuses more than two channels and an
+  `initialOffset` that is not at a block inside the buffer.
+  Guide: `docs/sdk/libmstream.md`.
+
 - **Sample `hello-ppu-xmb-icon`: an animated icon on the XMB.**  Its build makes an `ICON1.PAM`
   with `pamftool create` and puts it into the package.  The video and the script that draws it are
   included.  Playback on a console has not been tried yet.

@@ -10,7 +10,13 @@
  * An effect runs only on a stream or bus that works in its domain.
  *
  * Keep nothing between two calls but in `param`: static data is shared by every stream and bus
- * that uses the effect, and `work` is scratch memory that other effects use too. */
+ * that uses the effect, and `work` is scratch memory that other effects use too.
+ *
+ * The stack is small: stay well below 15 KiB with everything you call.  Large buffers go into `work`,
+ * never into local arrays.
+ *
+ * DMA: an effect uses tag 2 (CELL_MS_EFFECT_DMA_TAG) and waits for all its transfers before it returns.
+ * Tag 1 is the library's. */
 #ifndef __PS3DK_CELL_MSTREAM_EFFECT_H__
 #define __PS3DK_CELL_MSTREAM_EFFECT_H__
 
@@ -28,6 +34,7 @@ extern "C" {
 #define CELL_MS_EFFECT_PARAM_BYTES    248     /* the slot's parameters, 16-byte aligned */
 #define CELL_MS_EFFECT_PARAM_OWN      128     /* from here on the effect may write: it is kept */
 #define CELL_MS_EFFECT_WORK_BYTES     40960   /* 128-byte aligned */
+#define CELL_MS_EFFECT_DMA_TAG        2       /* the tag of an effect's own transfers */
 
 typedef struct CellMSEffectInfo {
 	int call;               /* a stream: -1; a bus: which of its 8 mask pairs */
