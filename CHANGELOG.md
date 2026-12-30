@@ -165,6 +165,11 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler` does less work to compile large shaders and emits the same programs.**  Dead code
+  elimination indexes the definitions once and removes unused instructions in one pass per block.
+  Compiling one large fragment shader took 16.53 billion host instructions, down from 31.34 billion;
+  small shaders take about as many as before.
+
 - **`gtfconv`: `--help` prints to standard output and ends with 0**, as the other tools do.
 
 - **`rsx-cg-compiler`: what `-O0` and `-O4` do is described as it is.**  The documentation and
