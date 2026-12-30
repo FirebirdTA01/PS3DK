@@ -229,7 +229,6 @@ NUL1_BODY='a U+0000 (NUL) at code index 1'
 SURR0_BODY='an unpaired surrogate at code index 0'
 SURR1_BODY='an unpaired surrogate at code index 1'
 UNKNOWN_BODY='unknown character'
-EMPTY_INCLUDE_BODY='Failed to read include file'
 EMPTY_MAIN_BODY="entry point 'main' not found"
 UTF32_BODY='UTF-32'
 
@@ -426,21 +425,11 @@ accept nest_on on utf16_nested_f.cg
 same_bytes nest_on nestctl_off "on: a nested UTF-16LE include must compile to the plain-nested bytes"
 printf '  %-40s == control\n' "on: nested UTF-16LE include"
 
-# A BOM-only UTF-16LE header (2 bytes) as an #include.  The baseline policy
-# is in unchanged preprocessor.cpp (handleInclude): an empty include file is
-# refused ("Failed to read include file").  We do NOT broaden that here.
-#   off: the include read sees a UTF-16 BOM and is refused by the decoder,
-#        with the --extension=utf16 hint (located at the include path).
-#   on : the mark is consumed, leaving an EMPTY header, which is refused by
-#        the empty-header policy -- byte-for-byte the same refusal as the plain
-#        0-byte header below.  Both are exit-1, no artifact, no extension hint.
+# Once the mark is consumed, a BOM-only header contributes no tokens.
 refuse "off: BOM-only UTF-16LE include"     bominc_off  off sce_fp_rsx utf16_include_only_f.cg          yes 'inc_utf16only.h:1:1: error:' "$UTF16_BODY"
-# baseline control: a 0-byte include refuses under the empty-header policy,
-# and it is NOT an extension error (no --extension hint).
-refuse "off: empty-include baseline (0-byte)" bomincctl  off sce_fp_rsx utf16_include_only_control_f.cg no  'Failed to read include file' 'inc_utf16only_plain.h'
-# on: the BOM is consumed -> empty header -> the SAME baseline refusal.
-refuse "on : BOM-only UTF-16LE include -> empty" bominc_on on  sce_fp_rsx utf16_include_only_f.cg          no  'Failed to read include file' 'inc_utf16only.h'
-printf '  %-40s baseline\n' "BOM-only UTF-16LE include (empty-header policy)"
+accept bomincctl off utf16_include_only_control_f.cg
+accept bominc_on on utf16_include_only_f.cg
+same_bytes bominc_on bomincctl "BOM-only UTF-16LE include differs from a zero-byte header"
 
 # ---------------------------------------------------------------------------
 # A file that is ONLY the UTF-16 BOM.  Off: the BOM refusal with hint.

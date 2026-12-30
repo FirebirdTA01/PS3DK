@@ -329,6 +329,10 @@ The version stamped into builds is generated from the most recent
   (`unknown option: <arg>`, exit 1) instead of being taken as a file name.  A
   path that begins with `./-` is still a path.
 
+- **`rsx-cg-compiler` accepts empty headers.**  An empty `#include` still
+  appears in the dependency file. A header containing only a byte order mark
+  works the same way with the matching extension enabled.
+
 - **NMake build folders.** The SPU and shader helpers that use depfiles now
   warn once per configure if a short Windows path can hide changes to included files.
 

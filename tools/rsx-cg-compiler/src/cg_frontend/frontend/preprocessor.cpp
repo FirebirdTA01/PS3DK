@@ -2,7 +2,8 @@
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
-#include <fstream>
+#include <cstdio>
+#include <memory>
 #include <cctype>
 #include <cerrno>
 #include <stdexcept>
@@ -572,11 +573,6 @@ void Preprocessor::processInclude(const std::string& directive, std::string& out
 		currentProcessingFile = filepath;
 
 		std::string fileContent = readFile(filepath);
-
-		if (fileContent.empty())
-		{
-			throw std::runtime_error("Failed to read include file: " + filepath);
-		}
 
 		if (!noLineMarkers)
 		{
@@ -2174,21 +2170,24 @@ std::string Preprocessor::findIncludeFile(const std::string& filename, bool isSy
 
 std::string Preprocessor::readFile(const std::string& filepath)
 {
-	std::ifstream file(filepath, std::ios::binary);
-	if (!file.is_open())
+	const auto closeFile = [](std::FILE* f) { std::fclose(f); };
+	std::unique_ptr<std::FILE, decltype(closeFile)> file(std::fopen(filepath.c_str(), "rb"), closeFile);
+	if (!file)
 	{
 		throw std::runtime_error("Failed to open file: " + filepath);
 	}
 
-	std::stringstream buffer;
-	buffer << file.rdbuf();
-	std::string text = buffer.str();
-	// The hook sees this file's raw bytes and nothing else, before the
-	// caller's emptiness check and before any #line text is put in front
-	// of them: a rule about how a file may BEGIN has to run where offset 0
-	// is still offset 0.  What the hook leaves behind is what the include
-	// is: a header that is only a byte order mark, admitted, is an empty
-	// header and is treated exactly as an empty header is.
+	// An empty header reaches EOF on the first read. Check for a read error
+	// separately, including an error after a successful partial read.
+	std::string text;
+	char buffer[8192];
+	while (const auto n = std::fread(buffer, 1, sizeof buffer, file.get()))
+		text.append(buffer, n);
+	if (std::ferror(file.get()))
+		throw std::runtime_error("Failed to read include file: " + filepath);
+
+	// Even a header with no tokens goes through the hook for dependency
+	// tracking. The hook may itself consume the whole file (a lone BOM).
 	if (sourceTextHook_)
 	{
 		sourceTextHook_(text, filepath);

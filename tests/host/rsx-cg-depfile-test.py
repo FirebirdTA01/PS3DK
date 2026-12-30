@@ -65,6 +65,72 @@ class Shader(unittest.TestCase):
                      (self.out, self.src, self.outer, self.inner)]
             self.assertEqual(self.dep.read_text(encoding='utf-8'), names[0] + ': ' + ' '.join(names[1:]) + '\n')
 
+    def test_empty_includes(self):
+        header = self.inc / 'empty.h'
+        # The nested include also exercises a read beyond the first 8 KiB.
+        write(self.outer, ' ' * 8192 + '#include "empty.h"\n')
+        for profile, semantic in [('sce_fp_rsx', 'COLOR'), ('sce_vp_rsx', 'POSITION')]:
+            def emit(include, *flags):
+                write(self.src, '#define A 2.0\n' + include + '#define B 0.25\n'
+                      f'float4 main(float4 p : TEXCOORD0) : {semantic} {{ return p * A + B; }}\n')
+                self.out.unlink(missing_ok=True)
+                self.dep.unlink(missing_ok=True)
+                run(compiler, '-p', profile, '-I', self.inc, *flags, '--depfile', self.dep,
+                    '--emit-container', self.out, self.src)
+                return self.out.read_bytes()
+
+            plain = emit('')
+            self.assertTrue(plain)
+            for operand, content, flags in [
+                ('"empty.h"', b'', []),
+                ('<empty.h>', b'', []),
+                ('"outer.cginc"', b'', []),
+                ('"empty.h"', b' \t\n', []),
+                ('"empty.h"', b'/* comment */', []),
+                ('"empty.h"', b'\xef\xbb\xbf', ['--extension=bom']),
+                ('"empty.h"', b'\xff\xfe', ['--extension=utf16']),
+                ('"empty.h"', b'\xfe\xff', ['--extension=utf16']),
+            ]:
+                with self.subTest(profile=profile, operand=operand, content=content):
+                    header.write_bytes(content)
+                    self.assertEqual(emit(f'#include {operand}\n' * 2, *flags), plain)
+                    rule = self.dep.read_text(encoding='utf-8')
+                    self.assertEqual(rule.count(header.as_posix().replace(' ', '\\ ')), 1, rule)
+
+    def test_after_empty_include(self):
+        write(self.inner, '')
+        write(self.outer, '#include "deep/values.h"\n')
+        write(self.src, '#include <outer.cginc>\n\nfloat4 main() : COLOR { return unknown; }\n')
+        result = self.compile(fail=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b'one.fcg:3:', result.stderr)
+        self.assertIn(b'unknown', result.stderr)
+
+    def check_include_failure(self, name, message):
+        write(self.src, f'#include "{name}"\nfloat4 main() : COLOR {{ return 1; }}\n')
+        result = self.compile('--depfile', self.dep, fail=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(message, result.stderr)
+        self.assertIn(name.encode(), result.stderr)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(self.dep.exists())
+
+    def test_bad_include(self):
+        self.check_include_failure('missing.h', b'Cannot find include file:')
+        (self.inc / 'folder.h').mkdir()
+        # A directory can fail at open on Windows and at read on Linux.
+        self.check_include_failure('folder.h', b'Failed to open file:' if os.name == 'nt'
+                                   else b'Failed to read include file:')
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX file modes')
+    def test_unreadable_include(self):
+        write(self.inner, '')
+        self.inner.chmod(0)
+        self.addCleanup(self.inner.chmod, 0o600)
+        if os.access(self.inner, os.R_OK):
+            self.skipTest('this user can read mode 000')
+        self.check_include_failure('deep/values.h', b'Failed to open file:')
+
     def test_special_characters(self):
         # Use a literal backslash on Unix and native path separators on Windows.
         name = 'a #$' + ('\\b' if os.name != 'nt' else 'b') + '.h'

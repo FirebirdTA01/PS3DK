@@ -38,12 +38,12 @@ shaders_dir="tools/rsx-cg-compiler/tests/shaders"
 FLAG='--extension=bom'
 
 # The sources the flag may move, and only these: one leading mark on the
-# main source, on an include, on a nested include, on both.  Paths relative
-# to the repo root.  A BOM-only file is NOT here: with the mark consumed it
-# is an empty file, which refuses in both modes for the empty file's reason.
+# main source or in a header. Stripping the mark can leave a valid empty
+# header, while a main source containing only the mark still has no entry.
 expected_flips=(
     "$shaders_dir/extensions/bom_f.cg"
     "$shaders_dir/extensions/bom_include_f.cg"
+    "$shaders_dir/extensions/bom_only_include_f.cg"
     "$shaders_dir/extensions/bom_nested_include_f.cg"
     "$shaders_dir/extensions/bom_both_f.cg"
 )
