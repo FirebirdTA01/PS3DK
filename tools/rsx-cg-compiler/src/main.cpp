@@ -5,13 +5,16 @@
  * builds the hardware-agnostic IRModule, then lowers + emits NV40 ucode.
  */
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <sstream>
 #include <optional>
 #include <string>
@@ -41,6 +44,7 @@
 #include "cg_container_fp.h"
 #include "cg_container_vp.h"
 #include "version.h"
+#include "native_path.h"
 
 extern "C" {
 #include "ffp_emit.h"
@@ -55,6 +59,8 @@ namespace
 struct CompilerContext
 {
     std::string              inputFile;
+    std::string              depfile;
+    std::vector<std::string> dependencies;
     std::string              entryName = "main";
     std::vector<std::string> includeDirs;
     std::string              containerOutPath;  // --emit-container <path>
@@ -96,6 +102,7 @@ void usage()
         "  -DNAME / -DNAME=VALUE Define a macro before preprocessing\n"
         "                         (the last value of a repeated name wins)\n"
         "  --no-stdlib            Skip the embedded Cg standard-library header\n"
+        "  --depfile <path>       Write Make dependencies for the emitted container\n"
         "  --emit-container <p>   Write the .vpo/.fpo container to <p> (binary)\n"
         "  --emit-cgb-container <p> Write the compact CGB\\0 container to <p> (binary)\n"
         "  --general-lowering     Accepted and ignored: the general path is\n"
@@ -270,6 +277,10 @@ std::string runPreprocessor(const std::string& sourceCode,
     pp.setSourceTextHook([&ctx](std::string& text, const std::string& path)
     {
         rsx_cg::admitSourceText(text, path, ctx.extensions);
+        // Record the resolved name here, before #line can change diagnostics.
+        auto& files = ctx.dependencies;
+        if (!ctx.depfile.empty() && std::find(files.begin(), files.end(), path) == files.end())
+            files.push_back(path);
     });
     std::string out = pp.process(composed.str(), ctx.inputFile);
     ctx.alphakillSamplers = pp.alphakillSamplers();
@@ -326,6 +337,111 @@ static void printProgramStats(bool fragment, const std::vector<uint32_t>& words,
                  insns, constBlocks, patched, fp.embeddedUniforms.size(), unsigned(fp.registerCount),
                  kills, words.size() * 4);
 }
+
+namespace fs = std::filesystem;
+
+// GCC-style depfile quoting. Keep literal Unix backslashes, doubling
+// those immediately before escaped whitespace. Use '/' on Windows.
+std::string depName(const fs::path& path)
+{
+    std::string name;
+    size_t slashes = 0;
+    for (char c : path.generic_u8string())
+    {
+        if (c == '\r' || c == '\n')
+            throw std::runtime_error("newline in file name");
+        if (c == '#' && slashes)
+            throw std::runtime_error("backslash before # in file name: " + path.string());
+        if (c == ' ' || c == '\t' || c == '#')
+            name.append(slashes + 1, '\\');
+        if (c == '$') name += '$';
+        name += c;
+        slashes = c == '\\' ? slashes + 1 : 0;
+    }
+    if (slashes)
+        throw std::runtime_error("trailing backslash in file name: " + path.string());
+    return name;
+}
+
+// Prepare the rule before touching the shader. Publish it only after
+// both writes succeed. A private directory keeps staging exclusive.
+struct Depfile
+{
+    fs::path destination;
+    fs::path output;
+    fs::path directory;
+    fs::path temporary;
+
+    void prepare(const CompilerContext& ctx, const fs::path& target)
+    {
+        output = target;
+        destination = rsx_cg::nativePath(ctx.depfile);
+        const auto& dest = destination;
+        if (!fs::is_directory(fs::absolute(target).parent_path()))
+            throw std::runtime_error("missing shader output directory");
+        for (const auto& path : {dest, target})
+        {
+            const auto status = fs::symlink_status(path);
+            if (!fs::exists(status)) continue;
+            if (!fs::is_regular_file(status))
+                throw std::runtime_error("expected a regular file: " + path.string());
+            for (const auto& file : ctx.dependencies)
+                if (fs::equivalent(path, rsx_cg::nativePath(file)))
+                    throw std::runtime_error("would overwrite an input: " + file);
+        }
+        const auto a = fs::weakly_canonical(fs::absolute(dest));
+        const auto b = fs::weakly_canonical(fs::absolute(target));
+#ifdef _WIN32
+        const bool same = _wcsicmp(a.c_str(), b.c_str()) == 0;
+#else
+        const bool same = a == b;
+#endif
+        if (same || (fs::exists(dest) && fs::exists(target) && fs::equivalent(dest, target)))
+            throw std::runtime_error("same file as the shader output");
+
+        std::string rule = depName(target) + ":";
+        for (const auto& file : ctx.dependencies)
+            rule += " " + depName(rsx_cg::nativePath(file));
+        rule += '\n';
+
+        // An interrupted build can leave a directory here. Never reuse it.
+        for (size_t n = 0; ; ++n)
+        {
+            fs::path stage = dest;
+            stage += ".tmp" + std::to_string(n);
+            std::error_code ec;
+            if (fs::create_directory(stage, ec))
+            {
+                directory = std::move(stage);
+                break;
+            }
+            if (ec && ec != std::errc::file_exists)
+                throw fs::filesystem_error("cannot create temporary directory", stage, ec);
+        }
+        temporary = directory / "rule";
+        std::ofstream stream(temporary, std::ios::binary);
+        stream << rule;
+        stream.close();
+        if (!stream)
+            throw std::runtime_error("cannot write temporary file");
+    }
+
+    void discardShader(const std::string& name) const
+    {
+        std::error_code error;
+        fs::remove(output, error);
+        if (error)
+            std::fprintf(stderr, "rsx-cg-compiler: cannot remove %s: %s\n",
+                         name.c_str(), error.message().c_str());
+    }
+
+    ~Depfile()
+    {
+        std::error_code ignored;
+        if (!temporary.empty()) fs::remove(temporary, ignored);
+        if (!directory.empty()) fs::remove(directory, ignored);
+    }
+};
 
 // The whole compile, from source text to a container (or the ucode dump).
 // main() drives it for one file; --psgl-ffp-library calls it once per
@@ -963,6 +1079,17 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             *containerOut = std::move(containerBytes);
             return 0;
         }
+        Depfile dep;
+        try
+        {
+            if (!ctx.depfile.empty())
+                dep.prepare(ctx, rsx_cg::nativePath(outPath));
+        }
+        catch (const std::exception& e)
+        {
+            std::fprintf(stderr, "rsx-cg-compiler: depfile %s: %s\n", ctx.depfile.c_str(), e.what());
+            return 1;
+        }
         std::ofstream of(outPath, std::ios::binary | std::ios::trunc);
         if (!of)
         {
@@ -973,10 +1100,25 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         }
         of.write(reinterpret_cast<const char*>(containerBytes.data()),
                  static_cast<std::streamsize>(containerBytes.size()));
+        if (!ctx.depfile.empty()) of.close();
         if (!of)
         {
             std::fprintf(stderr, "rsx-cg-compiler: write failed\n");
+            if (!ctx.depfile.empty()) dep.discardShader(outPath);
             return 1;
+        }
+        if (!ctx.depfile.empty())
+        {
+            std::error_code error;
+            fs::rename(dep.temporary, dep.destination, error);
+            if (error)
+            {
+                // A new shader next to an old rule can look up to date.
+                std::fprintf(stderr, "rsx-cg-compiler: depfile %s: %s\n",
+                             ctx.depfile.c_str(), error.message().c_str());
+                dep.discardShader(outPath);
+                return 1;
+            }
         }
         return 0;
     }
@@ -1256,6 +1398,15 @@ int main(int argc, char** argv)
         {
             flags.dumpPreprocess = true;
         }
+        else if (arg == "--depfile")
+        {
+            if (i + 1 == argc || !argv[i + 1][0] || !ctx.depfile.empty())
+            {
+                std::fprintf(stderr, "rsx-cg-compiler: --depfile needs exactly one path\n");
+                return 1;
+            }
+            ctx.depfile = argv[++i];
+        }
         else if (arg == "--emit-container" && i + 1 < argc)
         {
             ctx.containerOutPath = argv[++i];
@@ -1372,6 +1523,15 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    if (!ctx.depfile.empty())
+    {
+        if (flags.dumpPreprocess || (ctx.containerOutPath.empty() && ctx.cgbContainerOutPath.empty()))
+        {
+            std::fprintf(stderr, "rsx-cg-compiler: --depfile requires a container output\n");
+            return 1;
+        }
+        ctx.dependencies.push_back(ctx.inputFile);
+    }
     std::string sourceCode = slurpFile(ctx.inputFile);
     return compileProgram(ctx, sourceCode, flags, nullptr);
 }

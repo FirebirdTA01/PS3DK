@@ -157,6 +157,7 @@ separate argument: `-I dir`, not `-Idir`; `-p sce_fp_rsx`, not
 
 | Option | Default | Effect |
 |---|---|---|
+| `--depfile <path>` | none | Write a Make-style dependency rule for the output of `--emit-container` or `--emit-cgb-container`. See [Tracking includes](#tracking-includes). |
 | `--emit-container <path>` | none | Write the binary program container (`.vpo`/`.fpo`) to `<path>`. |
 | `--emit-cgb-container <path>` | none | Write the compact CGB container instead (see [Outputs](#outputs)). Mutually exclusive with `--emit-container`; giving both is an error. |
 
@@ -464,6 +465,45 @@ The compiler itself does not look at the file extension; the profile comes
 from `-p`. The build helpers and `scripts/shader-compile-check.py` pick the
 profile from `.vcg`/`.fcg` (and the check script also from a `_v`/`_f`
 name suffix on `.cg` files).
+
+### Tracking includes
+
+```sh
+rsx-cg-compiler -p sce_fp_rsx -I "common headers" --depfile water.d \
+    --emit-container water.fpo water.fcg
+```
+
+The rule in `water.d` names `water.fpo` as the target. Its prerequisites are
+`water.fcg` and the files the preprocessor read, including nested includes
+found through `-I`. Inactive branches and names supplied by `#line` add
+nothing. The compiler escapes spaces, `#` and `$` and uses forward slashes
+on Windows. The depfile is UTF-8. On Unix, avoid a literal backslash at the
+end of a name or immediately before `#`. Make and Ninja interpret those names
+differently and the compiler refuses them with `--depfile`.
+Run the build tool from the compiler's working directory when using relative
+paths. A failed compile, including a missing include, leaves
+any previous depfile intact. Use a separate depfile for each output.
+
+`ps3_add_cg_shader_rsxcgc` checks the compiler's help at configure time.
+With a compiler that supports `--depfile`, editing an included file rebuilds
+the shaders that used it and relinks the program. Reconfigure after upgrading
+the compiler. With Makefiles and CMake before 4.0, removing a header and
+its include can cause repeated rebuilds of that shader until you run CMake
+again. With NMake and a non-ASCII build path this can also happen with
+CMake 4.3.1. NMake may also reassemble and relink unchanged programs in
+such paths. Use Ninja to avoid the extra work.
+
+Older compilers still build with just the shader source tracked. If a shader
+contains an include line, CMake warns once per configure. A line inside a
+comment or inactive branch may trigger the warning too.
+With those compilers or with `ps3_add_cg_shader` (cgcomp), **list every
+included file by hand** in the same CMake directory as the shader command.
+For example, after adding `water.fcg` with the default output name, use
+
+```cmake
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/water.fpo"
+    APPEND DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/common headers/light.cginc")
+```
 
 ### Preprocessor
 
