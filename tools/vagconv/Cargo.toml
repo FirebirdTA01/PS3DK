@@ -19,4 +19,5 @@ path = "src/lib.rs"
 project-file.workspace = true
 ps3dk-version.workspace = true
 same-file = "1.0"
+sound-edit = { path = "../sound-edit" }
 thiserror.workspace = true

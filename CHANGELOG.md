@@ -15,6 +15,10 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`vagconv encode --exact-loop` fits a loop to whole VAG blocks.** It adjusts
+  the sample rate and reports any silence added before the sound. See the
+  [loop guide](docs/tools/vagconv.md#fit-a-loop-to-whole-blocks).
+
 - **`pamf-gui` opens and saves PAMF projects.** Save the video, optional sound,
   rates and output path as a `.pamfproj` on the Create tab. Open it again in the
   window or run `pamftool build` with the same file. See the

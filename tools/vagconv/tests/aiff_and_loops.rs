@@ -1118,3 +1118,82 @@ fn cli_complete_range_suggestions_for_loop_and_file_loop() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn exact_stored_loop_and_aligned_identity() {
+    let dir = temp_dir("exact-file");
+    let pcm = hand_samples(410);
+    let aiff = form_from_chunks(b"AIFF", &[
+        aiff_comm_chunk(1, 410, 16, RATE_48000_EXT, None),
+        aiff_ssnd_chunk(&pcm, false, 0, 0),
+        aiff_mark_chunk(&[(1, 101, b"start"), (2, 382, b"stop")]),
+        aiff_inst_chunk((1, 1, 2), (0, 0, 0)),
+    ]);
+    let wav = wav_from_chunks(&[wav_fmt_chunk(1, 48000), wav_data_chunk(&pcm),
+        wav_smpl_chunk(&[(0, 101, 381, 0, 0)])]);
+    for (input, data) in [("a.aif", aiff), ("b.wav", wav)] {
+        std::fs::write(dir.join(input), data).unwrap();
+        let (code, _, msg) = run_in(&dir, &["encode", input, "bad.vag", "--file-loop"]);
+        assert_eq!(code, 4);
+        assert!(msg.contains("nearest valid"));
+        let (code, _, _) = run_in(&dir, &["encode", input, input, "--exact-loop", "--file-loop"]);
+        assert_ne!(code, 0);
+        let out = format!("{input}.vag");
+        let (code, _, msg) = run_in(&dir, &["encode", input, &out, "--exact-loop", "--file-loop"]);
+        assert_eq!(code, 0, "{msg}");
+        assert!(msg.contains("11 leading") && msg.contains("28 omitted"), "{msg}");
+        let data = std::fs::read(dir.join(&out)).unwrap();
+        let info = vag_info(&data).unwrap();
+        assert_eq!(info.loop_range, Some((112, 392)));
+        assert_eq!(info.sample_rate, 47829);
+        assert!(run_in(&dir, &["info", &out]).1.contains("47829 Hz"));
+    }
+    assert_eq!(std::fs::read(dir.join("a.aif.vag")).unwrap(), std::fs::read(dir.join("b.wav.vag")).unwrap());
+    for (name, opt) in [("plain.vag", vec![]), ("exact.vag", vec!["--exact-loop"])] {
+        let mut args = vec!["encode", "a.aif", name, "--loop", "28:364"];
+        args.extend(opt);
+        assert_eq!(run_in(&dir, &args).0, 0);
+    }
+    assert_eq!(std::fs::read(dir.join("plain.vag")).unwrap(), std::fs::read(dir.join("exact.vag")).unwrap());
+}
+
+#[test]
+fn exact_whole_stereo_and_batch() {
+    let dir = temp_dir("exact-batch");
+    let stereo = hand_samples(534);
+    let wav = |rate| vagconv::write_wav(&stereo, 2, rate).unwrap();
+    std::fs::write(dir.join("up.wav"), wav(48000)).unwrap();
+    std::fs::write(dir.join("low.wav"), wav(8000)).unwrap();
+    std::fs::write(dir.join("bad.wav"), vagconv::write_wav(&stereo[..200], 2, 44100).unwrap()).unwrap();
+    let (status, _, msg) = run_in(&dir, &["encode", "--whole-loop", "--exact-loop", "--out-dir", "pairs", "up.wav", "bad.wav", "low.wav"]);
+    assert_ne!(status, 0);
+    assert!(msg.contains("48000 Hz limit") && msg.contains("5%") && msg.contains("84") && msg.contains("112"), "{msg}");
+    assert_eq!(msg.matches("leading").count(), 2);
+    assert!(!dir.join("pairs/bad_L.vag").exists());
+    for (file, rate) in [("up", 50337), ("low", 8390)] {
+        for (side, suffix) in [("left", "L"), ("right", "R")] {
+            let one = format!("{file}-{suffix}.vag");
+            let (code, _, msg) = run_in(&dir, &["encode", &format!("{file}.wav"), &one, "--whole-loop", "--exact-loop", "--channel", side]);
+            assert_eq!(code, 0, "{msg}");
+            let data = std::fs::read(dir.join(&one)).unwrap();
+            assert_eq!(data, std::fs::read(dir.join(format!("pairs/{file}_{suffix}.vag"))).unwrap());
+            let info = vag_info(&data).unwrap();
+            assert_eq!(info.sample_rate, rate);
+            assert_eq!(info.loop_range, Some((0, 280)));
+        }
+    }
+}
+
+#[test]
+fn exact_requires_one_loop_and_no_override() {
+    let dir = temp_dir("exact-flags");
+    for options in [vec![], vec!["--whole-loop", "--rate", "8000"], vec!["--whole-loop", "--exact-loop"],
+                    vec!["--file-loop", "--whole-loop"]] {
+        let mut args = vec!["encode", "absent.wav", "out.vag", "--exact-loop"];
+        args.extend(options);
+        let (status, _, msg) = run_in(&dir, &args);
+        assert_eq!(status, 1, "{msg}");
+        assert!(!msg.contains("unknown option") && msg.contains("loop"), "{msg}");
+        assert!(!dir.join("out.vag").exists());
+    }
+}

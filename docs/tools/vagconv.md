@@ -28,8 +28,8 @@ cargo build --release --manifest-path tools/Cargo.toml -p vagconv
 ## Usage
 
 ```
-vagconv encode IN OUT.vag [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ]
-vagconv encode --out-dir DIR [--force | --skip-existing] [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--rate HZ] IN...
+vagconv encode IN OUT.vag [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ | --exact-loop]
+vagconv encode --out-dir DIR [--force | --skip-existing] [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--rate HZ | --exact-loop] IN...
 vagconv build [--out-dir DIR] [--force] PROJECT.vagproj
 vagconv decode IN.vag OUT.wav
 vagconv decode --out-dir DIR [--force | --skip-existing] IN.vag...
@@ -283,6 +283,41 @@ if the input file carries a stored loop, a note on stderr mentions it and points
 to `--file-loop`.  Damaged `smpl`, `MARK` or `INST` chunks never stop a plain
 encode without `--file-loop`.  An invalid loop is always refused before any
 output file is written.
+
+### Fit a loop to whole blocks
+
+Add `--exact-loop` to one of the three loop options to keep the selected
+sound through the last frame of the loop. The range is in input frames per
+channel. Without this option the alignment checks above still apply.
+
+```bat
+vagconv encode sound.wav sound.vag --loop 101:48101 --exact-loop
+vagconv encode --out-dir loops --file-loop --exact-loop a.wav b.aiff
+```
+
+The first example at 48000 Hz writes 47992 Hz into the VAG header. Its
+loop has 47992 frames (1714 blocks). The converter puts 11 silent frames
+before the intro, so the loop starts at frame 112 and ends just before
+48104. The loop still lasts one second. The converter reports the two
+rates and ranges, the padding, the number of frames omitted after the
+loop and the pitch error in cents. Run `vagconv info` on the VAG file to
+see the new rate.
+
+The converter rounds the loop length to the nearest multiple of 28,
+rounding ties up. It resamples the intro and the loop by the same ratio
+and adds at most 27 frames of silence before the sound. Filtering wraps
+inside the loop at both ends. The two channels of a stereo pair use the
+same positions, also when exporting just one with `--channel`. A loop
+that already fits gives exactly the ordinary encode. Some very short loops
+can click at the join because the first block uses the preceding samples
+for prediction and those samples can change on repeat.
+
+The input loop needs at least 28 frames. A change of more than 5% or a
+pitch error above one cent after rounding to whole Hz is refused. For a
+short loop try repeating it several times in the input and looping the
+longer section. Check the new rate against the player, especially when it
+crosses 48000 Hz. Each batch input has its own rate. This option is for
+`encode` only and cannot be combined with `--rate`.
 
 ## Quality
 

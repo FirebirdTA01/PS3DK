@@ -1,6 +1,6 @@
 //! vagconv: convert between WAV/AIFF (PCM 16-bit) and VAG (SPU ADPCM).
 //!
-//!   vagconv encode IN OUT.vag [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ]
+//!   vagconv encode IN OUT.vag [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ | --exact-loop]
 //!   vagconv build [--out-dir DIR] [--force] PROJECT.vagproj
 //!   vagconv decode IN.vag OUT.wav
 //!   vagconv info IN
@@ -16,7 +16,7 @@ mod output;
 
 use project_file::VagLoop;
 use vagconv::encoding::{
-    describe_stored_loop, encode_sound, encode_sound_with_channel, read_sound, stereo_path,
+    describe_stored_loop, encode_exact_loop, LoopFit, encode_sound, encode_sound_with_channel, read_sound, stereo_path,
     ChannelChoice, EncodeErr, LoopNote, LoopOrigin,
 };
 use std::path::{Path, PathBuf};
@@ -27,8 +27,8 @@ use vagconv::{
 };
 
 const USAGE: &str = "usage:
-  vagconv encode IN OUT.vag [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ]
-  vagconv encode --out-dir DIR [--force | --skip-existing] [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--rate HZ] IN...
+  vagconv encode IN OUT.vag [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ | --exact-loop]
+  vagconv encode --out-dir DIR [--force | --skip-existing] [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--rate HZ | --exact-loop] IN...
   vagconv build [--out-dir DIR] [--force] PROJECT.vagproj
   vagconv decode IN.vag OUT.wav
   vagconv decode --out-dir DIR [--force | --skip-existing] IN.vag...
@@ -46,6 +46,7 @@ options:
     --loop START:END     loop range in samples; both must be multiples of 28
     --file-loop          use the loop stored in the input WAV (smpl) or AIFF (INST/MARK)
     --whole-loop         loop the entire sound (0 to length; length must be a multiple of 28)
+    --exact-loop         fit to 28-frame blocks with one of the loop options (instead of --rate)
     --name TEXT           VAG stream name (up to 16 bytes; single-file mode only)
     --rate HZ             sample rate written into the VAG header
 
@@ -146,6 +147,31 @@ fn loop_note(input: &Path, origin: LoopOrigin, note: LoopNote) {
     }
 }
 
+#[derive(Default)]
+struct EncodeOptions {
+    loop_spec: Option<VagLoop>,
+    rate: Option<u32>,
+    channel: Option<ChannelChoice>,
+    exact: bool,
+}
+
+impl EncodeOptions {
+    fn encode(&self, input: &Path, sound: &vagconv::PcmSound, name: Option<&str>)
+        -> Result<(Vec<Vec<u8>>, Option<LoopFit>), EncodeErr>
+    {
+        let note = |note| loop_note(input, LoopOrigin::Cli, note);
+        if self.exact {
+            let spec = self.loop_spec.clone().expect("exact loop checked at argument parsing");
+            let (data, fit) = encode_exact_loop(input, sound, spec, name, self.channel, note)?;
+            Ok((data, Some(fit)))
+        } else {
+            let data = encode_sound_with_channel(input, sound, self.loop_spec.clone(), LoopOrigin::Cli,
+                name, self.rate, self.channel, note)?;
+            Ok((data, None))
+        }
+    }
+}
+
 fn encode_cmd(args: &[String]) -> ExitCode {
     let mut positional: Vec<PathBuf> = Vec::new();
     let mut out_dir: Option<PathBuf> = None;
@@ -154,6 +180,8 @@ fn encode_cmd(args: &[String]) -> ExitCode {
     let mut explicit_loop: Option<(u64, u64)> = None;
     let mut file_loop = false;
     let mut whole_loop = false;
+    let mut exact = false;
+    let mut loop_options = 0;
     let mut name: Option<String> = None;
     let mut rate: Option<u32> = None;
     let mut channel: Option<ChannelChoice> = None;
@@ -184,6 +212,7 @@ fn encode_cmd(args: &[String]) -> ExitCode {
             "--force" | "-f" => force = true,
             "--skip-existing" => skip_existing = true,
             "--loop" => {
+                loop_options += 1;
                 i += 1;
                 match args.get(i) {
                     Some(v) => {
@@ -204,10 +233,18 @@ fn encode_cmd(args: &[String]) -> ExitCode {
                     None => return fail("--loop needs START:END".into()),
                 }
             }
+            "--exact-loop" => {
+                if exact {
+                    return fail("--exact-loop given twice".into());
+                }
+                exact = true;
+            }
             "--file-loop" => {
+                loop_options += 1;
                 file_loop = true;
             }
             "--whole-loop" => {
+                loop_options += 1;
                 whole_loop = true;
             }
             "--name" => {
@@ -250,6 +287,12 @@ fn encode_cmd(args: &[String]) -> ExitCode {
         return fail("--loop, --file-loop and --whole-loop cannot be combined".into());
     }
 
+    if exact && loop_options != 1 {
+        return fail("--exact-loop needs exactly one of --loop, --file-loop or --whole-loop".into());
+    }
+    if exact && rate.is_some() {
+        return fail("--exact-loop and --rate cannot be combined".into());
+    }
     let loop_spec = if let Some((start, end)) = explicit_loop {
         Some(VagLoop::Range { start, end })
     } else if whole_loop {
@@ -260,6 +303,7 @@ fn encode_cmd(args: &[String]) -> ExitCode {
         None
     };
 
+    let options = EncodeOptions { loop_spec, rate, channel, exact };
     if let Some(out_dir) = out_dir {
         if force && skip_existing {
             return fail("--force and --skip-existing cannot be combined".into());
@@ -277,7 +321,7 @@ fn encode_cmd(args: &[String]) -> ExitCode {
         } else {
             batch::ExistingMode::Refuse
         };
-        return batch::encode_batch(&positional, &out_dir, mode, loop_spec, rate, channel);
+        return batch::encode_batch(&positional, &out_dir, mode, options);
     }
 
     if force {
@@ -302,16 +346,7 @@ fn encode_cmd(args: &[String]) -> ExitCode {
     };
 
     let channels = sound.channels;
-    let channels_out = match encode_sound_with_channel(
-        &input,
-        &sound,
-        loop_spec,
-        LoopOrigin::Cli,
-        name.as_deref(),
-        rate,
-        channel,
-        |note| loop_note(&input, LoopOrigin::Cli, note),
-    ) {
+    let (channels_out, fit) = match options.encode(&input, &sound, name.as_deref()) {
         Ok(v) => v,
         Err(EncodeErr::Io(why)) => return fail(why),
         Err(EncodeErr::Format(why)) => return format_error(why),
@@ -341,6 +376,9 @@ fn encode_cmd(args: &[String]) -> ExitCode {
         eprintln!("vagconv: wrote {} ({} bytes)", output.display(), channels_out[0].len());
     }
 
+    if let Some(fit) = fit {
+        eprintln!("vagconv: {}: {fit}", input.display());
+    }
     ExitCode::SUCCESS
 }
 

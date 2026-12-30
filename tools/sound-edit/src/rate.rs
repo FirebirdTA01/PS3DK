@@ -268,3 +268,60 @@ impl Editor {
         Ok(Some(Done { change, clipped }))
     }
 }
+
+/// Fit a loop in interleaved PCM to an exact number of frames. The loop
+/// starts on the first input frame of the loop. Before it use the same
+/// ratio and pad on the left. No sample after the loop is read.
+/// Returns None for invalid ranges, unsupported ratios or an oversized result.
+pub fn resample_loop(samples: &[i16], channels: usize, from: Range<usize>, to: Range<usize>) -> Option<Vec<i16>> {
+    if channels == 0 || samples.len() % channels != 0 || from.end > samples.len() / channels
+        || from.is_empty() || to.is_empty()
+    {
+        return None;
+    }
+    let (new, old) = ratio(to.len().try_into().ok()?, from.len().try_into().ok()?);
+    if new.max(old) > u64::from(MAX_RATE_FACTOR) * new.min(old) {
+        return None;
+    }
+    let intro = (from.start as u128 * u128::from(new)).div_ceil(u128::from(old));
+    let pad = to.start.checked_sub(usize::try_from(intro).ok()?)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(to.end.checked_mul(channels)?).ok()?;
+    out.resize(pad * channels, 0);
+    if new == old {
+        out.extend_from_slice(&samples[..from.end * channels]);
+        return Some(out);
+    }
+
+    let filter = Filter::new();
+    let narrow = (new as f64 / old as f64).min(1.0);
+    let reach = reach((new, old));
+    let count = 2 * reach + 2;
+    let mut edge = vec![0; count];
+    let at = |part: u64| weights(&filter, part as f64 / new as f64, reach, narrow);
+    let known: Vec<_> = if new * count as u64 <= MOST_KNOWN { (0..new).map(at).collect() } else { Vec::new() };
+    for i in pad..to.end {
+        // Negative positions before the loop need floor division as well.
+        let phase = (i as i128 - to.start as i128) * i128::from(old);
+        let whole = phase.div_euclid(i128::from(new));
+        let part = phase.rem_euclid(i128::from(new)) as u64;
+        let own;
+        let weights = match known.get(part as usize) {
+            Some(w) => w,
+            None => { own = at(part); &own }
+        };
+        for ch in 0..channels {
+            for (k, sample) in edge.iter_mut().enumerate() {
+                let p = whole + k as i128 - reach as i128;
+                let index = if i < to.start && p < 0 {
+                    from.start as i128 + p
+                } else {
+                    from.start as i128 + p.rem_euclid(from.len() as i128)
+                };
+                *sample = if index < 0 { 0 } else { samples[index as usize * channels + ch] };
+            }
+            out.push(dot(weights, &edge).round() as i16);
+        }
+    }
+    Some(out)
+}

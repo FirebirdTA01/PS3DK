@@ -6,14 +6,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use project_file::{place, VagLoop};
+use project_file::place;
 use vagconv::{decode_vag, write_wav, VagError};
 
 use vagconv::encoding::{
-    encode_sound_with_channel, read_sound, stereo_path, ChannelChoice, EncodeErr, LoopOrigin,
+    read_sound, stereo_path, ChannelChoice, EncodeErr,
 };
 
-use crate::{fail, loop_note, output};
+use crate::{fail, output, EncodeOptions};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ExistingMode {
@@ -313,22 +313,19 @@ pub fn encode_batch(
     raw_inputs: &[PathBuf],
     out_dir: &Path,
     mode: ExistingMode,
-    loop_spec: Option<VagLoop>,
-    rate: Option<u32>,
-    channel: Option<ChannelChoice>,
+    options: EncodeOptions,
 ) -> ExitCode {
-    encode_batch_with_hook(raw_inputs, out_dir, mode, loop_spec, rate, channel, || {})
+    encode_batch_with_hook(raw_inputs, out_dir, mode, options, || {})
 }
 
 fn encode_batch_with_hook(
     raw_inputs: &[PathBuf],
     out_dir: &Path,
     mode: ExistingMode,
-    loop_spec: Option<VagLoop>,
-    rate: Option<u32>,
-    channel: Option<ChannelChoice>,
+    options: EncodeOptions,
     before_work: impl FnOnce(),
 ) -> ExitCode {
+    let channel = options.channel;
     let inputs = match expand_inputs(raw_inputs) {
         Ok(v) => v,
         Err(why) => return fail(why),
@@ -403,17 +400,8 @@ fn encode_batch_with_hook(
         |input, input_id, targets, sources, force| {
             verify_input_unchanged(input, input_id)?;
             let sound = read_sound(input)?;
-            let channels_out = encode_sound_with_channel(
-                input,
-                &sound,
-                loop_spec.clone(),
-                LoopOrigin::Cli,
-                None,
-                rate,
-                channel,
-                |note| loop_note(input, LoopOrigin::Cli, note),
-            )
-            .map_err(|err| with_input_name(input, err))?;
+            let (channels_out, fit) = options.encode(input, &sound, None)
+                .map_err(|err| with_input_name(input, err))?;
             if channels_out.len() != targets.len() {
                 return Err(EncodeErr::Io(format!(
                     "{}: channel count changed while running",
@@ -436,6 +424,9 @@ fn encode_batch_with_hook(
                 );
             } else {
                 eprintln!("vagconv: wrote {} ({} bytes)", pairs[0].0.display(), pairs[0].1.len());
+            }
+            if let Some(fit) = fit {
+                eprintln!("vagconv: {}: {fit}", input.display());
             }
             Ok(())
         },
@@ -764,9 +755,7 @@ mod tests {
             &[a_wav.clone(), b_wav.clone()],
             &out_dir,
             ExistingMode::Force,
-            None,
-            None,
-            None,
+            Default::default(),
             || {
                 fs::remove_file(&a_wav).unwrap();
                 fs::rename(&replacement, &a_wav).unwrap();
@@ -783,9 +772,7 @@ mod tests {
             &[a_wav.clone(), b_wav.clone()],
             &out_dir,
             ExistingMode::Force,
-            None,
-            None,
-            None,
+            Default::default(),
             || {
                 fs::remove_file(&a_wav).unwrap();
                 fs::hard_link(&out_a, &a_wav).unwrap();

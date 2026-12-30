@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 pub use effects::{clips, level, longest_crossfade, loudest_volume, Done, Effect, PEAK_DB, VOLUME_DB};
-pub use rate::{rated_loop, Rated, RatedLoop, Rating, MAX_RATE_FACTOR};
+pub use rate::{rated_loop, resample_loop, Rated, RatedLoop, Rating, MAX_RATE_FACTOR};
 
 /// Samples of the opened sound that are still there, one after the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
