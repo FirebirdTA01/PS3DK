@@ -164,6 +164,11 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`ps3_add_self`: TITLE, APPID and CONTENTID now draw a warning.**  The function accepted the three
+  keywords and dropped them without a word; they have no effect there and belong to `ps3_add_pkg`.  Each
+  one that is set now draws one warning naming it and `ps3_add_pkg`; the keywords stay accepted, so no
+  build breaks.
+
 - **`gtfconv`: `--help` prints to standard output and ends with 0**, as the other tools do.
 
 - **`rsx-cg-compiler`: what `-O0` and `-O4` do is described as it is.**  The documentation and
