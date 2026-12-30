@@ -133,6 +133,9 @@ envelopes, the equaliser, loaded effects and the callbacks work as for PCM.
 - **Two channels** are one block for the left and one for the right in turn.  `cellMSStreamSetInfo`
   refuses more than two with `CELL_MS_ERROR_INVAL`.
 - **Pitch** works up to 96000.  From there to 192000 the stream moves as at 96000.
+- **A loop that starts later in the sound:** give that part as the second buffer, and again in each
+  `CELL_MS_CALLBACK_MOREDATA`.  Otherwise the whole sound follows the first loop, because the buffers
+  take turns.  Sample: `samples/audio/hello-mstream-vag`.
 - **Position:** `cellMSStreamGetCurrentPlayPos` gives the start of the block that is playing (of the
   pair of blocks with two channels).
 - **`initialOffset`** must be the start of a block inside the buffer: a multiple of 16, or of 32 with

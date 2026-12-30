@@ -9,7 +9,7 @@ ends it at any time.
 For one or two sounds, decoding on the PPU is simpler: see
 [`hello-ppu-vag`](../hello-ppu-vag/README.md).
 
-**Neither RPCS3 nor a PS3 has run it yet.**
+**RPCS3 has run it to the end, with 32-bit and 64-bit pointers.  A PS3 has not run it yet.**
 
 ## Who does what
 
