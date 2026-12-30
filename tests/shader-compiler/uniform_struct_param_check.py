@@ -168,9 +168,14 @@ float4 main(float4 x : TEXCOORD0, uniform U u) : COLOR { return g(u); }
 """
 # An ARRAY member is not flattened yet: refused by name (not measured as a
 # reference refusal - a named gap).
-ARRAY_MEMBER = """struct input { float2 a[2]; float2 b; };
-float4 main(float2 tc : TEXCOORD0, uniform input IN) : COLOR { return float4(tc * IN.b, 0, 1); }
-"""
+ELEMENTS_READ = '''struct S { float4 a[3]; float b; };
+float4 main(float4 x : TEXCOORD0, uniform S u) : COLOR
+{ return float4(u.a[2].x, u.a[0].y, u.a[1].z, u.a[2].w); }
+'''
+STRUCT_ARRAY_MEMBER = '''struct I { float4 a; };
+struct S { I i[2]; float b; };
+float4 main(float4 x : TEXCOORD0, uniform S u) : COLOR { return u.i[1].a * u.b; }
+'''
 
 
 def compile_one(compiler, work, name, text, profile):
@@ -448,11 +453,22 @@ def main():
             if not ok:
                 failures.append('%s read %s, want u.a' % (name, got))
 
-        rc, blob, err = compile_one(args.compiler, work, 'array_member', ARRAY_MEMBER, 'sce_fp_rsx')
+        # an array of numbers is read by element, an array of structs is refused
+        rc, blob, err = compile_one(args.compiler, work, 'array_member', ELEMENTS_READ, 'sce_fp_rsx')
+        if rc != 0 or not blob:
+            failures.append('array member refused: ' + (err.strip().splitlines() or ['?'])[-1])
+        else:
+            values = {'u.a[%d]' % k: [k + 0.125, k + 0.25, k + 0.5, k + 0.75] for k in range(3)}
+            got = fp_eval.evaluate(with_uniforms(blob, Container(blob), values), {'TEX0': [0.0] * 4})
+            want = [2.125, 0.25, 1.5, 2.75]
+            print('  array member: %s' % ('reads its elements' if got == want else 'WRONG %s' % got))
+            if got != want:
+                failures.append('array member read %s, want %s' % (got, want))
+        rc, blob, err = compile_one(args.compiler, work, 'struct_array_member', STRUCT_ARRAY_MEMBER, 'sce_fp_rsx')
         ok = rc == 1 and not blob and 'uniform-struct-entry-parameter' in err
-        print('  array member: %s' % ('refused by name' if ok else 'NOT refused (rc %d)' % rc))
+        print('  array of structs: %s' % ('refused by name' if ok else 'NOT refused (rc %d)' % rc))
         if not ok:
-            failures.append('array member: expected the named refusal, got rc %d' % rc)
+            failures.append('array of structs: expected the named refusal, got rc %d' % rc)
     for f in failures:
         print('FAIL:', f)
     print('uniform-struct-param: %s' % ('PASS' if not failures else 'FAIL (%d)' % len(failures)))

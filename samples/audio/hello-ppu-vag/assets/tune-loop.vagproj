@@ -1,0 +1,8 @@
+{
+  "project": "vag",
+  "version": 1,
+  "input": "tune.wav",
+  "output": "tune-loop.vag",
+  "name": "tune-loop",
+  "loop": "file"
+}

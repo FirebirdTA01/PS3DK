@@ -1,0 +1,5 @@
+static float h(float v) { return v + 1.0; }
+void main(float4 c : TEXCOORD0, out float4 o : COLOR)
+{
+    o = h(c);
+}

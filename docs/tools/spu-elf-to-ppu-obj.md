@@ -155,6 +155,13 @@ When the tool is installed, the raw-byte paths (default and `JOBBIN`) run
 of shipping it with the addresses left 0. `JOBBIN_WRAP` and `PPU_OBJECT` fail
 at configure time without the tool.
 
+A change in a header that a C, C++ or `.S` source includes, directly or not,
+builds that object and the image again. With Makefiles and a CMake before 4.0,
+an object whose header was deleted is built on every call until `cmake` runs
+again (or the build folder is new); the program is never an old one. With NMake,
+use the long path to the build folder so header edits take effect.
+See [NMake build paths](rsx-cg-compiler.md#nmake-build-paths).
+
 The other options: `LIBS` are `-l` names searched in the SPU library
 directories (two or more are wrapped in `--start-group`/`--end-group`);
 `CFLAGS` and `LDFLAGS` are appended; `LDSCRIPT` adds `-T <file>`;

@@ -1,0 +1,2 @@
+// file-scope-initializer-fold: control for fp_initfold_divzero_f, the same in a local.
+float4 main(float2 t : TEXCOORD0) : COLOR { float K = 1.0f / 0.0f; return float4(t * K, 0, 1); }

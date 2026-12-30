@@ -263,10 +263,12 @@ int main(void)
 		if (fabsf(got - want) > 0.01f) fail("GetCurrentEnv after k periods", (int)(got * 100), (int)(want * 100));
 	}
 	cellMSCoreStop(a, CELL_MS_KEYOFF);
-	/* the release falls by full scale every ReleaseRate (300) ms; from the envelope's
-	 * last value 0.5 that is 150 ms = 7200 frames = about 14.1 periods of 512, so the
-	 * stream reads OFF after 15 periods (the 15th drives the release to 0) */
-	run_periods(16);
+	/* the release takes ReleaseRate (300) ms at any level: 14400 frames = 28.1 periods
+	 * of 512, so the stream still plays after 27 periods and reads OFF after 29 */
+	run_periods(27);
+	if (cellMSStreamGetStatus(a) != CELL_MS_STREAM_ON)
+		fail("status during the release", cellMSStreamGetStatus(a), CELL_MS_STREAM_ON);
+	run_periods(3);
 	if (cellMSStreamGetStatus(a) != CELL_MS_STREAM_OFF)
 		fail("status after keyoff", cellMSStreamGetStatus(a), CELL_MS_STREAM_OFF);
 

@@ -16,6 +16,7 @@
 #include <cell/spurs/trace.h>
 #include <cell/spurs/workload.h>
 #include "../services.h"
+#include "tag_mask.h"
 
 CELL_SPU_LS_PARAM(16 * 1024, 16 * 1024);
 
@@ -56,8 +57,9 @@ static void put_report(uint64_t ea)
 }
 
 #define EXPECT(step, got, want) do { \
-        unsigned g_ = (unsigned)(got), w_ = (unsigned)(want); \
-        if (g_ != w_) { report(slots, (step), g_, w_); return; } } while (0)
+        unsigned g_ = (unsigned)KEEPS_MASK(got), w_ = (unsigned)(want); \
+        if (g_ != w_) { report(slots, (step), g_, w_); return; } \
+        if (mask_seen != MASK_MARK) { report(slots, MASK_STEP + (step), mask_seen, MASK_MARK); return; } } while (0)
 
 static void run(uint64_t slots, uint64_t eaReport)
 {
@@ -75,11 +77,11 @@ static void run(uint64_t slots, uint64_t eaReport)
     report_block.wid = wid;
 
     /* the "2" task services */
-    EXPECT(1, cellSpursYield2(), 0);
+    EXPECT(1, MAY_SWITCH(cellSpursYield2()), 0);
     (void)cellSpursTaskPoll2();
     report_block.waiting = 1;
     put_report(eaReport);
-    EXPECT(2, cellSpursWaitSignal2(), 0);       /* the PPU signals us */
+    EXPECT(2, MAY_SWITCH(cellSpursWaitSignal2()), 0);       /* the PPU signals us */
     report_block.waiting = 0;
 
     /* workload flag receiver: one receiver at a time */

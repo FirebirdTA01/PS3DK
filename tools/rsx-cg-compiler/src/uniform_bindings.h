@@ -16,6 +16,8 @@ struct ExplicitUniformBinding {
     // One base per array element, or one for an ordinary scalar/vector/matrix.
     // Unreferenced elements have no register. Matrix rows follow their base.
     std::vector<int> registers;
+    // Which of them the program uses, also when no register is recorded.
+    std::vector<bool> used;
 };
 
 struct ExplicitUniformBindings {
@@ -66,7 +68,26 @@ inline ExplicitUniformBindings resolveExplicitUniformBindings(
                                return static_cast<char>(std::toupper(c));
                            });
         }
+        // A bracketed C[n] records the bracket with the index parsed as a
+        // number: C[5] -> C[5], C[010] -> C[8].  The bracket is appended to
+        // whatever name the spelling gave (C, C1).
+        if (!explicitBank && !uniform.bracketText.empty()) {
+            const long long index = std::stoll(uniform.bracketText, nullptr, 0);
+            // Strip a trailing bracket-less "C" name and re-add with bracket.
+            const std::string baseName = binding.semantic.empty()
+                ? std::string("C")
+                : binding.semantic.substr(0, binding.semantic.find('[') == std::string::npos
+                                            ? binding.semantic.size() : binding.semantic.find('['));
+            binding.semantic = baseName + "[" + std::to_string(index) + "]";
+        }
+        // C<n> names register n and is shared.  C[n] and C name a register in
+        // the vertex profile and nothing in the fragment profile, not shared.
+        // C1[n] never comes here: its name is C1, no register (measured).
+        const std::string& written = uniform.rawSemanticName;
+        const bool numbered = explicitBank || (uniform.bracketText.empty() && !written.empty() &&
+            std::isdigit(static_cast<unsigned char>(written.back())));
         binding.registers.assign(static_cast<size_t>(std::max(0, count)), -1);
+        binding.used.assign(binding.registers.size(), false);
         bool ordinaryUsed = false;
         ArrayUniformUse arrayUse;
         for (const auto& block : entry.blocks) {
@@ -91,28 +112,28 @@ inline ExplicitUniformBindings resolveExplicitUniformBindings(
                     arrayUse.dynamic = true;
             }
         }
+        // A used register is refused from 256 on in the vertex profile and from
+        // 1024 on in the fragment profile, C[n] too; unused is never refused
+        // (measured).
+        const int64_t limit = vertexRegisters ? 256 : 1024;
         for (int element = 0; element < count; ++element) {
             const bool used = uniform.type.isArray()
                 ? arrayUse.dynamic || arrayUse.constantElements.count(element)
                 : ordinaryUsed;
             if (!used) continue;
+            binding.used[static_cast<size_t>(element)] = true;
             const int64_t first = static_cast<int64_t>(base) +
                                   static_cast<int64_t>(element) * rows;
-            // FP C<N> describes reflection, not a physical VP register.
-            // PS3_475 accepts FP C256 and matrix rows above it. Only the
-            // representation's integer limit applies on the FP side.
-            const int64_t limit = vertexRegisters ? 256 :
-                static_cast<int64_t>(std::numeric_limits<int>::max()) + 1;
             if (rows <= 0 || first < 0 || first + rows > limit) {
                 result.diagnostics.push_back(
                     std::string(vertexRegisters ? "nv40-general-vp: " : "cg-container-fp: ") +
                     "explicit constant binding " + binding.semantic +
-                    " for '" + uniform.name + (vertexRegisters
-                        ? "' exceeds c0..c255 for referenced element "
-                        : "' exceeds representable binding indices for referenced element ") +
+                    " for '" + uniform.name + "' exceeds c0..c" + std::to_string(limit - 1) +
+                    " for referenced element " +
                     std::to_string(element) + "; refusing");
                 continue;
             }
+            if (!vertexRegisters && !numbered) continue;
             binding.registers[static_cast<size_t>(element)] = static_cast<int>(first);
         }
         result.uniforms.emplace(uniform.valueId, std::move(binding));

@@ -1,0 +1,21 @@
+[package]
+name = "pamftool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Inspect, extract, create and rebuild PAMF (PlayStation Advanced Media Format) files"
+
+[[bin]]
+name = "pamftool"
+path = "src/main.rs"
+
+[lib]
+name = "pamftool"
+path = "src/lib.rs"
+
+[dependencies]
+project-file.workspace = true
+ps3dk-version.workspace = true
+thiserror.workspace = true

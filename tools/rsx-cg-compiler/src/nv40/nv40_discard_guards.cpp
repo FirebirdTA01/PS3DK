@@ -40,6 +40,15 @@ GuardSet intersect(const GuardSet& a, const GuardSet& b)
     return out;
 }
 
+// One condition both taken and not taken: no fragment satisfies the set.
+bool contradictory(const GuardSet& s)
+{
+    for (size_t i = 0; i < s.size(); ++i)
+        for (size_t k = i + 1; k < s.size(); ++k)
+            if (s[i].cond == s[k].cond && s[i].taken != s[k].taken) return true;
+    return false;
+}
+
 class FunctionPass
 {
 public:
@@ -282,6 +291,21 @@ private:
                 }
                 incoming.push_back(std::move(s));
             }
+            // An edge whose guard holds one branch condition both taken and
+            // not taken is never walked: the condition is one value, read
+            // once.  A loop expanded with both a `break` and a `continue`
+            // tests its "not left yet" flag again inside the arm that already
+            // tested it, and the false edge of that second test is such an
+            // edge.  It takes no part in the merge.  A block that only such
+            // edges reach keeps a guard of that kind, so the edges out of it
+            // are left out further down as well.
+            {
+                std::vector<GuardSet> walked;
+                for (GuardSet& s : incoming)
+                    if (!contradictory(s)) walked.push_back(std::move(s));
+                if (walked.empty()) walked.push_back(std::move(incoming.front()));
+                incoming = std::move(walked);
+            }
             GuardSet g = incoming.front();
             for (size_t k = 1; k < incoming.size(); ++k)
                 g = intersect(g, incoming[k]);
@@ -381,6 +405,20 @@ private:
                 if (!inst || inst->op != IROp::Discard) continue;
                 if (!inst->operands.empty()) continue;  // already guarded
                 if (g.empty()) { ++result_.unconditional; continue; }
+
+                // A branch on a known condition, taken the other way: this
+                // block is never reached, and its discard is no discard.
+                bool unreached = false;
+                for (const GuardLiteral& lit : g) {
+                    const auto* c = dynamic_cast<const IRConstant*>(fn_.getValue(lit.cond));
+                    if (c && c->type.isScalar() && std::holds_alternative<bool>(c->value) &&
+                        std::get<bool>(c->value) != lit.taken) unreached = true;
+                }
+                if (unreached) {
+                    b->instructions.erase(b->instructions.begin() + static_cast<std::ptrdiff_t>(i));
+                    --i;
+                    continue;
+                }
 
                 std::vector<std::unique_ptr<IRInstruction>> emitted;
                 IRValueID acc = InvalidIRValue;

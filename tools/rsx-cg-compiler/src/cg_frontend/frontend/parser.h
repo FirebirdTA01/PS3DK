@@ -114,6 +114,7 @@ private:
     std::shared_ptr<TypeNode> parseArrayType(std::shared_ptr<TypeNode> elementType);
     std::shared_ptr<TypeNode> parseArraySuffixes(std::shared_ptr<TypeNode> type);
     void retypeShadowedTypeNames();
+    void moveStructDefinitions();
     std::set<size_t> shadowedTypeTokens_;
     BaseType tokenToBaseType(TokenType type) const;
 
@@ -129,7 +130,9 @@ private:
     // (multiple-declarators).
     std::unique_ptr<DeclNode> parseTopLevelDeclaration(
         std::vector<std::unique_ptr<DeclNode>>* extraDeclarations = nullptr);
-    std::unique_ptr<StructDecl> parseStructDeclaration();
+    std::unique_ptr<StructDecl> parseStructDeclaration(
+        std::vector<std::unique_ptr<DeclNode>>* extraDeclarations);
+    bool atStructTypeName() const;
     // `struct` [name] `{` fields `}` and nothing after it, so the two
     // spellings that differ only in what FOLLOWS the body can share it.
     std::unique_ptr<StructDecl> parseStructBody();
@@ -164,15 +167,35 @@ private:
     // swallowed; `inline` has no storage meaning, so the caller rules on
     // whether it is legal (a function ignores it, anything else refuses).
     StorageQualifier parseStorageQualifier(bool* sawInline = nullptr);
-    bool lastStorageWasStatic_ = false;
+    struct DeclQualifiers
+    {
+        bool isConst = false, isStatic = false, isUniform = false, isExtern = false, isInline = false;
+        StorageQualifier direction = StorageQualifier::None;
+        bool any() const
+        {
+            return isConst || isStatic || isUniform || isExtern || direction != StorageQualifier::None;
+        }
+        StorageQualifier storage() const
+        {
+            return isConst ? StorageQualifier::Const
+                 : isStatic ? StorageQualifier::Static
+                 : isUniform ? StorageQualifier::Uniform
+                 : isExtern ? StorageQualifier::Extern : direction;
+        }
+    };
+    // Of the declaration being parsed: set by parseStorageQualifier and
+    // swallowAfterTypeQualifiers, read by parseVariableDeclaration.
+    DeclQualifiers qualifiers_;
+    void readQualifiers();
+    // Qualifiers after the type; returns whether there was an inline.
+    bool swallowAfterTypeQualifiers(StorageQualifier& storage);
     // Integral compile-time constants visible to array extents, innermost
     // scope last: a `static const int` with a constant initialiser maps to
-    // its value; any other declaration of the name maps to nullopt so it
+    // its value and whether it is unsigned; any other declaration of the name maps to nullopt so it
     // shadows an outer constant.
-    std::vector<std::unordered_map<std::string, std::optional<long long>>> constScopes_{1};
+    std::vector<std::unordered_map<std::string, std::optional<std::pair<long long, bool>>>> constScopes_{1};
     enum class ConstEval { Ok, NotConstant, NotIntegral };
-    ConstEval evalConstInt(const ExprNode* e, long long& out) const;
-   // set by parseStorageQualifier, read by parseVariableDeclaration
+    ConstEval evalConstInt(const ExprNode* e, long long& out, bool& isUnsigned) const;
     // Every type parseType() produces, counted: a declarator list takes the
     // LAST type named in an earlier initializer (parseMultipleVariableDeclarations).
     std::shared_ptr<TypeNode> lastParsedType_;
@@ -230,6 +253,7 @@ private:
     // ========================================================================
 
     std::unique_ptr<LiteralExpr> parseNumberLiteral();
+    std::unique_ptr<LiteralExpr> parseIntegerLiteral(const SourceLocation& loc, std::string digits);
     std::unique_ptr<LiteralExpr> parseBoolLiteral(bool value);
 
     // ========================================================================

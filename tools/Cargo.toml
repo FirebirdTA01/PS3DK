@@ -15,11 +15,14 @@ members = [
     "ps3dk-run/host",
     "psarc",
     "vagconv",
+    "vag-gui",
     "gtfconv",
+    "pamftool",
+    "pamf-gui",
 ]
-# ps3dk-version (the version string every tool prints) is a library and is
-# not listed here: it joins the workspace as a path dependency, and the list
-# above names only crates that ship binaries (scripts/list-rust-bins.sh).
+# ps3dk-version (the version string every tool prints) and project-file are
+# libraries and are not listed here: they join the workspace as path dependencies,
+# and the list above names only crates that ship binaries (scripts/list-rust-bins.sh).
 
 [workspace.package]
 # Fixed on purpose: Cargo hashes the crate version into every symbol, so a
@@ -46,6 +49,7 @@ md-5 = "0.10"
 num-bigint = "0.4"
 num-integer = "0.1"
 num-traits = "0.2"
+project-file = { path = "project-file" }
 ps3dk-version = { path = "ps3dk-version" }
 ps3dk-ui = { path = "ps3dk-ui" }
 object = { version = "0.36", default-features = false, features = ["read", "write", "elf", "std"] }

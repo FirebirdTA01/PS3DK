@@ -16,7 +16,8 @@
  * lie in `pages` and are called there.
  *
  * Local store: 132 KiB staging + 21 KiB voices + 16 KiB period + code; with effects 84 KiB pages,
- * 40 KiB for the effects' own use and 90 KiB of blocks (ms_fx_render.c). */
+ * 64 KiB for the effects' own use, shared with the block that is being mixed, and 58 KiB of
+ * other blocks (ms_fx_render.c). */
 #include <stdint.h>
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>
@@ -25,6 +26,7 @@
 #else
 #include <sys/spu_thread.h>
 #endif
+#include "ms_adpcm.h"
 #include "ms_job.h"   /* through -I. so the depfile names ./ms_job.h, which make matches */
 #ifdef MS_FX_WORKER
 #include <stddef.h>
@@ -35,7 +37,7 @@
 _Static_assert(sizeof(ms_fx_info) == sizeof(CellMSEffectInfo) && SAME(call) && SAME(in_mask) && SAME(out_mask) && SAME(state) && SAME(samples), "effect info");
 _Static_assert(sizeof(ms_fx_plug) == sizeof(CellMSEffect) && offsetof(ms_fx_plug, apply) == offsetof(CellMSEffect, apply) &&
                offsetof(ms_fx_plug, domain) == offsetof(CellMSEffect, domain), "effect");
-_Static_assert(MS_FX_BLOCK == CELL_MS_EFFECT_BLOCK && MS_FX_WORK_BYTES == CELL_MS_EFFECT_WORK_BYTES && MS_DSP_PARAM_BYTES == CELL_MS_EFFECT_PARAM_BYTES, "effect memory");
+_Static_assert(MS_FX_BLOCK == CELL_MS_EFFECT_BLOCK && MS_FX_WORK_BYTES >= CELL_MS_EFFECT_WORK_BYTES && MS_DSP_PARAM_BYTES == CELL_MS_EFFECT_PARAM_BYTES, "effect memory");
 #endif
 
 #define TAG 1u
@@ -135,6 +137,10 @@ static void serve(uint64_t job_ea)
 		if (count) dma(0, voices, job.voices_ea, count * (uint32_t)sizeof(ms_voice));
 		if (count && staged) dma(0, stage, job.staging_ea, staged);
 		dma_wait();
+		ms_adpcm_batch(voices, count, stage);
+		for (uint32_t i = 0; i < count; i++)   /* their histories go back; the PPU reads them after the completion below */
+			if (voices[i].adpcm && (!i || voices[i].adpcm != voices[i - 1].adpcm))
+				dma(1, stage + MS_ADPCM_AT(&voices[i]), job.staging_ea + MS_ADPCM_AT(&voices[i]), sizeof(((ms_adpcm *)0)->next));
 		ms_render_period(voices, count, stage, period, frames, (int)job.batch);
 #endif
 		if (job.final) {

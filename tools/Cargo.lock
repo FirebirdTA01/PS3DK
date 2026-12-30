@@ -2318,6 +2318,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "pamf-gui"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "eframe",
+ "pamftool",
+ "project-file",
+ "ps3dk-ui",
+ "ps3dk-version",
+ "rfd",
+ "tempfile",
+]
+
+[[package]]
+name = "pamftool"
+version = "0.0.0"
+dependencies = [
+ "project-file",
+ "ps3dk-version",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2468,6 +2491,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "project-file"
+version = "0.0.0"
+dependencies = [
+ "same-file",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "winapi-util",
 ]
 
 [[package]]
@@ -3000,6 +3034,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sound-edit"
+version = "0.0.0"
+
+[[package]]
 name = "spu-elf-to-ppu-obj"
 version = "0.0.0"
 dependencies = [
@@ -3272,10 +3310,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "vag-gui"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "cpal",
+ "eframe",
+ "project-file",
+ "ps3dk-ui",
+ "ps3dk-version",
+ "rfd",
+ "same-file",
+ "sound-edit",
+ "tempfile",
+ "vagconv",
+]
+
+[[package]]
 name = "vagconv"
 version = "0.0.0"
 dependencies = [
+ "project-file",
  "ps3dk-version",
+ "same-file",
+ "sound-edit",
  "thiserror 1.0.69",
 ]
 

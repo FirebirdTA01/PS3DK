@@ -217,6 +217,8 @@ pub fn page(ctx: &Context, contents: impl FnOnce(&mut Ui)) {
         .show(ctx, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
+                // Else a click with a moving pointer drags the page and throws it.
+                .drag_to_scroll(false)
                 .show(ui, |ui| {
                     Frame::none()
                         .inner_margin(Margin::symmetric(SPACE_XL + 4.0, SPACE_XL))
@@ -664,4 +666,39 @@ pub fn popover<R>(
                 .inner
         },
     )
+}
+
+/// Confirm replacing an existing project. The caller keeps the file identity
+/// until it has checked the answer against the file on disk.
+pub fn replace_project(ctx: &Context, file: &std::path::Path, changed: bool) -> Option<bool> {
+    modal(ctx, "replace-project", "Replace this project?", None, |ui| {
+        let path = file.display();
+        let text = if changed {
+            format!("{path} has changed on the disk since you opened it.")
+        } else {
+            path.to_string()
+        };
+        egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+            ui.add(egui::Label::new(text).wrap());
+        });
+        confirm_buttons(ui, "Replace")
+    })
+}
+
+/// Ask before closing or opening another document with unsaved changes.
+pub fn discard_changes(ctx: &Context, title: &str, text: &str, discard: &str) -> Option<bool> {
+    modal(ctx, "unsaved", title, Some(text), |ui| confirm_buttons(ui, discard))
+}
+
+fn confirm_buttons(ui: &mut Ui, action: &str) -> Option<bool> {
+    let mut answer = None;
+    dialog_buttons(ui, |ui| {
+        if danger_button(ui, action).clicked() {
+            answer = Some(true);
+        }
+        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            answer = Some(false);
+        }
+    });
+    answer
 }

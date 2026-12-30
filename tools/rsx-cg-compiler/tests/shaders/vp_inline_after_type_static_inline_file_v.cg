@@ -1,0 +1,2 @@
+float static inline h(float v) { return v + 1.0; }
+float4 main(float4 p : POSITION) : POSITION { return float4(h(p.x), p.yzw); }

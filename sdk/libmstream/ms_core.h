@@ -4,6 +4,7 @@
 #ifndef MS_CORE_H
 #define MS_CORE_H
 #include "ms_names.h"
+#include "ms_adpcm.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -68,13 +69,26 @@ typedef struct ms_stream {
 	float env_value;                        /* the last mixed block's value (GetCurrentEnv) */
 	float prio_level;                       /* lower = more important; MS_PRIORITY_OFF: not ranked */
 	uint32_t env_release_ms;                /* CellMSEnvelope.ReleaseRate: ms to fall by full scale */
-	float release_value;                    /* the envelope value while releasing */
+	float env_next[4];                      /* the gains of the next period: Play lets the old sound fall with them,
+	                                         * whatever cellMSEnvSetup or KEYOFF has changed since */
+	float release_value;                    /* while releasing: the factor on the envelope, from 1 to 0 */
 	uint8_t hist[MS_CHANNELS * 4];          /* the last consumed input frame (cubic interpolation) */
+	/* CELL_MS_ADPCM (ms_adpcm.h): `offset` stays at a group of blocks, adpcm_at counts the samples used of it */
+	uint32_t adpcm_hist[2][2];              /* [channel][newest first]: the decoder's values before that group */
+	uint32_t adpcm_state;                   /* changes when the history is no longer the running batch's */
+	uint32_t adpcm_at;
+	/* Play or SetFirstRead while it plays: the old sound crosses over into the new one in the next period.  Its input is
+	 * copied at the call (ms_stream_keep), because the application may take the old buffer back. */
+	struct {
+		uint32_t what;                      /* 0: nothing; MS_OLD_CUT and the chunks of the pool that hold the copy */
+		uint32_t calls;                     /* counts such calls */
+	} old;
 	const float *eq_bands;                  /* cellMSCoreSetEQ: the caller's 512 band factors */
 	float dry_played[MS_CHANNELS][MS_CHANNELS];   /* the last period's effective volumes outside any equaliser: 0 when silent */
 	/* bytes: the streams and their effect slots share the published memory size (MS_STREAM_ROOM) */
 	int8_t prio_bank;
 	uint8_t info_set;         /* cellMSStreamSetInfo has been accepted */
+	uint8_t late;             /* started by Play and not mixed yet: its sound comes initial_offset output samples late */
 	uint8_t env_on, env_bypass, env_exp;
 	uint8_t env_points, env_loop;   /* env_loop MS_ENV_NO_LOOP: hold the last point */
 	uint8_t releasing;        /* cellMSCoreStop(KEYOFF) with a release: falling */
@@ -91,6 +105,27 @@ typedef struct ms_stream {
 	uint8_t fx_ran;           /* they have run in this period */
 	int32_t fx_tail;          /* 0, or its data has ended and its effects go on: the state they get next */
 } ms_stream;
+
+/* The pool of the old sounds: 31 chunks, one for each bit of `what` but the last.  Calls may come from another thread
+ * than the mixer's, so chunks are taken and given back in one step each, and `what` changes hands in one step as well:
+ * who takes it out of the stream owns the chunks, and nobody else reads or writes them or gives them back. */
+#define MS_OLD_CUT    0x80000000u   /* the sound changes; without a chunk (none free, or it is too long) the old one is cut */
+#define MS_OLD_CHUNKS 31u
+#define MS_OLD_CHUNK  1088u         /* the head and one channel of 16 bits at 48000 Hz */
+#define MS_OLD_BYTES  (MS_OLD_CHUNKS * MS_OLD_CHUNK)
+typedef struct ms_old {              /* the head: complete before `what` is published, not changed after */
+	uint32_t state;                  /* the stream's adpcm_state: another one is another stream, or another start */
+	uint32_t frames, phase, step;    /* as in ms_voice */
+	uint32_t groups;                 /* CELL_MS_ADPCM */
+	uint32_t bytes;                  /* of what follows */
+	int32_t channels, input_type;
+	float gain[4];                   /* its envelope in the period in which it falls, for each MS_ENV_BLOCK */
+} ms_old;
+/* What the planner has taken for the stream whose period it plans, for all batches of that period. */
+typedef struct ms_old_plan {
+	int stream;                      /* -1: none */
+	uint32_t what, calls, state;     /* the stream's, when its period began */
+} ms_old_plan;
 
 /* One bus-to-bus route on one path (dry or wet). */
 typedef struct ms_route {
@@ -184,6 +219,18 @@ static inline ms_slot *ms_bus_slots(const ms_system *sys, int b) { return ms_str
  * layout would not fit (a build-time bug; the host test proves it never does). */
 int ms_system_init(ms_system *sys, void *memory, const ms_config *c);
 
+/* A CELL_MS_ADPCM stream begins anew at a block: no history, and what a running batch brings back is dropped. */
+void ms_adpcm_reset(ms_stream *st);
+/* Such a stream moves on by `frames`: like ms_stream_consume, or, without `turns`, no further than the end of the
+ * playing buffer and without a callback.  Returns the groups of blocks that are used up. */
+uint32_t ms_adpcm_consume(ms_system *sys, int s, uint32_t frames, int turns);
+/* The samples of the group of blocks at `at` of a buffer of `size` bytes, 0 at its end.  A buffer below one block
+ * has none (measured). */
+static inline uint32_t ms_adpcm_group(uint32_t size, uint32_t at)
+{
+	return size < MS_ADPCM_BLOCK || at >= size ? 0 : ms_adpcm_samples(size - at);
+}
+
 /* streams: lowest free number, or -1 when none is free */
 int ms_stream_open(ms_system *sys);
 /* Routing of a stream after SetInfo: gain 1 (dry and wet) on its own bus, nothing else. */
@@ -250,6 +297,12 @@ int ms_stream_effective(const ms_stream *st, const ms_path *paths, int count, in
 int ms_stream_close(ms_system *sys, int s);
 int ms_stream_status(const ms_system *sys, int s);
 int ms_stream_play(ms_system *sys, int s);
+/* The pool (see MS_OLD_CUT): takes room for `bytes`, 0 when there is none; the place of what was taken; gives it back. */
+uint32_t ms_old_take(uint32_t bytes);
+uint8_t *ms_old_at(uint32_t what);
+void ms_old_give(uint32_t what);
+extern ms_old_plan ms_old_planned;
+uint32_t ms_old_free(void);   /* the chunks nobody has, for the tests */
 void ms_stream_counts(const ms_system *sys, int *free_streams, int *used_streams);
 
 /* The stream has a buffer to go on with after the playing one. */

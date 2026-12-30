@@ -5,13 +5,16 @@
  * builds the hardware-agnostic IRModule, then lowers + emits NV40 ucode.
  */
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <sstream>
 #include <optional>
 #include <string>
@@ -21,6 +24,8 @@
 #include "parser.h"
 #include "preprocessor.h"
 #include "semantic.h"
+#include "nested_arrays.h"
+#include "struct_returns.h"
 #include "ir.h"
 #include "ir_builder.h"
 #include "ir_passes.h"
@@ -39,6 +44,7 @@
 #include "cg_container_fp.h"
 #include "cg_container_vp.h"
 #include "version.h"
+#include "native_path.h"
 
 extern "C" {
 #include "ffp_emit.h"
@@ -53,11 +59,19 @@ namespace
 struct CompilerContext
 {
     std::string              inputFile;
+    std::string              depfile;
+    std::vector<std::string> dependencies;
     std::string              entryName = "main";
     std::vector<std::string> includeDirs;
     std::string              containerOutPath;  // --emit-container <path>
     std::string              cgbContainerOutPath;  // --emit-cgb-container <path>
     bool                     noStdLib = false;
+
+    // -DNAME / -DNAME=VALUE, in the order given.  A name given twice keeps
+    // the LAST value (the C compilers' rule); the first occurrence is reported
+    // on stderr so a build script that meant to override does not do so
+    // silently.  Empty (the pair) means the name is defined with an empty body.
+    std::vector<std::pair<std::string, std::string>> defines;
 
     enum class Profile { Unknown, FragmentRsx, VertexRsx };
     Profile profile = Profile::VertexRsx;
@@ -85,7 +99,10 @@ void usage()
         "  -p, --profile <name>   sce_fp_rsx | sce_vp_rsx (default: sce_vp_rsx)\n"
         "  -e, --entry <name>     Entry function (default: main)\n"
         "  -I <dir>               Add include directory\n"
+        "  -DNAME / -DNAME=VALUE Define a macro before preprocessing\n"
+        "                         (the last value of a repeated name wins)\n"
         "  --no-stdlib            Skip the embedded Cg standard-library header\n"
+        "  --depfile <path>       Write Make dependencies for the emitted container\n"
         "  --emit-container <p>   Write the .vpo/.fpo container to <p> (binary)\n"
         "  --emit-cgb-container <p> Write the compact CGB\\0 container to <p> (binary)\n"
         "  --general-lowering     Accepted and ignored: the general path is\n"
@@ -112,14 +129,19 @@ void usage()
     std::fprintf(stderr,
         "\n"
         "Optimization (fragment profile only; VP output is insensitive):\n"
-        "  -O0                    Pack fragment scalars only where a program does\n"
-        "                         not fit the register budget otherwise\n"
+        "  -O0                    Pack fragment scalars only where a program is\n"
+        "                         estimated to need more than 48 registers, and\n"
+        "                         leave out five optional fragment steps: new\n"
+        "                         registers over the finished program, the order\n"
+        "                         with fewer values held, the build without\n"
+        "                         copies, removal of loads of 0, merging of\n"
+        "                         equal texture reads\n"
         "  -O1 / -O2 / -O3        Optimization level (default: -O1); all three\n"
         "                         give the same output: fragment scalars are\n"
         "                         packed into shared registers where that gives\n"
         "                         a program fewer registers\n"
-        "  -O4                    Reserved for optimisations that are not safe\n"
-        "                         by default; gives the default program today\n"
+        "  -O4                    Reserved for searches that cost compile time;\n"
+        "                         gives the default program today\n"
         "  --simplify-all         Remove every operation of a fragment program\n"
         "                         that does nothing; the program gets shorter and\n"
         "                         its order changes.  Often faster with mipmapped\n"
@@ -127,6 +149,78 @@ void usage()
         "                         plain ones: measure it (default: off)\n"
         "  --fastmath             Enable fast-math optimizations (default)\n"
         "  --nofastmath           Accepted for compatibility; no effect yet\n");
+}
+
+// A macro name is a C identifier: a letter or underscore, then letters,
+// digits or underscores.  The lexer's own rule (lexer.cpp scanIdentifierOrKeyword),
+// so a name the preprocessor would not accept as a #define target is refused
+// here, before any file is read, with the same vocabulary the C compilers use.
+static bool isValidMacroName(const std::string& name)
+{
+    if (name.empty())
+        return false;
+    unsigned char first = static_cast<unsigned char>(name[0]);
+    if (!std::isalpha(first) && first != '_')
+        return false;
+    for (std::size_t n = 1; n < name.size(); ++n)
+    {
+        unsigned char c = static_cast<unsigned char>(name[n]);
+        if (!std::isalnum(c) && c != '_')
+            return false;
+    }
+    return true;
+}
+
+// One -D specification, already validated for its name: "NAME" defines the
+// name to 1, "NAME=VALUE" defines it to VALUE (VALUE may be empty), and a
+// name given twice keeps the LAST value with a note on stderr, the way the C
+// compilers resolve a repeated -D.  An empty spec ("-D" with nothing after it)
+// is refused.
+static void addDefine(CompilerContext& ctx, const std::string& spec)
+{
+    if (spec.empty())
+    {
+        std::fprintf(stderr, "rsx-cg-compiler: -D needs a name; write -DNAME or -DNAME=VALUE\n");
+        std::exit(1);
+    }
+    const std::size_t eq = spec.find('=');
+    const std::string name = eq == std::string::npos ? spec : spec.substr(0, eq);
+    const std::string value = eq == std::string::npos ? std::string("1") : spec.substr(eq + 1);
+    if (!isValidMacroName(name))
+    {
+        std::fprintf(stderr,
+            "rsx-cg-compiler: invalid macro name '%s' in -D; a name is a letter or underscore followed by letters, digits or underscores\n",
+            name.c_str());
+        std::exit(1);
+    }
+    for (auto& existing : ctx.defines)
+    {
+        if (existing.first == name)
+        {
+            std::fprintf(stderr,
+                "rsx-cg-compiler: note: -D%s given more than once; the last value wins\n",
+                name.c_str());
+            existing.second = value;
+            return;
+        }
+    }
+    ctx.defines.emplace_back(name, value);
+}
+
+// One greppable refusal shape.  Diagnostic lines that travel as plain
+// strings through the back end are prefixed `rsx-cg-compiler: error: ` only
+// when the compile is being refused and the line is not already shaped as an
+// error or a warning; a line that compiles never gains the prefix.
+static void printRefusalLine(const std::string& line, bool refused)
+{
+    if (refused &&
+        line.find("error:") == std::string::npos &&
+        line.find("warning:") == std::string::npos)
+    {
+        std::fprintf(stderr, "rsx-cg-compiler: error: %s\n", line.c_str());
+        return;
+    }
+    std::fprintf(stderr, "%s\n", line.c_str());
 }
 
 std::string slurpFile(const std::string& path)
@@ -165,6 +259,16 @@ std::string runPreprocessor(const std::string& sourceCode,
     {
         pp.addIncludePath(dir);
     }
+    // -DNAME / -DNAME=VALUE, before the source is preprocessed.  The name
+    // was validated at the option-parsing site; defineMacro tokenises the
+    // value eagerly, so a value that does not tokenise (for example -DUNUSED=@)
+    // is reported at definition time and stops with exit 1 even when the macro
+    // is never used — unlike a #define body that does not tokenise, which the
+    // preprocessor only reports when the macro is expanded.
+    for (const auto& def : ctx.defines)
+    {
+        pp.defineMacro(def.first, def.second);
+    }
     // The same admission rule the main source went through, on every
     // #include's raw bytes.  Not installing this is the failure where the
     // extension does not reach includes: their BOM gets the lexer's generic
@@ -173,6 +277,10 @@ std::string runPreprocessor(const std::string& sourceCode,
     pp.setSourceTextHook([&ctx](std::string& text, const std::string& path)
     {
         rsx_cg::admitSourceText(text, path, ctx.extensions);
+        // Record the resolved name here, before #line can change diagnostics.
+        auto& files = ctx.dependencies;
+        if (!ctx.depfile.empty() && std::find(files.begin(), files.end(), path) == files.end())
+            files.push_back(path);
     });
     std::string out = pp.process(composed.str(), ctx.inputFile);
     ctx.alphakillSamplers = pp.alphakillSamplers();
@@ -229,6 +337,111 @@ static void printProgramStats(bool fragment, const std::vector<uint32_t>& words,
                  insns, constBlocks, patched, fp.embeddedUniforms.size(), unsigned(fp.registerCount),
                  kills, words.size() * 4);
 }
+
+namespace fs = std::filesystem;
+
+// GCC-style depfile quoting. Keep literal Unix backslashes, doubling
+// those immediately before escaped whitespace. Use '/' on Windows.
+std::string depName(const fs::path& path)
+{
+    std::string name;
+    size_t slashes = 0;
+    for (char c : path.generic_u8string())
+    {
+        if (c == '\r' || c == '\n')
+            throw std::runtime_error("newline in file name");
+        if (c == '#' && slashes)
+            throw std::runtime_error("backslash before # in file name: " + path.string());
+        if (c == ' ' || c == '\t' || c == '#')
+            name.append(slashes + 1, '\\');
+        if (c == '$') name += '$';
+        name += c;
+        slashes = c == '\\' ? slashes + 1 : 0;
+    }
+    if (slashes)
+        throw std::runtime_error("trailing backslash in file name: " + path.string());
+    return name;
+}
+
+// Prepare the rule before touching the shader. Publish it only after
+// both writes succeed. A private directory keeps staging exclusive.
+struct Depfile
+{
+    fs::path destination;
+    fs::path output;
+    fs::path directory;
+    fs::path temporary;
+
+    void prepare(const CompilerContext& ctx, const fs::path& target)
+    {
+        output = target;
+        destination = rsx_cg::nativePath(ctx.depfile);
+        const auto& dest = destination;
+        if (!fs::is_directory(fs::absolute(target).parent_path()))
+            throw std::runtime_error("missing shader output directory");
+        for (const auto& path : {dest, target})
+        {
+            const auto status = fs::symlink_status(path);
+            if (!fs::exists(status)) continue;
+            if (!fs::is_regular_file(status))
+                throw std::runtime_error("expected a regular file: " + path.string());
+            for (const auto& file : ctx.dependencies)
+                if (fs::equivalent(path, rsx_cg::nativePath(file)))
+                    throw std::runtime_error("would overwrite an input: " + file);
+        }
+        const auto a = fs::weakly_canonical(fs::absolute(dest));
+        const auto b = fs::weakly_canonical(fs::absolute(target));
+#ifdef _WIN32
+        const bool same = _wcsicmp(a.c_str(), b.c_str()) == 0;
+#else
+        const bool same = a == b;
+#endif
+        if (same || (fs::exists(dest) && fs::exists(target) && fs::equivalent(dest, target)))
+            throw std::runtime_error("same file as the shader output");
+
+        std::string rule = depName(target) + ":";
+        for (const auto& file : ctx.dependencies)
+            rule += " " + depName(rsx_cg::nativePath(file));
+        rule += '\n';
+
+        // An interrupted build can leave a directory here. Never reuse it.
+        for (size_t n = 0; ; ++n)
+        {
+            fs::path stage = dest;
+            stage += ".tmp" + std::to_string(n);
+            std::error_code ec;
+            if (fs::create_directory(stage, ec))
+            {
+                directory = std::move(stage);
+                break;
+            }
+            if (ec && ec != std::errc::file_exists)
+                throw fs::filesystem_error("cannot create temporary directory", stage, ec);
+        }
+        temporary = directory / "rule";
+        std::ofstream stream(temporary, std::ios::binary);
+        stream << rule;
+        stream.close();
+        if (!stream)
+            throw std::runtime_error("cannot write temporary file");
+    }
+
+    void discardShader(const std::string& name) const
+    {
+        std::error_code error;
+        fs::remove(output, error);
+        if (error)
+            std::fprintf(stderr, "rsx-cg-compiler: cannot remove %s: %s\n",
+                         name.c_str(), error.message().c_str());
+    }
+
+    ~Depfile()
+    {
+        std::error_code ignored;
+        if (!temporary.empty()) fs::remove(temporary, ignored);
+        if (!directory.empty()) fs::remove(directory, ignored);
+    }
+};
 
 // The whole compile, from source text to a container (or the ucode dump).
 // main() drives it for one file; --psgl-ffp-library calls it once per
@@ -305,6 +518,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         std::cout << "----------------------------------------------------------------\n";
     }
 
+    copyReturnedStructParameters(*ast, ctx.entryName);
     SemanticAnalyzer semantic(ctx.extensions.has(rsx_cg::Extension::GlslFunctions),
                               rsx_cg::enableFlag(rsx_cg::Extension::GlslFunctions));
     const ShaderStage stage =
@@ -325,6 +539,10 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                      semantic.errorCount());
         return 1;
     }
+    const auto nestedErrors = flattenNestedArrays(*ast, semantic.shaderInfo().entryPoint);
+    for (const auto& e : nestedErrors)
+        std::cerr << e.loc.toString() << ": error: " << e.message << std::endl;
+    if (!nestedErrors.empty()) return 1;
 
     // Fragment constant sharing (canonicalizeConstants) is tried first; when
     // the program it produces fails to emit, the IR pipeline runs again
@@ -371,6 +589,38 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     std::optional<Compiled> simplified;     // the best form so far
     AlgebraicSimplification::Choice choice;
     size_t found = 0;                       // operations that do nothing
+    // Equal texture reads.  A source often reads one texture at one
+    // coordinate several times (tex2D(t, c).r + ... then tex2D(t, c).g, or a
+    // helper called with the same position).  The program is compiled as
+    // before first; then once more with equal reads merged, and that form is
+    // taken only when it is not longer and needs no more registers.  The
+    // first result then lives until its last use, which can cost a copy or a
+    // register.  Measured on the PS3 with 40 repeats in turned order: the 17
+    // different programs of the test set that this rule changed were 15.6
+    // percent faster in the mean and none slower, and four that kept their
+    // length with one read fewer were 0 to 12 percent faster; the one program
+    // that got one instruction longer for eleven reads fewer was 2.4 to 3.1
+    // percent slower.  Two that needed one register more were faster too (2.5
+    // to 19 percent), which is too few to make a rule from, so they stay out.
+    // A trial that fails anywhere is dropped without a message, unless
+    // RSX_FP_TEX_MERGE_REPORT is set: then one line says what the trial did.
+    // -O0 leaves the trial out, as it does the other optional steps.  So does
+    // a program with an alphakill sampler: there a read that nothing uses is
+    // kept, so the second read would stay in the program and nothing be won.
+    // For the
+    // tests: RSX_FP_TEX_MERGE=0 leaves the trial out, 2 takes its result
+    // whenever it builds.
+    const char* texMergeSetting = std::getenv("RSX_FP_TEX_MERGE");
+    const bool texMergeAllowed = stage == ShaderStage::Fragment &&
+                                 ctx.compileOpts.opt != rsx_cg::OptLevel::O0 &&
+                                 !ctx.compileOpts.keepUnreadFetches &&
+                                 !(texMergeSetting && texMergeSetting[0] == '0');
+    bool texTrial = false;                  // this run merges equal texture reads
+    size_t texMerged = 0;                   // above 0: some run of the trial merged a read.  Not a
+                                            // number of reads: the passes run again at every retry.
+    std::optional<Compiled> plain;          // the program as compiled without it
+    for (;;)
+    {
     for (;;)
     {
         bool fpCanonChanged = false;
@@ -393,7 +643,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             keepStaticLoops = true;
             continue;
         }
-        if ((irBuilder.hasErrors() || !irModule) && simplified)
+        if ((irBuilder.hasErrors() || !irModule) && (simplified || texTrial))
             break;
         if (irBuilder.hasErrors() || !irModule)
         {
@@ -456,8 +706,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     changed = true;
                 AlgebraicSimplification algsimp(simplifyAll ? &choice : nullptr);
                 if (algsimp.runOnFunction(*fn))     changed = true;
-                CommonSubexprElimination cse(stage == ShaderStage::Fragment);
+                CommonSubexprElimination cse(stage == ShaderStage::Fragment, texTrial);
                 if (cse.runOnFunction(*fn))         changed = true;
+                texMerged += cse.textureReadsMerged();
                 // Alpha-kill sampling can discard a fragment even if nobody
                 // consumes the sampled value. Until sampler provenance is on
                 // the IR operation, preserve all fetches in such programs.
@@ -466,6 +717,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             }
             if (!changed) break;
         }
+        if (texTrial && texMerged == 0)
+            break;                          // nothing to merge: the plain form stands
 
         // C6014 (t_52640169): a vertex program must write POSITION/HPOS on some
         // path.  Measured on the established compiler: refused when the program writes only
@@ -508,10 +761,10 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         // fragility this removes.
         {
             nv40::DiscardGuardResult dg = nv40::materialiseDiscardGuards(*irModule);
-            if (!dg.ok && simplified)
+            if (!dg.ok && (simplified || texTrial))
                 break;
             for (const auto& diag : dg.diagnostics)
-                std::fprintf(stderr, "%s\n", diag.c_str());
+                printRefusalLine(diag, !dg.ok);
             if (!dg.ok)
             {
                 std::fprintf(stderr, "NV40 discard guards failed: bailing out.\n");
@@ -536,17 +789,17 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             for (auto& fn : irModule->functions)
             {
                 if (!fn->isEntryPoint) continue;
-                const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn);
-                if (fold == rsx_cg::SelectFold::Failed && simplified)
+                const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn, irModule->globals);
+                if (fold == rsx_cg::SelectFold::Failed && (simplified || texTrial))
                 {
                     gaveUp = true;
                     break;
                 }
                 if (fold == rsx_cg::SelectFold::Failed)
                 {
-                    std::fprintf(stderr, "nv40-general: constant select folding did not converge "
-                                 "(a select cycle); refusing rather than binding implicit "
-                                 "TEXCOORDs to inputs a dead path keeps alive\n");
+                    printRefusalLine("nv40-general: constant select folding did not converge "
+                                     "(a select cycle); refusing rather than binding implicit "
+                                     "TEXCOORDs to inputs a dead path keeps alive", true);
                     return 1;
                 }
                 if (fold == rsx_cg::SelectFold::Changed)
@@ -557,7 +810,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 rsx_cg::bindImplicitTexCoords(*fn, semantic.shaderInfo().implicitTexCoordOrder,
                                               semantic.shaderInfo().explicitTexCoords);
                 if (const std::string unbound = rsx_cg::bindImplicitOutputs(*fn); !unbound.empty()) {
-                    if (simplified)
+                    if (simplified || texTrial)
                     {
                         gaveUp = true;
                         break;
@@ -580,12 +833,12 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             for (auto& fn : irModule->functions)
             {
                 if (!fn->isEntryPoint) continue;
-                const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn);
+                const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn, irModule->globals);
                 if (fold == rsx_cg::SelectFold::Failed)
                 {
-                    std::fprintf(stderr, "nv40-general: constant select folding did not converge "
-                                 "(a select cycle); refusing rather than binding implicit "
-                                 "attributes to inputs a dead path keeps alive\n");
+                    printRefusalLine("nv40-general: constant select folding did not converge "
+                                     "(a select cycle); refusing rather than binding implicit "
+                                     "attributes to inputs a dead path keeps alive", true);
                     return 1;
                 }
                 if (fold == rsx_cg::SelectFold::Changed)
@@ -596,8 +849,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 const std::string matrixGap = rsx_cg::unsupportedVaryingMatrixInput(*fn);
                 if (!matrixGap.empty())
                 {
-                    std::fprintf(stderr, "nv40-general: %s (vp-varying-matrix-input); refusing rather than reading the wrong attributes\n",
-                                 matrixGap.c_str());
+                    printRefusalLine("nv40-general: " + matrixGap +
+                                     " (vp-varying-matrix-input); refusing rather than reading the wrong attributes", true);
                     return 1;
                 }
                 rsx_cg::bindImplicitAttributes(*fn);
@@ -689,6 +942,52 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         fpAttrs  = simplified->fpAttrs;
         irDump   = std::move(simplified->irDump);
     }
+    if (!texMergeAllowed || (!texTrial && !ucode.ok))
+        break;
+    if (!texTrial)
+    {
+        plain = Compiled{std::move(irModule), std::move(ucode), fpAttrs, std::move(irDump)};
+        texTrial = true;
+        ucode = nv40::UcodeOutput{};
+        fpConstCanon = true;
+        keepStaticLoops = true;
+        mergeEntryReturns = false;
+        mergeEntryReturnsTried = false;
+        simplified.reset();
+        choice = AlgebraicSimplification::Choice{};
+        found = 0;
+        continue;
+    }
+    const bool force = texMergeSetting && texMergeSetting[0] == '2';
+    const bool built = texMerged > 0 && irModule && ucode.ok;
+    const bool taken = built &&
+                       (force || (fpAttrs.instructionCount <= plain->fpAttrs.instructionCount &&
+                                  fpAttrs.registerCount <= plain->fpAttrs.registerCount));
+    // One line for whoever looks for it.  A trial that FAILED is the case to
+    // watch: the merged program is the same program with fewer reads, so it
+    // should build wherever the plain one does.
+    if (std::getenv("RSX_FP_TEX_MERGE_REPORT") != nullptr && texMerged > 0)
+    {
+        if (!built)
+            std::fprintf(stderr, "texture reads: trial FAILED (%s); the plain program is kept\n",
+                         !irModule ? "it did not build"
+                                              : ucode.diagnostics.empty() ? "it did not emit"
+                                                                          : ucode.diagnostics.front().c_str());
+        else
+            std::fprintf(stderr, "texture reads: merged, %s: %u instructions and %u registers against %u and %u\n",
+                         taken ? "taken" : "not taken",
+                         unsigned(fpAttrs.instructionCount), unsigned(fpAttrs.registerCount),
+                         unsigned(plain->fpAttrs.instructionCount), unsigned(plain->fpAttrs.registerCount));
+    }
+    if (!taken)
+    {
+        irModule = std::move(plain->irModule);
+        ucode    = std::move(plain->ucode);
+        fpAttrs  = plain->fpAttrs;
+        irDump   = std::move(plain->irDump);
+    }
+    break;
+    }
 
     if (flags.dumpIr)
     {
@@ -711,7 +1010,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
 
     for (const auto& diag : ucode.diagnostics)
     {
-        std::fprintf(stderr, "%s\n", diag.c_str());
+        printRefusalLine(diag, !ucode.ok);
     }
 
     if (!ucode.ok)
@@ -766,7 +1065,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         }
 
         for (const auto& d : diagnostics)
-            std::fprintf(stderr, "%s\n", d.c_str());
+            printRefusalLine(d, !containerOk);
 
         if (!containerOk)
         {
@@ -780,6 +1079,17 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             *containerOut = std::move(containerBytes);
             return 0;
         }
+        Depfile dep;
+        try
+        {
+            if (!ctx.depfile.empty())
+                dep.prepare(ctx, rsx_cg::nativePath(outPath));
+        }
+        catch (const std::exception& e)
+        {
+            std::fprintf(stderr, "rsx-cg-compiler: depfile %s: %s\n", ctx.depfile.c_str(), e.what());
+            return 1;
+        }
         std::ofstream of(outPath, std::ios::binary | std::ios::trunc);
         if (!of)
         {
@@ -790,10 +1100,25 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         }
         of.write(reinterpret_cast<const char*>(containerBytes.data()),
                  static_cast<std::streamsize>(containerBytes.size()));
+        if (!ctx.depfile.empty()) of.close();
         if (!of)
         {
             std::fprintf(stderr, "rsx-cg-compiler: write failed\n");
+            if (!ctx.depfile.empty()) dep.discardShader(outPath);
             return 1;
+        }
+        if (!ctx.depfile.empty())
+        {
+            std::error_code error;
+            fs::rename(dep.temporary, dep.destination, error);
+            if (error)
+            {
+                // A new shader next to an old rule can look up to date.
+                std::fprintf(stderr, "rsx-cg-compiler: depfile %s: %s\n",
+                             ctx.depfile.c_str(), error.message().c_str());
+                dep.discardShader(outPath);
+                return 1;
+            }
         }
         return 0;
     }
@@ -1036,6 +1361,23 @@ int main(int argc, char** argv)
         {
             ctx.includeDirs.emplace_back(argv[++i]);
         }
+        else if (arg == "-D" && i + 1 < argc)
+        {
+            // "-D NAME" and "-D NAME=VALUE", the separated form the C
+            // compilers also accept.  addDefine validates the name.
+            addDefine(ctx, argv[++i]);
+        }
+        else if (arg == "-D")
+        {
+            // A bare -D with nothing after it: addDefine refuses an empty
+            // spec with the "needs a name" message and exit 1.
+            addDefine(ctx, std::string());
+        }
+        else if (arg.rfind("-D", 0) == 0 && arg.size() > 2)
+        {
+            // "-DNAME" and "-DNAME=VALUE", the attached form.
+            addDefine(ctx, arg.substr(2));
+        }
         else if (arg == "--no-stdlib")
         {
             ctx.noStdLib = true;
@@ -1055,6 +1397,15 @@ int main(int argc, char** argv)
         else if (arg == "--dump-preprocess")
         {
             flags.dumpPreprocess = true;
+        }
+        else if (arg == "--depfile")
+        {
+            if (i + 1 == argc || !argv[i + 1][0] || !ctx.depfile.empty())
+            {
+                std::fprintf(stderr, "rsx-cg-compiler: --depfile needs exactly one path\n");
+                return 1;
+            }
+            ctx.depfile = argv[++i];
         }
         else if (arg == "--emit-container" && i + 1 < argc)
         {
@@ -1172,6 +1523,15 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    if (!ctx.depfile.empty())
+    {
+        if (flags.dumpPreprocess || (ctx.containerOutPath.empty() && ctx.cgbContainerOutPath.empty()))
+        {
+            std::fprintf(stderr, "rsx-cg-compiler: --depfile requires a container output\n");
+            return 1;
+        }
+        ctx.dependencies.push_back(ctx.inputFile);
+    }
     std::string sourceCode = slurpFile(ctx.inputFile);
     return compileProgram(ctx, sourceCode, flags, nullptr);
 }

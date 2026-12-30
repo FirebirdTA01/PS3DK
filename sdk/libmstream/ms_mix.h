@@ -29,6 +29,13 @@
 uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *voices, uint32_t max_voices,
                         uint8_t *staging, uint32_t staging_cap, uint32_t *staging_used);
 
+/* Play and SetFirstRead call this before they change a stream: when it sounds, what the next period would have read is
+ * copied, and that period crosses over from it.  Before the period has come, further calls keep the first copy. */
+void ms_stream_keep(ms_stream *st);
+
+/* The samples a CELL_MS_ADPCM stream has left in its playing buffer. */
+uint64_t ms_adpcm_left(const ms_stream *st);
+
 /* Render one planned batch: `count` voices and `staged` bytes of staging;
  * `batch` is MS_BATCH_FIRST, _MORE or _RESTART (ms_voice.h), `final` 1 for the last.
  * Returns 0 when the batch is rendered, nonzero when it could not be. */

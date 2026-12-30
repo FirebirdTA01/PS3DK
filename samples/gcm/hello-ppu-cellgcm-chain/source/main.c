@@ -86,6 +86,16 @@ static void *local_align(u32 alignment, u32 size)
 	return local_alloc(size);
 }
 
+/* Check the result of cellGcmAddressToOffset; print the error and return -1 on failure. */
+static int check_addr_to_offset(int ret, const char *what)
+{
+	if (ret != 0) {
+		printf("  cellGcmAddressToOffset(%s) failed: %d\n", what, ret);
+		return -1;
+	}
+	return 0;
+}
+
 static void wait_rsx_idle(CellGcmContextData *ctx)
 {
 	vu32 *slot = (vu32 *)cellGcmGetLabelAddress(GCM_LABEL_INDEX);
@@ -341,13 +351,13 @@ static int init_display(void)
 	void *color_base = local_align(64, COLOR_BUFFER_NUM * color_size);
 	for (int i = 0; i < COLOR_BUFFER_NUM; i++) {
 		void *addr = (void *)((uintptr_t)color_base + (u32)i * color_size);
-		cellGcmAddressToOffset(addr, &color_offset[i]);
+		if (check_addr_to_offset(cellGcmAddressToOffset(addr, &color_offset[i]), "color") < 0) return 0;
 		cellGcmSetDisplayBuffer((u8)i, color_offset[i],
 		                        color_pitch, display_width, display_height);
 	}
 
 	void *depth_addr = local_align(64, depth_size);
-	cellGcmAddressToOffset(depth_addr, &depth_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(depth_addr, &depth_offset), "depth") < 0) return 0;
 
 	for (int i = 0; i < COLOR_BUFFER_NUM; i++)
 		*(volatile u32 *)cellGcmGetLabelAddress(LABEL_BUFFER_STATUS_OFFSET + i) = BUFFER_IDLE;
@@ -360,7 +370,7 @@ static int init_display(void)
 	return 1;
 }
 
-static void init_shaders(void)
+static int init_shaders(void)
 {
 	u32 vpsize = 0, fpsize = 0;
 	vpo = (CGprogram)vpshader_vpo;
@@ -376,7 +386,7 @@ static void init_shaders(void)
 	cellGcmCgGetUCode(fpo, &fp_ucode_blob, &fpsize);
 	fp_ucode = local_align(64, fpsize);
 	memcpy(fp_ucode, fp_ucode_blob, fpsize);
-	cellGcmAddressToOffset(fp_ucode, &fp_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return -1;
 
 	CGparameter pos = cellGcmCgGetNamedParameter(vpo, "in_position");
 	CGparameter col = cellGcmCgGetNamedParameter(vpo, "in_color");
@@ -393,15 +403,17 @@ static void init_shaders(void)
 	printf("  vp attribs: position@%d color@%d\n", position_index, color_index);
 	printf("  fp uniforms: a=%p b=%p c=%p\n",
 	       (const void *)aParam, (const void *)bParam, (const void *)cParam);
+	return 0;
 }
 
-static void init_geometry(void)
+static int init_geometry(void)
 {
 	vertex_buffer = (vertex_t *)local_align(128, 3 * sizeof(vertex_t));
 	vertex_buffer[0] = (vertex_t){{ 0.0f,  0.6f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}};
 	vertex_buffer[1] = (vertex_t){{-0.6f, -0.6f, 0.0f}, {0.0f, 1.0f, 0.0f, 1.0f}};
 	vertex_buffer[2] = (vertex_t){{ 0.6f, -0.6f, 0.0f}, {0.0f, 0.0f, 1.0f, 1.0f}};
-	cellGcmAddressToOffset(vertex_buffer, &vertex_buffer_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(vertex_buffer, &vertex_buffer_offset), "vertex_buffer") < 0) return -1;
+	return 0;
 }
 
 static void program_exit(CellGcmContextData *ctx)
@@ -447,13 +459,19 @@ int main(int argc, const char **argv)
 	printf("  RSX up at %ux%u\n", display_width, display_height);
 
 	g_readback = (u32 *)((char *)(uintptr_t)host_addr + (8 * 1024 * 1024));
-	cellGcmAddressToOffset(g_readback, &g_readback_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(g_readback, &g_readback_offset), "g_readback") < 0) return 1;
 
 	ioPadInit(7);
 	cellSysutilRegisterCallback(0, on_sysutil_event, NULL);
 
-	init_shaders();
-	init_geometry();
+	if (init_shaders() < 0) {
+		printf("  init_shaders failed\n");
+		return 1;
+	}
+	if (init_geometry() < 0) {
+		printf("  init_geometry failed\n");
+		return 1;
+	}
 
 	/* First-time draw env / render state install + render-target set. */
 	set_draw_env(ctx);

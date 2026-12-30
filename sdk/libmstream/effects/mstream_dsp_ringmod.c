@@ -3,7 +3,6 @@
 #include "fx_dsp.h"
 
 #define HIGHEST 4.8e9f              /* Hz; above, and for what is not a number, the sine stands still */
-static inline float fabsf_(float a) { return a < 0.0f ? -a : a; }
 
 static void init(char *param, void *work, CellMSEffectInfo *info)
 {

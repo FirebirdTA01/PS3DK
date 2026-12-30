@@ -107,6 +107,16 @@ static void *local_align(u32 alignment, u32 size)
 	return local_alloc(size);
 }
 
+/* Check the result of cellGcmAddressToOffset; print the error and return -1 on failure. */
+static int check_addr_to_offset(int ret, const char *what)
+{
+	if (ret != 0) {
+		printf("  cellGcmAddressToOffset(%s) failed: %d\n", what, ret);
+		return -1;
+	}
+	return 0;
+}
+
 static CGprogram   vpo;
 static CGprogram   fpo;
 static void       *vp_ucode;
@@ -383,13 +393,13 @@ static int init_display(void)
 	void *color_base = local_align(64, COLOR_BUFFER_NUM * color_size);
 	for (int i = 0; i < COLOR_BUFFER_NUM; i++) {
 		void *addr = (void *)((uintptr_t)color_base + (u32)i * color_size);
-		cellGcmAddressToOffset(addr, &color_offset[i]);
+		if (check_addr_to_offset(cellGcmAddressToOffset(addr, &color_offset[i]), "color") < 0) return 0;
 		cellGcmSetDisplayBuffer((u8)i, color_offset[i],
 		                        color_pitch, display_width, display_height);
 	}
 
 	void *depth_addr = local_align(64, depth_size);
-	cellGcmAddressToOffset(depth_addr, &depth_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(depth_addr, &depth_offset), "depth") < 0) return 0;
 
 	for (int i = 0; i < COLOR_BUFFER_NUM; i++)
 		*(volatile u32 *)cellGcmGetLabelAddress(LABEL_BUFFER_STATUS_OFFSET + i) = BUFFER_IDLE;
@@ -402,7 +412,7 @@ static int init_display(void)
 	return 1;
 }
 
-static void init_shaders(void)
+static int init_shaders(void)
 {
 	u32 vpsize = 0, fpsize = 0;
 	vpo = (CGprogram)vpshader_vpo;
@@ -418,7 +428,7 @@ static void init_shaders(void)
 	cellGcmCgGetUCode(fpo, &fp_ucode_blob, &fpsize);
 	fp_ucode = local_align(64, fpsize);
 	memcpy(fp_ucode, fp_ucode_blob, fpsize);
-	cellGcmAddressToOffset(fp_ucode, &fp_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return -1;
 
 	threshUniform = cellGcmCgGetNamedParameter(fpo, "u_thresh");
 
@@ -436,6 +446,7 @@ static void init_shaders(void)
 	printf("  fp uniform u_thresh: %p\n", (void *)threshUniform);
 	printf("  vp attribs: position@%d texcoord0@%d texcoord1@%d color@%d\n",
 	       position_index, texcoord0_index, texcoord1_index, color_index);
+	return 0;
 }
 
 /*
@@ -446,7 +457,7 @@ static void init_shaders(void)
  * The compound discard kills pixels where alpha < 0.35, which
  * happens in the outer two-thirds.
  */
-static void init_texture_a(void)
+static int init_texture_a(void)
 {
 	texture_a_pixels = (u32 *)local_align(128, TEX_W * TEX_H * sizeof(u32));
 
@@ -471,9 +482,10 @@ static void init_texture_a(void)
 		}
 	}
 
-	cellGcmAddressToOffset(texture_a_pixels, &texture_a_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(texture_a_pixels, &texture_a_offset), "texture_a") < 0) return -1;
 	printf("  texture A: %ux%u radial luminance + alpha ramp at rsx offset 0x%08x\n",
 	       TEX_W, TEX_H, texture_a_offset);
+	return 0;
 }
 
 /*
@@ -482,7 +494,7 @@ static void init_texture_a(void)
  *   Outside:                        alpha = 255 → pass
  * RGB is solid white — the FP only reads alpha for the discard check.
  */
-static void init_texture_b(void)
+static int init_texture_b(void)
 {
 	texture_b_pixels = (u32 *)local_align(128, TEX_W * TEX_H * sizeof(u32));
 
@@ -501,12 +513,13 @@ static void init_texture_b(void)
 		}
 	}
 
-	cellGcmAddressToOffset(texture_b_pixels, &texture_b_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(texture_b_pixels, &texture_b_offset), "texture_b") < 0) return -1;
 	printf("  texture B: %ux%u hard circular mask at rsx offset 0x%08x\n",
 	       TEX_W, TEX_H, texture_b_offset);
+	return 0;
 }
 
-static void init_geometry(void)
+static int init_geometry(void)
 {
 	/* Full-viewport quad (clip-space [-0.85, 0.85]) with a 4-corner
 	 * colour gradient and two 0..1 UV sets.  2 triangles, 6 indices. */
@@ -520,11 +533,12 @@ static void init_geometry(void)
 
 	vertex_buffer = (vertex_t *)local_align(128, sizeof verts);
 	memcpy(vertex_buffer, verts, sizeof verts);
-	cellGcmAddressToOffset(vertex_buffer, &vertex_buffer_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(vertex_buffer, &vertex_buffer_offset), "vertex_buffer") < 0) return -1;
 
 	index_buffer = (u16 *)local_align(128, sizeof idx);
 	memcpy(index_buffer, idx, sizeof idx);
-	cellGcmAddressToOffset(index_buffer, &index_buffer_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(index_buffer, &index_buffer_offset), "index_buffer") < 0) return -1;
+	return 0;
 }
 
 static void program_exit(CellGcmContextData *ctx)
@@ -564,10 +578,22 @@ int main(int argc, const char **argv)
 	ioPadInit(7);
 	cellSysutilRegisterCallback(0, on_sysutil_event, NULL);
 
-	init_shaders();
-	init_texture_a();
-	init_texture_b();
-	init_geometry();
+	if (init_shaders() < 0) {
+		printf("  init_shaders failed\n");
+		return 1;
+	}
+	if (init_texture_a() < 0) {
+		printf("  init_texture_a failed\n");
+		return 1;
+	}
+	if (init_texture_b() < 0) {
+		printf("  init_texture_b failed\n");
+		return 1;
+	}
+	if (init_geometry() < 0) {
+		printf("  init_geometry failed\n");
+		return 1;
+	}
 
 	set_draw_env(ctx);
 	set_render_state(ctx);

@@ -25,6 +25,17 @@ static void *local_align(uint32_t align, uint32_t size)
 	return p;
 }
 
+
+static int check_addr_to_offset(int ret, const char *what)
+{
+	if (ret != 0) {
+		printf("  cellGcmAddressToOffset(%s) failed: %d\n", what, ret);
+		return -1;
+	}
+
+	return 0;
+}
+
 static int init_rsx(void *host_addr)
 {
 	CellGcmConfig cfg;
@@ -45,13 +56,13 @@ static int init_rsx(void *host_addr)
 
 	/* 1x1 white texture (RGBA8) — identity for the frag multiply. */
 	g_texel = (uint32_t *)local_align(64, 4);
-	cellGcmAddressToOffset(g_texel, &g_texel_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(g_texel, &g_texel_offset), "g_texel") < 0) return 0;
 	g_texel[0] = 0xFFFFFFFFu;
 
 	return 1;
 }
 
-static void init_shaders(void)
+static int init_shaders(void)
 {
 	uint32_t vpsize = 0, fpsize = 0;
 
@@ -68,7 +79,7 @@ static void init_shaders(void)
 	uint32_t fp_copy = (uint32_t)fpsize;
 	uint32_t *dst = (uint32_t *)local_align(64, fp_copy ? fp_copy : 4);
 	memcpy(dst, fp_blob, fp_copy);
-	cellGcmAddressToOffset(dst, &g_fp_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(dst, &g_fp_offset), "g_fp") < 0) return -1;
 
 	/* cellGcmCgGetParameterResource returns the CGresource enumerator,
 	 * not a 0-based array index: in_position -> CG_ATTR0, in_color ->
@@ -82,9 +93,10 @@ static void init_shaders(void)
 	g_position_attr = pos ? (int)cellGcmCgGetParameterResource(g_vp, pos) - CG_ATTR0 : 0;
 	g_color_attr    = col ? (int)cellGcmCgGetParameterResource(g_vp, col) - CG_ATTR0 : 1;
 	g_uv_attr       = uv  ? (int)cellGcmCgGetParameterResource(g_vp, uv)  - CG_ATTR0 : 2;
+	return 0;
 }
 
-static void init_geometry(void)
+static int init_geometry(void)
 {
 	g_vb = (vertex_t *)local_align(64, 4 * sizeof(vertex_t));
 	/* CCW quad: bottom-left, bottom-right, top-right, top-left */
@@ -97,7 +109,8 @@ static void init_geometry(void)
 		g_vb[i].color[2] = 1.0f; g_vb[i].color[3] = 1.0f;
 		g_vb[i].uv[0] = 0.5f;   g_vb[i].uv[1] = 0.5f;
 	}
-	cellGcmAddressToOffset(g_vb, &g_vb_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(g_vb, &g_vb_offset), "g_vb") < 0) return -1;
+	return 0;
 }
 
 static void bind_surface(CellGcmContextData *ctx)

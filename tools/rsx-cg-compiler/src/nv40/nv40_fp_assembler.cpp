@@ -302,9 +302,9 @@ void FpAssembler::emitSrc(const struct nvfx_insn& insn, int pos, uint32_t* hw)
         sr |= (NVFX_FP_REG_TYPE_TEMP << NVFX_FP_REG_TYPE_SHIFT);
         break;
     default:
-        // IMM / SAMPLER land in later stages; treat as TEMP
-        // placeholder so we don't write garbage type bits.
-        sr |= (NVFX_FP_REG_TYPE_TEMP << NVFX_FP_REG_TYPE_SHIFT);
+        // No lowering produces another type as a source.  Refuse, do not
+        // encode it as a legal one.
+        sourceRefused_ = true;
         break;
     }
 

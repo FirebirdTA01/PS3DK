@@ -267,6 +267,10 @@ PAIR(fp_pvec,  cellGcmSetFragmentProgramParameter(c, (CGprogram)blob_fp, (CGpara
                spuw_SetFragmentProgramParameter(c, &fparam_vec, CONSTS + 9, 0x00004000))
 PAIR(fp_pmat,  cellGcmSetFragmentProgramParameter(c, (CGprogram)blob_fp, (CGparameter)fp_mat, CONSTS + 20, 0x00004010),
                spuw_SetFragmentProgramParameter(c, &fparam_mat, CONSTS + 20, 0x00004010))
+PAIR(fp_pvec0, cellGcmSetFragmentProgramParameter(c, (CGprogram)blob_fp, (CGparameter)fp_vec, CONSTS + 9, 0x00000000),
+               spuw_SetFragmentProgramParameter(c, &fparam_vec, CONSTS + 9, 0x00000000))
+PAIR(fp_pmat0, cellGcmSetFragmentProgramParameter(c, (CGprogram)blob_fp, (CGparameter)fp_mat, CONSTS + 20, 0x00000000),
+               spuw_SetFragmentProgramParameter(c, &fparam_mat, CONSTS + 20, 0x00000000))
 
 #define RUN(nm, arg) compare(#nm, nm##_p, nm##_s, arg)
 
@@ -375,6 +379,17 @@ static void test_invalid_sizes(void)
     spuw_SpuSetupContextData(&c, spu_buf, sizeof(spu_buf));
     spuw_SetFragmentProgramParameter(&c, &fp_max, big_values, 0x4000);
     EXPECT("fp parameter 0x7fe-word patch written", spuw_SpuGetOverflowWords(&c) == 0 && c.current == spu_buf + 12u + 0x7feu);
+
+    /* Local offset 0 is a valid RSX address: the SPU writer must emit the
+     * same words as the PPU writer for the float3 and float4x4 parameters
+     * (compared by the fp_pvec0 / fp_pmat0 PAIR cases above) and must not
+     * silently drop the command. */
+    spuw_SpuSetupContextData(&c, spu_buf, sizeof(spu_buf));
+    spuw_SetFragmentProgramParameter(&c, &fparam_vec, CONSTS + 9, 0x00000000);
+    EXPECT("fp vector parameter at offset 0 written", spuw_SpuGetOverflowWords(&c) == 0 && c.current > spu_buf);
+    spuw_SpuSetupContextData(&c, spu_buf, sizeof(spu_buf));
+    spuw_SetFragmentProgramParameter(&c, &fparam_mat, CONSTS + 20, 0x00000000);
+    EXPECT("fp matrix parameter at offset 0 written", spuw_SpuGetOverflowWords(&c) == 0 && c.current > spu_buf);
 }
 
 int main(void)
@@ -433,6 +448,7 @@ int main(void)
         puts("  FAIL prepare fp params"); ++failures;
     } else {
         RUN(fp_pvec, &none); RUN(fp_pmat, &none);
+        RUN(fp_pvec0, &none); RUN(fp_pmat0, &none);
         printf("  fp patches: vector %u, matrix %u\n", fparam_vec.patchCount, fparam_mat.patchCount);
         if (fparam_vec.patchCount != 3 || fparam_mat.patchCount != 4) { puts("  FAIL patch counts"); ++failures; }
     }

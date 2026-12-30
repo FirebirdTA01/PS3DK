@@ -1,0 +1,5 @@
+void inline g(out float v) { v = 1.0; }
+void main(float4 c : TEXCOORD0, out float4 o : COLOR)
+{
+    float v; g(v); o = float4(v, c.yzw);
+}

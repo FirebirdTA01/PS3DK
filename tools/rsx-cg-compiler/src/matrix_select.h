@@ -24,14 +24,14 @@ inline bool splitMatrixSelects(IRFunction& fn)
             IRInstruction* inst = insts[i].get();
             if (!inst || inst->op != IROp::Select || inst->operands.size() != 3 ||
                 !inst->resultType.isMatrix() || inst->resultType.arraySize != 0 ||
-                inst->resultType.elementType != IRType::Float32)
+                (inst->resultType.elementType != IRType::Float32 && inst->resultType.elementType != IRType::Float16))
                 continue;
             const IRTypeInfo matrixType = inst->resultType;
             const int rows = matrixType.matrixRows, cols = matrixType.matrixCols;
             if (rows < 1 || rows > 4 || cols < 1 || cols > 4) continue;
             const IRTypeInfo rowType = cols == 1 ? IRTypeInfo::Float() :
-                                       cols == 2 ? IRTypeInfo::Float2() :
-                                       cols == 3 ? IRTypeInfo::Float3() : IRTypeInfo::Float4();
+                                 cols == 2 ? IRTypeInfo::Float2() :
+                                 cols == 3 ? IRTypeInfo::Float3() : IRTypeInfo::Float4();
             std::vector<std::unique_ptr<IRInstruction>> added;
             std::vector<IRValueID> rowValues;
             for (int r = 0; r < rows; ++r) {

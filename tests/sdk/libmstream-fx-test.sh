@@ -11,7 +11,7 @@ src=$root/sdk/libmstream
 build() {   # build SOURCE_DIR OUTPUT FLAGS
     # shellcheck disable=SC2086
     "$CC" -std=gnu11 -Wall -Wextra -Werror $3 -DMS_FX_WORKER -I"$1" -o "$2" "$root/tests/sdk/libmstream-fx-host.c" \
-        "$1/ms_core.c" "$1/ms_dsp.c" "$1/ms_mix.c" "$1/ms_render.c" "$1/ms_fft.c" "$1/ms_fx_plan.c" "$1/ms_fx_render.c" -lm
+        "$1/ms_core.c" "$1/ms_dsp.c" "$1/ms_mix.c" "$1/ms_adpcm.c" "$1/ms_render.c" "$1/ms_fft.c" "$1/ms_fx_plan.c" "$root/tests/sdk/libmstream-worker/spoil.c" -lm
 }
 build "$src" "$work/good" "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all" || { echo "$name: FAIL build"; exit 1; }
 timeout 120 "$work/good" || { echo "$name: FAIL host test"; exit 1; }
@@ -57,6 +57,12 @@ controls=(
     'ms_fx_render.c s/	started |= (uint64_t)1 << t;//'
     'ms_fx_render.c s/bands\[i\] \*= more\[i\]/bands[i] = more[i]/'
     'ms_fx_render.c s/		ms_fx_put_params(param\[s\].*//'
+    'ms_fx_render.c s/	leave();   .*the effects write over the block.*//'
+    'ms_mix.c s/adpcm ? ms_adpcm_left(st) \* fb : st->size/st->size/'
+    'ms_mix.c s/ || chain || adpcm;/ || chain;/'
+    'ms_fx_render.c s/^	decode(voices, count, staging_ea);//'
+    'ms_mix.c s/state, !(st->status \& MS_ST_PRIO_MUTE), ms_paths/state, audible, ms_paths/'
+    'ms_mix.c s/state, !(st->status \& MS_ST_PRIO_MUTE), ms_paths/state, 1, ms_paths/'
 )
 flags="-O1 -Wno-unused"   # of the controls; the unchanged library must pass with them too
 build "$src" "$work/plain" "$flags" && timeout 60 "$work/plain" > "$work/plain.log" 2>&1 \

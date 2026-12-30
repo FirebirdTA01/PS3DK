@@ -140,8 +140,12 @@ int main(void)
 	mix(); CHECK(off(0.125f) == 0.0f);
 	fill(0x4000);
 
-	/* started again and muted before the next period: silent, also in the period after */
+	/* started again and muted before the next period: what sounded fades out, then it is silent */
 	x = start(1); mix(); mix(); ms_stream_play(&sys, 0); x->bypass_dry = 1;
+	mix(); CHECK(fabsf(out[0] - 0.48f) < tol && fabsf(out[511 * 8] - 0.02f) < 1e-4f); mix(); CHECK(off(0.0f) == 0.0f);
+
+	/* started again after its end and muted before the next period: silent, also in the period after */
+	x = start(1); mix(); mix(); x->status = MS_ST_OFF; mix(); ms_stream_play(&sys, 0); x->bypass_dry = 1;
 	mix(); CHECK(off(0.0f) == 0.0f); mix(); CHECK(off(0.0f) == 0.0f);
 
 	/* a new system starts without the old one's kept half block */

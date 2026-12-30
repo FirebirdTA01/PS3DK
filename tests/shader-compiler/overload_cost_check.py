@@ -162,7 +162,7 @@ ACCEPTED = ['tex2D(s, x.xy)', 'max(x.x, x.y)', 'abs(x.x)', 'sin(x.x)', 'min(x, x
 # version that fits by a broadcast must not compete with the scalar one, and
 # a scalar beside vectors takes their width.
 VALUES = [
-    ('abs(1 - x.x * 3)', 0.5), ('abs(h - 1)', 0.5), ('saturate(h - x.z)', 0.0), ('saturate(x.z * 2)', 1.0),
+    ('abs(1 - x.x * 3)', 0.5 / 1024), ('abs(h - 1)', 0.5), ('saturate(h - x.z)', 0.0), ('saturate(x.z * 2)', 1.0),
     ('min(h, x.y)', 0.25), ('min(x.z, h)', 0.5), ('max(t.y, x.x)', 0.5), ('min(h, 1)', 0.5),
     ('step(h, 0) + step(1, h)', 0.0), ('step(0, h)', 1.0), ('step(t.x, x.z)', 1.0),
     ('clamp(h, 0, 1)', 0.5), ('clamp(x.z, 0, h)', 0.5), ('clamp(t.y, h, 1)', 0.5),

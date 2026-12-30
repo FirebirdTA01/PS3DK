@@ -37,7 +37,7 @@ struct FpWithoutCopies
 
 // What the step below does: 1 copies, 2 equal operations, 4 fixed values,
 // 8 results, 16 one minus, 32 (with 8) division.
-constexpr int kFpCopySteps = 7, kFpAllSteps = 63;
+constexpr int kFpPlainCopies = 1, kFpCopySteps = 7, kFpAllSteps = 63;
 
 // Takes copies between registers out of a finished program.  Empty when there
 // is none to take out, or when the program holds something this step does not

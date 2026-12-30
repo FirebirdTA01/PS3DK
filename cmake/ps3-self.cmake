@@ -334,10 +334,8 @@ endif()
 # -----------------------------------------------------------------------------
 # ps3_add_self(target [OUTPUT_DIRECTORY dir] [TITLE str] [APPID str] [CONTENTID str])
 # -----------------------------------------------------------------------------
-# TITLE / APPID / CONTENTID are reserved for the .pkg target which a
-# subsequent phase (7c+) will wire up via make_self_npdrm + sfo +
-# pkg + package_finalize.  For the MVP the function only emits
-# the .self / .fake.self post-build chain.
+# TITLE, APPID and CONTENTID are accepted and dropped with a warning: they have
+# no effect here, they belong to ps3_add_pkg (which reads them for the .pkg).
 #
 # OUTPUT_DIRECTORY overrides the destination directory for the post-build
 # artefacts (.elf, .self, .fake.self). Default: CMAKE_CURRENT_BINARY_DIR.
@@ -348,6 +346,17 @@ function(ps3_add_self target)
 
     if(_PSA_UNPARSED_ARGUMENTS)
         message(WARNING "ps3_add_self: unrecognised arguments ignored: ${_PSA_UNPARSED_ARGUMENTS}")
+    endif()
+
+    set(_psa_pkg_keywords)
+    foreach(_kw TITLE APPID CONTENTID)
+        if(DEFINED _PSA_${_kw})
+            list(APPEND _psa_pkg_keywords ${_kw})
+        endif()
+    endforeach()
+    if(_psa_pkg_keywords)
+        string(REPLACE ";" ", " _psa_pkg_keywords "${_psa_pkg_keywords}")
+        message(WARNING "ps3_add_self: ignored here: ${_psa_pkg_keywords}; pass to ps3_add_pkg instead")
     endif()
 
     if(NOT TARGET ${target})
@@ -476,6 +485,14 @@ endfunction()
 # Leave it out of a plain C module, which stays smaller without it.  It does
 # not add exceptions, iostreams or the heap: those need TLS, which a module
 # does not have.
+# EXPORTS <exports.yml> is the module's export YAML; it is recorded for
+#   ps3_prx_export_roundtrip.
+# OUTPUT <path> is the full output path (relative paths resolve against the
+#   binary dir); OUTPUT_NAME <file> is the output file name (default
+#   <target>.prx); OUTPUT_DIRECTORY <dir> is the output directory (default
+#   PS3_SELF_OUTPUT_DIRECTORY, else the current binary dir).
+# SIGN also emits <stem>.sprx (with make_sprx) and <stem>.fake.sprx (with
+#   fself) beside the .prx.
 # ps3_add_sprx(...) is an alias kept for callers that prefer the file suffix.
 # -----------------------------------------------------------------------------
 function(ps3_add_prx target)
@@ -941,6 +958,208 @@ function(ps3_make_sdata output input)
         VERBATIM)
 endfunction()
 
+# With an 8.3 build path, NMake and the dependency lists can name the
+# same output differently. Check each directory and warn once per configure.
+function(_ps3_warn_nmake_short_path)
+    get_property(_short_path_said GLOBAL PROPERTY _PS3_NMAKE_SHORT_PATH_SAID)
+    if(CMAKE_GENERATOR STREQUAL "NMake Makefiles" AND NOT _short_path_said
+            AND CMAKE_CURRENT_BINARY_DIR MATCHES "~[0-9]+(\\.[^/]*)?(/|$)")
+        set_property(GLOBAL PROPERTY _PS3_NMAKE_SHORT_PATH_SAID TRUE)
+        message(WARNING "The build folder has a short Windows name: "
+            "${CMAKE_CURRENT_BINARY_DIR}\n"
+            "With NMake, SPU programs or shaders may not be built again when a header changes. "
+            "Give the folder by its long path, or use Ninja.")
+    endif()
+endfunction()
+
+# -----------------------------------------------------------------------------
+# ps3_add_vag(<project.vagproj> [STEREO] [OUT_DIR <dir>] [OUTPUT_VARIABLE <var>])
+# -----------------------------------------------------------------------------
+# Adds a build rule that makes the VAG file of a vagconv project file
+# (docs/tools/vagconv.md, "Project files") with `vagconv build`.  It runs again
+# when the project file, the sound it names, or vagconv changes.
+#
+# The output lands below OUT_DIR (default: the binary dir) under the name that
+# the project gives.  A stereo sound makes two files, <name>_L.vag and
+# <name>_R.vag, and needs STEREO.  OUTPUT_VARIABLE receives the full paths.
+# Relative paths: the project against the source dir, OUT_DIR against the
+# binary dir.  The sound must exist when CMake configures.
+# Something must depend on the files, for example a custom target:
+#
+#     ps3_add_vag(assets/tune.vagproj OUTPUT_VARIABLE _vag)
+#     add_custom_target(my_sounds ALL DEPENDS ${_vag})
+if(NOT _PS3_VAG_TOOL_PROBED)
+    set(_PS3_VAG_TOOL_PROBED TRUE)
+    set(_ps3_vag_exe "")
+    if(CMAKE_HOST_WIN32)
+        set(_ps3_vag_exe ".exe")
+    endif()
+    find_program(PS3_TOOL_vagconv
+        NAMES "vagconv${_ps3_vag_exe}" "vagconv"
+        PATHS "${PS3DEV}/bin" "${PS3DK}/bin"
+              "${CMAKE_CURRENT_LIST_DIR}/../tools/target/release"
+              "${CMAKE_CURRENT_LIST_DIR}/../tools/target/debug"
+        NO_DEFAULT_PATH)
+endif()
+
+# Why vagconv refuses `path` as the output of a project, or an empty text: the
+# rules of check_path in tools/project-file/src/lib.rs, in their order.  They are
+# needed here because CMake declares the file, and deletes it on clean, before
+# vagconv has seen the project.  tests/sdk/cmake-add-vag-test.sh asks both.
+function(_ps3_vag_output_fault path result)
+    string(ASCII 1 _first)
+    string(ASCII 31 _last)
+    string(TOUPPER "${path}" _upper)
+    set(_why "")
+    if(path MATCHES "\\\\")
+        set(_why "has a backslash; write / between folders")
+    elseif(path MATCHES "^/" OR path MATCHES "^.:")
+        set(_why "is an absolute path")
+    elseif(path MATCHES "(^|/)\\.\\.(/|$)")
+        set(_why "leaves the output folder")
+    elseif(path STREQUAL "" OR path MATCHES "^/|//|/$")
+        set(_why "has an empty name")
+    elseif(path MATCHES "(^|/)\\.$")
+        set(_why "names a folder, not a file")
+    elseif(path MATCHES "[<>:\"|?*]" OR path MATCHES "[${_first}-${_last}]")
+        set(_why "has a character that Windows does not allow in a name")
+    elseif(path MATCHES "[^/][. ](/|$)" OR path MATCHES "(^|/) (/|$)")
+        set(_why "has a name that ends with a dot or a space, which Windows does not keep")
+    elseif(_upper MATCHES "(^|/)(CON|PRN|AUX|NUL|(COM|LPT)([1-9]|¹|²|³)) *(\\.[^/]*)?(/|$)")
+        set(_why "has a name that stands for a device on Windows")
+    elseif(path MATCHES "[][;]")
+        set(_why "has one of the characters ; [ ], which CMake cannot keep in a list of files")
+    endif()
+    set(${result} "${_why}" PARENT_SCOPE)
+endfunction()
+
+function(ps3_add_vag project)
+    # PARSE_ARGV keeps a semicolon inside an argument, so that it can be named.
+    cmake_parse_arguments(PARSE_ARGV 1 _PAV "STEREO" "OUT_DIR;OUTPUT_VARIABLE" "")
+    if(_PAV_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "ps3_add_vag: unknown arguments: ${_PAV_UNPARSED_ARGUMENTS}")
+    endif()
+
+    set(_get "build it with 'cargo build --release -p vagconv' in tools/ and pass -DPS3_TOOL_vagconv=<path>")
+    if(NOT PS3_TOOL_vagconv)
+        message(FATAL_ERROR "ps3_add_vag: vagconv not found in ${PS3DEV}/bin or ${PS3DK}/bin; ${_get}")
+    endif()
+    execute_process(COMMAND "${PS3_TOOL_vagconv}" --help
+        OUTPUT_VARIABLE _help ERROR_VARIABLE _help RESULT_VARIABLE _rc)
+    if(NOT _help MATCHES "vagconv build")
+        message(FATAL_ERROR "ps3_add_vag: ${PS3_TOOL_vagconv} is too old, it has no 'build' command; "
+            "take a newer SDK, or ${_get}")
+    endif()
+
+    get_filename_component(_project "${project}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    get_filename_component(_out_dir "${_PAV_OUT_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+    foreach(_path IN ITEMS _project _out_dir)
+        if(${_path} MATCHES ";")
+            message(FATAL_ERROR "ps3_add_vag: ${${_path}} has a semicolon, at which CMake splits a path")
+        endif()
+    endforeach()
+    if(NOT EXISTS "${_project}")
+        message(FATAL_ERROR "ps3_add_vag: the project file ${_project} does not exist")
+    endif()
+    # Only the two names are read here; vagconv checks the whole file.
+    file(READ "${_project}" _json)
+    foreach(_entry input output)
+        string(JSON _type ERROR_VARIABLE _error TYPE "${_json}" ${_entry})
+        if(_error)
+            message(FATAL_ERROR "ps3_add_vag: cannot read \"${_entry}\" in ${_project}: ${_error}")
+        elseif(NOT _type STREQUAL "STRING")
+            message(FATAL_ERROR "ps3_add_vag: \"${_entry}\" in ${_project} is not a text")
+        endif()
+        string(JSON _${_entry} GET "${_json}" ${_entry})
+    endforeach()
+    _ps3_vag_output_fault("${_output}" _why)
+    if(_why)
+        message(FATAL_ERROR "ps3_add_vag: \"output\" in ${_project}: \"${_output}\" ${_why}")
+    endif()
+    # As check_output there: the names in the project, whatever OUT_DIR is.
+    # TOLOWER knows only ASCII: names that differ in the case of another letter
+    # (an umlaut) are refused by vagconv, when it builds.
+    foreach(_entry input output)
+        string(REGEX REPLACE "(^|/)(\\./)+" "\\1" _plain_${_entry} "${_${_entry}}")
+        string(TOLOWER "${_plain_${_entry}}" _plain_${_entry})
+    endforeach()
+    get_filename_component(_name "${_project}" NAME)
+    string(TOLOWER "${_name}" _name)
+    if(_plain_output STREQUAL _plain_input)
+        message(FATAL_ERROR "ps3_add_vag: \"output\" in ${_project}: \"${_output}\" is an input and the output")
+    elseif(_plain_output STREQUAL _name)
+        message(FATAL_ERROR "ps3_add_vag: \"output\" in ${_project}: \"${_output}\" is the project file itself")
+    endif()
+    get_filename_component(_dir "${_project}" DIRECTORY)
+    get_filename_component(_input "${_input}" ABSOLUTE BASE_DIR "${_dir}")
+    if(_input MATCHES ";")
+        message(FATAL_ERROR "ps3_add_vag: ${_input}, the input of ${_project}, has a semicolon, at which CMake splits a path")
+    endif()
+    if(NOT EXISTS "${_input}")
+        message(FATAL_ERROR "ps3_add_vag: ${_input}, the input of ${_project}, does not exist")
+    endif()
+    # Configure again when either changes: another project can name another
+    # input or output, and another sound can have another number of channels.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_project}" "${_input}")
+
+    execute_process(COMMAND "${PS3_TOOL_vagconv}" info "${_input}"
+        OUTPUT_VARIABLE _info ERROR_VARIABLE _error RESULT_VARIABLE _rc)
+    if(NOT _rc EQUAL 0 OR NOT _info MATCHES "Channels: ([0-9]+)")
+        message(FATAL_ERROR "ps3_add_vag: vagconv cannot use ${_input}, the input of ${_project}: ${_error}")
+    endif()
+    set(_channels "${CMAKE_MATCH_1}")
+    if(_channels EQUAL 2 AND NOT _PAV_STEREO)
+        message(FATAL_ERROR "ps3_add_vag: ${_input} is stereo and makes two VAG files; add STEREO")
+    elseif(_PAV_STEREO AND NOT _channels EQUAL 2)
+        message(FATAL_ERROR "ps3_add_vag: STEREO is given, but ${_input} has one channel")
+    endif()
+
+    set(_files "${_out_dir}/${_output}")
+    if(_PAV_STEREO)
+        # As vagconv: _L.vag and _R.vag take the place of the last extension.
+        # A dot in front of the whole name starts no extension (.tone).
+        string(REGEX REPLACE "([^/])\\.[^./]*$" "\\1" _stem "${_output}")
+        set(_files "${_out_dir}/${_stem}_L.vag" "${_out_dir}/${_stem}_R.vag")
+    endif()
+    # An unpaired [ in OUT_DIR would join the two names.
+    list(LENGTH _files _count)
+    if(NOT _count EQUAL _channels)
+        message(FATAL_ERROR "ps3_add_vag: CMake cannot keep the paths in ${_out_dir} in a list; use a folder without [ and ]")
+    endif()
+    # Clean deletes the output: it must not be the sound or the project.  In
+    # small letters, because Windows does not tell them from capitals.
+    # CMake 4 warns about REAL_PATH of a file that is not there yet: such an
+    # output is compared by its absolute path.
+    file(REAL_PATH "${_input}" _real_input)
+    file(REAL_PATH "${_project}" _real_project)
+    foreach(_path IN ITEMS _input _project)
+        string(TOLOWER "${_real${_path}}" _real${_path})
+        string(TOLOWER "${${_path}}" _absolute${_path})
+    endforeach()
+    foreach(_file IN LISTS _files)
+        if(EXISTS "${_file}")
+            file(REAL_PATH "${_file}" _real)
+        else()
+            get_filename_component(_real "${_file}" ABSOLUTE)
+        endif()
+        string(TOLOWER "${_real}" _real)
+        if(_real STREQUAL _real_input OR _real STREQUAL _absolute_input)
+            message(FATAL_ERROR "ps3_add_vag: \"output\" in ${_project} is ${_file}, which is the input")
+        elseif(_real STREQUAL _real_project OR _real STREQUAL _absolute_project)
+            message(FATAL_ERROR "ps3_add_vag: \"output\" in ${_project} is ${_file}, which is the project file")
+        endif()
+    endforeach()
+    add_custom_command(
+        OUTPUT ${_files}
+        COMMAND "${PS3_TOOL_vagconv}" build --force --out-dir "${_out_dir}" "${_project}"
+        DEPENDS "${_project}" "${_input}" "${PS3_TOOL_vagconv}"
+        COMMENT "ps3-vag: ${_output}"
+        VERBATIM)
+    if(_PAV_OUTPUT_VARIABLE)
+        set(${_PAV_OUTPUT_VARIABLE} "${_files}" PARENT_SCOPE)
+    endif()
+endfunction()
+
 # -----------------------------------------------------------------------------
 # ps3_add_spu_image(target NAME <name> SOURCES <files...> [LIBS <libs...>])
 # -----------------------------------------------------------------------------
@@ -978,10 +1197,21 @@ endfunction()
 # cellOvisInitializeOverlayTable and drops the overlay segments from the
 # image with cellOvisFixSpuSegments (link -lovis on the PPU too).
 #
+# A change in a header that a source includes (C, C++, .S) builds the program
+# again.  With Makefiles and a CMake before 4.0, the objects that included a
+# header that is now deleted build every time until cmake runs again.
+#
 # SOURCES paths are resolved against CMAKE_CURRENT_SOURCE_DIR.  LIBS
 # are -l-style names that exist in $PS3DEV/spu/powerpc-..-lib or
 # $PS3DK/spu/lib (e.g. simdmath, sputhread).  The SPU link command
 # adds -L for both directories automatically.
+# CFLAGS <flags...> and LDFLAGS <flags...> are appended to the SPU compile
+# and link commands.  LDSCRIPT <file> adds -T <file> to the SPU link.
+# NOSTARTFILES adds -nostartfiles.  The compile flags: FREESTANDING gives
+# -ffreestanding -fno-exceptions; JOBBIN gives -fno-exceptions without
+# -fpic (a job is linked position-dependent); everything else -fpic
+# -fno-exceptions (plus -fno-rtti for C++).  Jobs (JOBBIN, JOBBIN_WRAP)
+# link with -Wl,--require-defined=_start.
 if(NOT _PS3_SPU_TOOLS_PROBED)
     set(_PS3_SPU_TOOLS_PROBED TRUE)
     set(_ps3_self_exe "")
@@ -1026,6 +1256,13 @@ if(NOT _PS3_SPU_TOOLS_PROBED)
     # Optional — only samples that embed SPU code need the SPU compiler.
 endif()
 
+# A function keeps the policies of the place where it is defined.  CMP0116 NEW:
+# CMake adapts the depfiles below to Ninja, also in a subdirectory and in a
+# project whose minimum version does not know the policy.
+cmake_policy(PUSH)
+if(POLICY CMP0116)
+    cmake_policy(SET CMP0116 NEW)
+endif()
 function(ps3_add_spu_image target)
     cmake_parse_arguments(_PSI
         "NOSTARTFILES;FREESTANDING;JOBBIN;JOBBIN_WRAP;PPU_OBJECT"  # boolean flags
@@ -1102,6 +1339,8 @@ function(ps3_add_spu_image target)
     endif()
     list(APPEND _spu_cflags "-I${PS3DK}/spu/include" ${_PSI_CFLAGS})
 
+    _ps3_warn_nmake_short_path()
+
     # Compile each source -> .o via add_custom_command
     set(_spu_objs)
     foreach(src ${_PSI_SOURCES})
@@ -1117,10 +1356,20 @@ function(ps3_add_spu_image target)
             set(_spu_src_extra ${_spu_cxx_only_flags})
         endif()
         set(_out "${_spu_dir}/${_in_name}.o")
+        # The compiler lists the headers it read, and a change in one of them
+        # builds the object again.  A .s, .i or .ii is not preprocessed: no list
+        # is written, and naming one would build the object every time.
+        set(_spu_dep_flags)
+        set(_spu_depfile)
+        if(NOT _in_ext MATCHES "^\\.(s|i|ii)$")
+            set(_spu_dep_flags -MD -MF "${_out}.d" -MQ "${_out}")
+            set(_spu_depfile DEPFILE "${_out}.d")
+        endif()
         add_custom_command(
             OUTPUT "${_out}"
-            COMMAND "${PS3_SPU_GCC}" ${_spu_cflags} ${_spu_src_extra} -c "${_in}" -o "${_out}"
+            COMMAND "${PS3_SPU_GCC}" ${_spu_cflags} ${_spu_src_extra} ${_spu_dep_flags} -c "${_in}" -o "${_out}"
             DEPENDS "${_in}"
+            ${_spu_depfile}
             COMMENT "ps3-spu: ${_PSI_NAME}/${_in_name}"
             VERBATIM)
         list(APPEND _spu_objs "${_out}")
@@ -1434,6 +1683,7 @@ function(ps3_add_spu_image target)
         ps3_bin2s(${target} "${_spu_elf}")
     endif()
 endfunction()
+cmake_policy(POP)
 
 # -----------------------------------------------------------------------------
 # Cg shader compilation: .vcg / .fcg → .vpo / .fpo → bin2s-embedded
@@ -1555,6 +1805,10 @@ endif()
 # FLAGS: compiler options for this shader alone, after PS3_RSXCGC_FLAGS.
 # NAME: stem of the output and its symbols instead of the file's, so that one
 # source can be in a program more than once, built with different options.
+cmake_policy(PUSH)
+if(POLICY CMP0116)
+    cmake_policy(SET CMP0116 NEW) # Interpret depfiles in the shader's build directory.
+endif()
 function(ps3_add_cg_shader_rsxcgc target file)
     cmake_parse_arguments(PARSE_ARGV 2 _PSR "" "NAME" "FLAGS")
     if(_PSR_UNPARSED_ARGUMENTS)
@@ -1604,16 +1858,54 @@ function(ps3_add_cg_shader_rsxcgc target file)
         set(PS3_RSXCGC_FLAGS "")
     endif()
 
+    # The installed compiler may predate --depfile. Probe each executable
+    # once per configure so an SDK upgrade takes effect on reconfiguration.
+    string(SHA256 _key "${PS3_TOOL_rsxcgc}")
+    get_property(_probed GLOBAL PROPERTY "_ps3_cg_depfile_${_key}" SET)
+    if(NOT _probed)
+        execute_process(COMMAND "${PS3_TOOL_rsxcgc}" --help
+                        OUTPUT_VARIABLE _help ERROR_VARIABLE _help
+                        RESULT_VARIABLE _rc TIMEOUT 10)
+        set(_supported FALSE)
+        if(_rc STREQUAL "0" AND _help MATCHES "[ \t]--depfile[ \t]")
+            set(_supported TRUE)
+        endif()
+        set_property(GLOBAL PROPERTY "_ps3_cg_depfile_${_key}" "${_supported}")
+    endif()
+    get_property(_supported GLOBAL PROPERTY "_ps3_cg_depfile_${_key}")
+    set(_dep_flags "")
+    set(_dep_rule "")
+    if(_supported)
+        _ps3_warn_nmake_short_path()
+        set(_dep_flags --depfile "${_compiled}.d")
+        set(_dep_rule DEPFILE "${_compiled}.d")
+    else()
+        # Only a hint for users of old SDKs. Resolution belongs to the compiler.
+        get_property(_warned GLOBAL PROPERTY _ps3_cg_include_warning)
+        if(NOT _warned)
+            file(STRINGS "${_input}" _includes LIMIT_COUNT 1
+                 REGEX "^[ \t]*#[ \t]*include([ \t<\"]|$)")
+            if(_includes)
+                message(WARNING "The shader compiler ${PS3_TOOL_rsxcgc} lacks --depfile.\n"
+                                "Changed includes will not trigger a rebuild of ${file}.\n"
+                                "Install a newer SDK and configure again.")
+                set_property(GLOBAL PROPERTY _ps3_cg_include_warning TRUE)
+            endif()
+        endif()
+    endif()
+
     add_custom_command(
         OUTPUT  "${_compiled}"
         COMMAND "${PS3_TOOL_rsxcgc}" ${PS3_RSXCGC_FLAGS} ${_PSR_FLAGS} "-p" "${_profile_arg}"
-                                      "--emit-container" "${_compiled}" "${_input}"
+                                      ${_dep_flags} "--emit-container" "${_compiled}" "${_input}"
         DEPENDS "${_input}"
+        ${_dep_rule}
         COMMENT "ps3-rsxcgc: ${_stem}${_ext} → ${_stem}.${_out_ext}"
         VERBATIM)
 
     ps3_bin2s(${target} "${_compiled}")
 endfunction()
+cmake_policy(POP)
 
 
 # ps3_add_pkg(<target> CONTENTID str

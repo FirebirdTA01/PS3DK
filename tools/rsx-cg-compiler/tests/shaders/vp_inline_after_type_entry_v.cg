@@ -1,0 +1,1 @@
+float4 inline main(float4 p : POSITION) : POSITION { return p; }

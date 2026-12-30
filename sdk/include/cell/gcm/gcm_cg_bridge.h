@@ -1167,7 +1167,7 @@ static inline void cellGcmSetFragmentProgramParameter(CellGcmContextData *ctx,
                                                       const float *values,
                                                       uint32_t addrOffset)
 {
-    if (!prog || !param || !values || !addrOffset) return;
+    if (!prog || !param || !values) return;
 
     const CgBinaryParameter *pp = (const CgBinaryParameter *)param;
 
@@ -1244,7 +1244,7 @@ static inline void cellGcmSetFragmentProgramParameterUnsafe(CellGcmContextData *
                                                       const float *values,
                                                       uint32_t addrOffset)
 {
-    if (!prog || !param || !values || !addrOffset) return;
+    if (!prog || !param || !values) return;
 
     const CgBinaryParameter *pp = (const CgBinaryParameter *)param;
 

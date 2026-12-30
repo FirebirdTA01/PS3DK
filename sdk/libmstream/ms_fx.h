@@ -26,7 +26,9 @@
 #define MS_FX_TARGETS      (MS_FX_MAX_BUSES + 1)
 #define MS_FX_MAX_VOICES   16     /* per batch, chains of streams included */
 #define MS_FX_MAX_OUTS     256    /* ways out of all chains of a batch */
-#define MS_FX_WORK_BYTES   0xA000u
+/* What an effect gets as work memory.  CELL_MS_EFFECT_WORK_BYTES (40960) is what a new effect may
+ * use; one made for the platform uses more (49408 bytes, measured with a reverb). */
+#define MS_FX_WORK_BYTES   0x10000u
 
 /* One way out of a chain: to the block of `target`, through the equalisers of the buses in
  * `eq` (bit b: bus b), with m[channel][speaker]; a stream's chain uses m[0]. */

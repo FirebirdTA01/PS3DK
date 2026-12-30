@@ -1,4 +1,5 @@
 #include "semantic.h"
+#include "typed_texture_table.h"
 #include <functional>
 #include <algorithm>
 #include <cctype>
@@ -35,11 +36,14 @@ bool glslArgumentShape(const std::string& name, const std::vector<CgType>& args)
     return name != "mix" || floating;
 }
 
-bool scalarFloatMatrixBroadcast(const CgType& target, const CgType& source)
+// A number for every element of a float or half matrix.
+bool scalarMatrixBroadcast(const CgType& target, const CgType& source)
 {
-    return target.isMatrix() && target.scalarKind() == ScalarKind::Float &&
-        source.isScalar() && (source.scalarKind() == ScalarKind::Float ||
-                              source.scalarKind() == ScalarKind::Int);
+    if (!target.isMatrix() || (target.scalarKind() != ScalarKind::Float && target.scalarKind() != ScalarKind::Half) ||
+        !source.isScalar() || source.isArray()) return false;
+    const ScalarKind kind = source.scalarKind();
+    return kind == ScalarKind::Float || kind == ScalarKind::Half || kind == ScalarKind::Fixed ||
+           kind == ScalarKind::Int || kind == ScalarKind::UInt || kind == ScalarKind::Bool;
 }
 
 std::optional<int64_t> constantIntegerIndex(const ExprNode* expr)
@@ -64,7 +68,9 @@ std::optional<int64_t> constantIntegerIndex(const ExprNode* expr)
         std::optional<int64_t> value = constantIntegerIndex(unary->operand.get());
         if (!value || *value == std::numeric_limits<int64_t>::min())
             return std::nullopt;
-        return -*value;
+        // -4294967295 is 1.
+        const TypeNode* type = unary->resolvedType.get();
+        return type && type->baseType == BaseType::UInt ? wrapInteger(-*value, true) : -*value;
     }
 
     return std::nullopt;
@@ -125,6 +131,9 @@ bool SemanticAnalyzer::analyze(TranslationUnit& unit)
     diagnostics_.clear();
     deferredDiscardFindings_.clear();
     deferredVertexGradientFetches_.clear();
+    deferredNarrowings_.clear();
+    omittedArguments_.clear();
+    deferredFpOnlyBuiltins_.clear();
     shaderInfo_.usesDiscard = false;
 
     // Pass 1: Collect all declarations into symbol table
@@ -174,7 +183,7 @@ int SemanticAnalyzer::warningCount() const
 
 void SemanticAnalyzer::error(const SourceLocation& loc, const std::string& message)
 {
-    diagnostics_.emplace_back(SemanticDiagnostic::Severity::Error, loc, message);
+    diagnostics_.emplace_back(SemanticDiagnostic::Severity::Error, loc, withSourceNames(message));
 }
 
 void SemanticAnalyzer::warning(const SourceLocation& loc, const std::string& message)
@@ -191,8 +200,67 @@ void SemanticAnalyzer::note(const SourceLocation& loc, const std::string& messag
 // Pass 1: Collect Declarations
 // ============================================================================
 
+// A struct that contains itself, directly, through another struct, an alias or
+// an array, has no layout; everything that flattens structs would not end.
+bool SemanticAnalyzer::refuseRecursiveStructs(const TranslationUnit& unit)
+{
+    std::unordered_map<std::string, const StructDecl*> structs;
+    std::unordered_map<std::string, const TypeNode*> aliases;
+    for (const auto& decl : unit.declarations)
+        if (decl->kind == DeclKind::Struct)
+            structs.emplace(decl->name, static_cast<const StructDecl*>(decl.get()));
+        else if (decl->kind == DeclKind::Typedef)
+            aliases.emplace(decl->name, static_cast<const TypedefDecl*>(decl.get())->aliasedType.get());
+
+    enum class State { Open, Done };
+    std::unordered_map<std::string, State> state;
+    bool found = false;
+    const auto visit = [&](const auto& self, const TypeNode* type) -> void {
+        for (size_t steps = 0; type && steps <= aliases.size(); ++steps)
+        {
+            while (type->elementType)
+                type = type->elementType.get();
+            if (type->baseType != BaseType::Struct || type->structName.empty())
+                return;
+            const auto decl = structs.find(type->structName);
+            if (decl == structs.end())
+            {
+                const auto alias = aliases.find(type->structName);
+                type = alias == aliases.end() ? nullptr : alias->second;
+                continue;
+            }
+            const auto [entry, first] = state.emplace(decl->first, State::Open);
+            if (!first)
+            {
+                if (entry->second == State::Open && !found)
+                {
+                    error(decl->second->loc, "struct '" + decl->first + "' contains itself");
+                    found = true;
+                }
+                return;
+            }
+            for (const auto& field : decl->second->fields)
+                self(self, field.type.get());
+            state[decl->first] = State::Done;
+            return;
+        }
+    };
+    for (const auto& decl : unit.declarations)
+        if (decl->kind == DeclKind::Struct)
+        {
+            TypeNode named;
+            named.baseType = BaseType::Struct;
+            named.structName = decl->name;
+            visit(visit, &named);
+        }
+    return found;
+}
+
 void SemanticAnalyzer::collectDeclarations(TranslationUnit& unit)
 {
+    if (refuseRecursiveStructs(unit))
+        return;
+
     // ONE INDEX PER TOP-LEVEL DECLARATION, in parser order.  Pass 2 replays
     // the same order, so a call inside declaration #N sees exactly #0..#N -
     // its own index included, which is what makes direct recursion resolve.
@@ -333,15 +401,31 @@ void SemanticAnalyzer::collectFunctionDecl(FunctionDecl* decl)
     // Track entry point
     if (decl->name == shaderInfo_.entryPointName)
     {
-        if (shaderInfo_.entryPoint != nullptr)
+        // A prototype may come before or after the definition.  Parameters
+        // and their semantics are the definition's, but the semantic of the
+        // RESULT is the first declaration's, also when that has none.
+        const auto first = std::find_if(allFunctions_.begin(), allFunctions_.end(),
+            [&](const FunctionDecl* f) { return f->name == decl->name; });
+        if (first != allFunctions_.end())
         {
-            error(decl->loc, "multiple definitions of entry point '" + decl->name + "'");
+            if (!sameSignature(*first, decl))
+                error(decl->loc, "C5019: one program per compilation, program \"" +
+                                 decl->name + "\" also defined");
+            decl->returnSemantic = (*first)->returnSemantic;
         }
-        else
+        if (!decl->isPrototype())
         {
-            shaderInfo_.entryPoint = decl;
+            if (shaderInfo_.entryPoint != nullptr)
+                error(decl->loc, "multiple definitions of entry point '" + decl->name + "'");
+            else
+                shaderInfo_.entryPoint = decl;
         }
     }
+    if (decl->isPrototype() && !decl->isIntrinsic)
+        for (const auto& p : decl->parameters)
+            if (p && !p->semantic.isEmpty())
+                warning(p->loc, "C7007: \"" + p->name +
+                                "\" semantics in forward declaration ignored");
 
     // Every declaration, prototypes INCLUDED, in source order, for the C5122
     // walk in pass 3 (prototype-default-merging).  A prototype carries no body, but it can
@@ -429,6 +513,20 @@ void SemanticAnalyzer::checkParameterDefaultShape(ParamDecl* p)
                                                 "default value for '") +
                   p->name + "': " + std::to_string(args) + " for a " +
                   std::to_string(declared) + "-component type");
+}
+
+void SemanticAnalyzer::analyzeParameterDefault(FunctionDecl* decl, size_t index, const CgType& type)
+{
+    ParamDecl* param = decl->parameters[index].get();
+    const CgType given = analyzeExpr(param->defaultValue.get());
+    const bool cut = isLongerVector(given, type);
+    warnNarrowing(given, type, param->defaultValue->loc);
+    if (!given.isError() && !cut)
+        checkAssignment(type, given, param->defaultValue->loc);
+    checkParameterDefaultShape(param);
+    // The entry's own defaults are constants, cut where they are evaluated.
+    if (cut && decl->name != shaderInfo_.entryPointName)
+        cutToLanes(param->defaultValue, given, type.isVector() ? type.vectorSize() : 1);
 }
 
 void SemanticAnalyzer::collectVarDecl(VarDecl* decl)
@@ -587,18 +685,18 @@ void SemanticAnalyzer::analyzePrototypeDefaults(FunctionDecl* decl)
         sym->loc = param->loc;
         sym->storage = param->storage;
         sym->semantic = param->semantic;
-        sym->isConst = (param->storage == StorageQualifier::Const);
+        sym->isConst = param->isConst;
         symbols_.addSymbol(std::move(sym));
     }
-    for (const auto& param : decl->parameters)
+    for (size_t i = 0; i < decl->parameters.size(); ++i)
     {
+        const auto& param = decl->parameters[i];
         if (!param || !param->defaultValue) continue;
         const CgType resolvedType = resolveType(param->type.get());
         if (resolvedType.isError()) continue;
-        const CgType defType = analyzeExpr(param->defaultValue.get());
-        if (!defType.isError())
-            checkAssignment(resolvedType, defType, param->defaultValue->loc);
-        checkParameterDefaultShape(param.get());
+        prototypeParam_ = static_cast<int>(i);
+        analyzeParameterDefault(decl, i, resolvedType);
+        prototypeParam_ = -1;
     }
     symbols_.popScope();
     currentFunction_ = saved;
@@ -609,7 +707,7 @@ void SemanticAnalyzer::analyzeFunctionDecl(FunctionDecl* decl)
     if (decl->isIntrinsic) return;
 
     // A prototype and its definition share a type-only overload identity,
-    // but must agree about whether each input parameter is const.
+    // but must agree about how each parameter is passed and what comes back.
     if (!checkParameterQualifierConsistency(decl)) return;
 
     // A DECLARATION RULE, so it applies to a prototype as much as a body.
@@ -650,7 +748,7 @@ void SemanticAnalyzer::analyzeFunctionDecl(FunctionDecl* decl)
         sym->loc = param->loc;
         sym->storage = param->storage;
         sym->semantic = param->semantic;
-        sym->isConst = (param->storage == StorageQualifier::Const);
+        sym->isConst = param->isConst;
 
         // A helper parameter annotation does not bind shader inputs, even
         // when the helper is called. Aggregate entry bindings are a separate
@@ -731,16 +829,13 @@ void SemanticAnalyzer::analyzeFunctionDecl(FunctionDecl* decl)
         // already this declaration, so the finding is attributed correctly.
         if (param->defaultValue && !resolvedType.isError())
         {
-            const CgType defType = analyzeExpr(param->defaultValue.get());
-            if (!defType.isError())
-                checkAssignment(resolvedType, defType, param->defaultValue->loc);
             // The ONE rule the general checker cannot know: a BRACED
             // initialiser must supply exactly the declared component count
             // and never broadcasts, while the parenthesised constructor it
             // parses into does broadcast from one argument.  `float4 u = {2}`
             // is refused (too little data) and `float4 u = float4(2)` is
             // accepted, and the two are the same AST node apart from the flag.
-            checkParameterDefaultShape(param.get());
+            analyzeParameterDefault(decl, static_cast<size_t>(&param - decl->parameters.data()), resolvedType);
         }
     }
 
@@ -766,7 +861,9 @@ void SemanticAnalyzer::analyzeVarDecl(VarDecl* decl)
     // Check initializer
     if (decl->initializer)
     {
+        uniformDefault_ = !currentFunction_ && !decl->isStatic;
         CgType initType = analyzeExpr(decl->initializer.get());
+        uniformDefault_ = false;
         // An unsized array declaration takes its length from the
         // initialiser: `const float c[] = float[](1.0, ...)` and
         // `float c[] = {...}` (lcd-grid-v2; the established compiler accepts both).
@@ -788,7 +885,8 @@ void SemanticAnalyzer::analyzeVarDecl(VarDecl* decl)
         // A local scalar initializer fills every matrix component. Keep
         // this contextual: broad conversion ranking would also admit
         // unimplemented argument/return/default and global conversions.
-        const bool broadcast = currentFunction_ && scalarFloatMatrixBroadcast(varType, initType);
+        const bool broadcast = currentFunction_ && scalarMatrixBroadcast(varType, initType);
+        warnNarrowing(initType, varType, decl->initializer->loc);
         if (!initType.isError() && !allowsScalarNarrowing(varType, initType) && !broadcast)
         {
             checkAssignment(varType, initType, decl->initializer->loc);
@@ -956,6 +1054,18 @@ void SemanticAnalyzer::analyzeReturnStmt(ReturnStmt* stmt)
     if (stmt->value)
     {
         CgType valueType = analyzeExpr(stmt->value.get());
+        if (isLongerVector(valueType, returnType))
+        {
+            // The conversion of a returned value keeps lane x for a numeric
+            // scalar; the shorter vectors and bool are cut here.
+            warnNarrowing(valueType, returnType, stmt->value->loc);
+            if (returnType.isVector() || returnType.scalarKind() == ScalarKind::Bool)
+            {
+                const int lanes = returnType.isVector() ? returnType.vectorSize() : 1;
+                cutToLanes(stmt->value, valueType, lanes);
+                valueType = valueType.swizzleType(lanes);
+            }
+        }
         if (!valueType.isError() && !returnType.isVoid() &&
             !allowsScalarNarrowing(returnType, valueType))
         {
@@ -1097,11 +1207,11 @@ CgType SemanticAnalyzer::analyzeLiteralExpr(LiteralExpr* expr)
     switch (expr->literalKind)
     {
     case LiteralExpr::LiteralKind::Int:
-        return CgType::Int();
+        return expr->suffix == "u" ? CgType::UInt() : CgType::Int();
     case LiteralExpr::LiteralKind::Float:
         if (expr->suffix == "h" || expr->suffix == "H")
             return CgType::Half();
-        return CgType::Float();
+        return expr->suffix == "x" ? CgType::Fixed() : CgType::Float();
     case LiteralExpr::LiteralKind::Bool:
         return CgType::Bool();
     default:
@@ -1126,6 +1236,159 @@ CgType SemanticAnalyzer::analyzeIdentifierExpr(IdentifierExpr* expr)
     return sym->type;
 }
 
+// The value of an expression that has only number literals: an int, an unsigned
+// int, or a float when a literal without a suffix is one.  Nothing for anything
+// else, also for a literal with the suffix f, h or x.
+struct LiteralNumber
+{
+    bool whole = false, isUnsigned = false;
+    int64_t integer = 0;
+    float real = 0.0f;
+
+    static LiteralNumber Whole(int64_t v, bool u) { LiteralNumber n; n.whole = true; n.isUnsigned = u; n.integer = v; return n; }
+    static LiteralNumber Real(float v) { LiteralNumber n; n.real = v; return n; }
+    float value() const { return whole ? static_cast<float>(integer) : real; }
+};
+
+static std::optional<LiteralNumber> literalNumber(const ExprNode* expr);
+
+// A condition of literals.  A float alone is left out.
+static std::optional<bool> literalCondition(const ExprNode* expr)
+{
+    if (expr->kind == ExprKind::Literal &&
+        static_cast<const LiteralExpr*>(expr)->literalKind == LiteralExpr::LiteralKind::Bool)
+        return std::get<bool>(static_cast<const LiteralExpr*>(expr)->value);
+    if (expr->kind == ExprKind::Binary)
+    {
+        const auto* binary = static_cast<const BinaryExpr*>(expr);
+        if (TypeOperations::isComparisonOp(binary->op))
+        {
+            const auto left = literalNumber(binary->left.get()), right = literalNumber(binary->right.get());
+            if (!left || !right) return std::nullopt;
+            const auto compare = [&](auto a, auto b) -> std::optional<bool> {
+                switch (binary->op)
+                {
+                case BinaryOp::Equal: return a == b;
+                case BinaryOp::NotEqual: return a != b;
+                case BinaryOp::Less: return a < b;
+                case BinaryOp::LessEqual: return a <= b;
+                case BinaryOp::Greater: return a > b;
+                case BinaryOp::GreaterEqual: return a >= b;
+                default: return std::nullopt;
+                }
+            };
+            if (!left->whole || !right->whole) return compare(left->value(), right->value());
+            const bool isUnsigned = left->isUnsigned || right->isUnsigned;
+            return compare(wrapInteger(left->integer, isUnsigned), wrapInteger(right->integer, isUnsigned));
+        }
+    }
+    const auto number = literalNumber(expr);
+    return number && number->whole ? std::optional<bool>(number->integer != 0) : std::nullopt;
+}
+
+static std::optional<LiteralNumber> literalNumber(const ExprNode* expr)
+{
+    switch (expr->kind)
+    {
+    case ExprKind::Literal:
+    {
+        const auto* literal = static_cast<const LiteralExpr*>(expr);
+        if (literal->literalKind == LiteralExpr::LiteralKind::Int)
+            return LiteralNumber::Whole(std::get<int64_t>(literal->value), literal->suffix == "u");
+        if (literal->literalKind == LiteralExpr::LiteralKind::Float && literal->suffix.empty())
+            return LiteralNumber::Real(static_cast<float>(std::get<double>(literal->value)));
+        return std::nullopt;
+    }
+    case ExprKind::Unary:
+    {
+        const auto* unary = static_cast<const UnaryExpr*>(expr);
+        if (unary->op != UnaryOp::Negate && unary->op != UnaryOp::BitwiseNot) return std::nullopt;
+        const auto n = literalNumber(unary->operand.get());
+        if (!n) return std::nullopt;
+        if (n->whole)
+            return LiteralNumber::Whole(wrapInteger(unary->op == UnaryOp::Negate ? -n->integer : ~n->integer, n->isUnsigned),
+                                        n->isUnsigned);
+        return unary->op == UnaryOp::Negate ? std::optional<LiteralNumber>(LiteralNumber::Real(-n->real)) : std::nullopt;
+    }
+    case ExprKind::Ternary:
+    {
+        const auto* ternary = static_cast<const TernaryExpr*>(expr);
+        const auto condition = literalCondition(ternary->condition.get());
+        const auto a = literalNumber(ternary->thenExpr.get()), b = literalNumber(ternary->elseExpr.get());
+        if (!condition || !a || !b) return std::nullopt;
+        const LiteralNumber& taken = *condition ? *a : *b;
+        if (!a->whole || !b->whole) return LiteralNumber::Real(taken.value());
+        const bool isUnsigned = a->isUnsigned || b->isUnsigned;
+        return LiteralNumber::Whole(wrapInteger(taken.integer, isUnsigned), isUnsigned);
+    }
+    case ExprKind::Binary:
+    {
+        const auto* binary = static_cast<const BinaryExpr*>(expr);
+        const auto a = literalNumber(binary->left.get()), b = literalNumber(binary->right.get());
+        if (!a || !b) return std::nullopt;
+        if (a->whole && b->whole)
+        {
+            const bool isShift = binary->op == BinaryOp::ShiftLeft || binary->op == BinaryOp::ShiftRight;
+            const bool isUnsigned = a->isUnsigned || (b->isUnsigned && !isShift);
+            const auto value = TypeOperations::isBitwiseOp(binary->op)
+                ? foldBits(binary->op, a->integer, b->integer, isUnsigned)
+                : foldIntegers(binary->op, a->integer, b->integer, isUnsigned);
+            return value ? std::optional<LiteralNumber>(LiteralNumber::Whole(*value, isUnsigned)) : std::nullopt;
+        }
+        const float left = a->value(), right = b->value();
+        switch (binary->op)
+        {
+        case BinaryOp::Add: return LiteralNumber::Real(left + right);
+        case BinaryOp::Sub: return LiteralNumber::Real(left - right);
+        case BinaryOp::Mul: return LiteralNumber::Real(left * right);
+        case BinaryOp::Div:
+            return right != 0.0f ? std::optional<LiteralNumber>(LiteralNumber::Real(left / right)) : std::nullopt;
+        default: return std::nullopt;
+        }
+    }
+    default: return std::nullopt;
+    }
+}
+
+// Next to a fixed or a half a whole number and a float literal without a suffix
+// take that type before the operation: h * 0.1 is h * 0.1h, and x * 3 is
+// x * 3x = x * 1.999 (measured).  The same holds for an operation on such
+// literals and for a ?: that chooses between them, but not for the arguments
+// of a builtin.
+static void takeTypeOf(const CgType& other, std::unique_ptr<ExprNode>& expr, CgType& type, bool limitsWholeArms)
+{
+    const bool half = other.scalarKind() == ScalarKind::Half;
+    if (!half && other.scalarKind() != ScalarKind::Fixed) return;
+    const CgType taken = half ? CgType::Half() : CgType::Fixed();
+    const auto become = [&](std::unique_ptr<ExprNode>& e, const LiteralNumber& number) {
+        e = std::make_unique<LiteralExpr>(e->loc, half ? halfValue(number.value()) : fixedValue(number.value()), half ? "h" : "x");
+        e->resolvedType = taken.getNode();
+    };
+    if (const auto number = literalNumber(expr.get()))
+        become(expr, *number);
+    else if (expr->kind == ExprKind::Ternary)
+    {
+        auto* ternary = static_cast<TernaryExpr*>(expr.get());
+        // (c ? k : 1.0) as well, with an int k, and (c ? (d ? 4.0 : 1.0) : 3).
+        bool real = false;
+        const auto loose = [&](const auto& self, const ExprNode* e) -> bool {
+            if (const auto number = literalNumber(e)) { real = real || !number->whole; return true; }
+            const TypeNode* t = e->resolvedType.get();
+            if (!t || t->isVector() || t->isMatrix() || t->isArray()) return false;
+            if (t->baseType == BaseType::Int || t->baseType == BaseType::UInt) return true;
+            if (e->kind != ExprKind::Ternary) return false;
+            const auto* inner = static_cast<const TernaryExpr*>(e);
+            return self(self, inner->thenExpr.get()) && self(self, inner->elseExpr.get());
+        };
+        if (!loose(loose, ternary->thenExpr.get()) || !loose(loose, ternary->elseExpr.get()) || !real) return;
+        ternary->limitsWholeArms = limitsWholeArms;
+        expr->resolvedType = taken.getNode();
+    }
+    else
+        return;
+    type = taken;
+}
+
 CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
 {
     CgType leftType = analyzeExpr(expr->left.get());
@@ -1140,6 +1403,15 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
     if (expr->op == BinaryOp::Comma)
         return rightType;
 
+    // The count of a shift does not change the left side: 2049 << 1h is 4098.
+    if (expr->op != BinaryOp::Assign && !TypeOperations::isLogicalOp(expr->op) &&
+        !TypeOperations::isBitwiseOp(expr->op))
+    {
+        const bool divides = expr->op == BinaryOp::Div || expr->op == BinaryOp::DivAssign;
+        takeTypeOf(leftType, expr->right, rightType, divides);
+        takeTypeOf(rightType, expr->left, leftType, divides);
+    }
+
     // Check for assignment operators
     if (TypeOperations::isAssignmentOp(expr->op))
     {
@@ -1148,10 +1420,34 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
             error(expr->left->loc, "expression is not assignable");
             return CgType::Error();
         }
+        if (expr->op == BinaryOp::ModAssign && leftType.scalarKind() == ScalarKind::Bool &&
+            isLongerVector(rightType, leftType) &&
+            (rightType.scalarKind() == ScalarKind::Float || rightType.scalarKind() == ScalarKind::Half ||
+             rightType.scalarKind() == ScalarKind::Fixed))
+        {
+            error(expr->loc, "C1021: operands to \"mod\" must be integral");
+            return CgType::Error();
+        }
+        // k &= 2.0 is refused, k <<= 2.0 shifts by 2, and nothing shifts a bool (measured).
+        const bool shifts = expr->op == BinaryOp::ShiftLeftAssign || expr->op == BinaryOp::ShiftRightAssign;
+        if (shifts || expr->op == BinaryOp::AndAssign || expr->op == BinaryOp::OrAssign || expr->op == BinaryOp::XorAssign)
+        {
+            const auto isFloat = [](const CgType& type) {
+                return type.scalarKind() == ScalarKind::Float || type.scalarKind() == ScalarKind::Half ||
+                       type.scalarKind() == ScalarKind::Fixed;
+            };
+            if (isFloat(leftType) || (!shifts && isFloat(rightType)) ||
+                (shifts && leftType.scalarKind() == ScalarKind::Bool))
+            {
+                error(expr->loc, "invalid operands to '" + binaryOpToString(expr->op) +
+                      "' (have '" + leftType.toString() + "' and '" + rightType.toString() + "')");
+                return CgType::Error();
+            }
+        }
         const bool narrowing = allowsScalarNarrowing(leftType, rightType);
         bool broadcast = false;
         if (expr->op == BinaryOp::Assign && currentFunction_ &&
-            scalarFloatMatrixBroadcast(leftType, rightType) &&
+            scalarMatrixBroadcast(leftType, rightType) &&
             expr->left->kind == ExprKind::Identifier)
         {
             const auto* id = static_cast<IdentifierExpr*>(expr->left.get());
@@ -1159,7 +1455,9 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
             broadcast = id->resolvedDecl && id->resolvedDecl->kind == DeclKind::Variable &&
                 (!global || global->declaration != id->resolvedDecl);
         }
-        const bool matrixCompound = scalarFloatMatrixBroadcast(leftType, rightType) &&
+        // m *= 3 needs matrix arithmetic, which is there for float only.
+        const bool matrixCompound = scalarMatrixBroadcast(leftType, rightType) &&
+            leftType.scalarKind() == ScalarKind::Float &&
             (expr->op == BinaryOp::AddAssign || expr->op == BinaryOp::SubAssign ||
              expr->op == BinaryOp::MulAssign || expr->op == BinaryOp::DivAssign);
         if (!narrowing && !broadcast && !matrixCompound &&
@@ -1167,7 +1465,49 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
         {
             return CgType::Error();
         }
+        if (isLongerVector(rightType, leftType))
+        {
+            // Measured: a vector a += v names the common type of both, a
+            // scalar a its own.
+            const int lanes = leftType.isVector() ? leftType.vectorSize() : 1;
+            warnNarrowing(rightType, expr->op == BinaryOp::Assign || leftType.isScalar() ? leftType
+                              : TypeOperations::promoteTypes(leftType, rightType.swizzleType(lanes)), expr->right->loc);
+            if (expr->op == BinaryOp::Assign && leftType.isVector())
+                cutToLanes(expr->right, rightType, lanes);
+        }
         return leftType;
+    }
+
+    // Two vectors of different length: the longer one is cut (measured: + - *
+    // / % and the comparisons cut either side, && and || only the right one;
+    // a comparison of bool with a number is refused, so it is not cut).
+    if (isLongerVector(leftType, rightType) || isLongerVector(rightType, leftType))
+    {
+        const bool leftLonger = isLongerVector(leftType, rightType);
+        const auto isFloat = [](ScalarKind k) {
+            return k == ScalarKind::Float || k == ScalarKind::Half || k == ScalarKind::Fixed;
+        };
+        const bool logical = TypeOperations::isLogicalOp(expr->op);
+        const bool cuts = leftType.isVector() && rightType.isVector() &&
+            (logical ? !leftLonger
+                     : (TypeOperations::isComparisonOp(expr->op) &&
+                        (leftType.scalarKind() == ScalarKind::Bool) ==
+                            (rightType.scalarKind() == ScalarKind::Bool)) ||
+                       (TypeOperations::isArithmeticOp(expr->op) &&
+                        !(expr->op == BinaryOp::Mod &&
+                          (isFloat(leftType.scalarKind()) || isFloat(rightType.scalarKind())))));
+        if (cuts)
+        {
+            CgType& longer = leftLonger ? leftType : rightType;
+            const CgType& shorter = leftLonger ? rightType : leftType;
+            const int lanes = shorter.vectorSize();
+            const CgType cut = longer.swizzleType(lanes);
+            std::unique_ptr<ExprNode>& operand = leftLonger ? expr->left : expr->right;
+            warnNarrowing(longer, logical ? CgType::Vec(ScalarKind::Bool, lanes)
+                                          : TypeOperations::promoteTypes(cut, shorter), operand->loc);
+            cutToLanes(operand, longer, lanes);
+            longer = cut;
+        }
     }
 
     // Check operator validity
@@ -1211,6 +1551,26 @@ CgType SemanticAnalyzer::analyzeUnaryExpr(UnaryExpr* expr)
     return TypeOperations::unaryOpResultType(expr->op, operandType);
 }
 
+// v.xx names one component twice, so it cannot be written.  Neither can
+// v.xyy.xy, although its outer part names each one once (measured).
+static bool repeatsComponent(const ExprNode* expr)
+{
+    while (expr && (expr->kind == ExprKind::MemberAccess || expr->kind == ExprKind::Index))
+    {
+        if (expr->kind == ExprKind::Index)
+        {
+            expr = static_cast<const IndexExpr*>(expr)->array.get();
+            continue;
+        }
+        const auto* member = static_cast<const MemberAccessExpr*>(expr);
+        for (int i = 0; member->isSwizzle && !member->isMatrixSwizzle && i < member->swizzleLength; ++i)
+            for (int k = 0; k < i; ++k)
+                if (member->swizzleIndices[i] == member->swizzleIndices[k]) return true;
+        expr = member->object.get();
+    }
+    return false;
+}
+
 CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
 {
     // Analyze arguments first
@@ -1219,20 +1579,6 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
     {
         CgType argType = analyzeExpr(arg.get());
         argTypes.push_back(argType);
-    }
-
-    // modf's second argument is an OUT parameter: an assignable expression
-    // of exactly x's type (measured: an int variable for a float x is
-    // C1113, "actual parameter #2 must be same type as formal out
-    // parameter").  Overload conversion would otherwise accept it.
-    if (expr->functionName == "modf" && argTypes.size() == 2 &&
-        !argTypes[0].isError() && !argTypes[1].isError())
-    {
-        if (!isLvalue(expr->arguments[1].get()) || !(argTypes[0] == argTypes[1]))
-        {
-            error(expr->loc, "C1113: actual parameter #2 must be same type as formal out parameter (\"ip\")");
-            return CgType::Error();
-        }
     }
 
     // RECORD THE UNRESOLVED CALLEE NAME BEFORE THE ERROR-ARGUMENT RETURN.
@@ -1451,6 +1797,8 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
         expr->resolvedFunction->kind == DeclKind::Function)
     {
         auto* resolved = static_cast<FunctionDecl*>(expr->resolvedFunction);
+        if (expr->arguments.size() < resolved->parameters.size())
+            omittedArguments_.emplace_back(resolved, expr->arguments.size());
         // Copy-out writes the caller's actual argument. A const parameter
         // (including a member or indexed lane) cannot be its destination,
         // even in an uncalled helper. Query the bound declaration so a
@@ -1464,6 +1812,16 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
             {
                 error(expr->arguments[i]->loc,
                       "C1112: const qualified actual parameter #" + std::to_string(i + 1) +
+                      " cannot be out parameter (\"" + param->name + "\")");
+                return CgType::Error();
+            }
+            if (param && (param->storage == StorageQualifier::Out ||
+                          param->storage == StorageQualifier::InOut) &&
+                !isLvalue(expr->arguments[i].get()))
+            {
+                // m._m00 is an lvalue, but a write through it is not lowered yet.
+                error(expr->arguments[i]->loc,
+                      "C1111: non-lvalue actual parameter #" + std::to_string(i + 1) +
                       " cannot be out parameter (\"" + param->name + "\")");
                 return CgType::Error();
             }
@@ -1497,6 +1855,8 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
                             ", but the formal out parameter (\"" + param->name + "\") is " + paramType.toString() +
                             "; a later version refuses this call");
             }
+            else if (param && i < argTypes.size() && i < candidate->symbol->parameterTypes.size())
+                warnNarrowing(argTypes[i], candidate->symbol->parameterTypes[i], expr->arguments[i]->loc);
         }
         for (size_t i = argTypes.size(); i < resolved->parameters.size(); ++i)
         {
@@ -1515,8 +1875,85 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
         }
     }
 
+    // modf, frexp and sincos write to arguments.  Each must be assignable and
+    // have exactly the type of the chosen version's parameter (measured: a
+    // half x with a float ip is fine, a float x with a half ip is not).
+    if (!expr->resolvedFunction &&
+        (expr->functionName == "modf" || expr->functionName == "frexp" || expr->functionName == "sincos"))
+    {
+        const auto& paramTypes = candidate->symbol->parameterTypes;
+        for (size_t i = 1; i < argTypes.size() && i < paramTypes.size(); ++i)
+        {
+            const std::string actual = "actual parameter #" + std::to_string(i + 1);
+            if (isConstLvalue(expr->arguments[i].get()))
+                error(expr->arguments[i]->loc, "C1112: const qualified " + actual + " cannot be out parameter");
+            else if (!isLvalue(expr->arguments[i].get()))
+                error(expr->arguments[i]->loc, "C1111: non-lvalue " + actual + " cannot be out parameter");
+            else if (!(argTypes[i] == paramTypes[i]))
+                error(expr->arguments[i]->loc, "C1113: " + actual + " must be same type as formal out parameter");
+            else
+                continue;
+            return CgType::Error();
+        }
+    }
+
+    // A builtin chosen with a wider vector argument reads its leading lanes:
+    // min(t.xyz, t.xy) is min(t.xyz.xy, t.xy).  The swizzle is written into the
+    // call, so everything after this sees arguments of the parameter's width.
+    // (A source function's argument is cut where its parameter is bound.)
+    if (!expr->resolvedFunction)
+    {
+        bool narrows = false;
+        for (size_t i = 0; i < argTypes.size() && i < candidate->symbol->parameterTypes.size(); ++i)
+        {
+            const CgType& arg = argTypes[i];
+            const CgType& param = candidate->symbol->parameterTypes[i];
+            if (!arg.isVector() || arg.isArray() || param.isArray() || param.isMatrix() ||
+                !(param.isScalar() || param.isVector()) || arg.vectorSize() <= param.vectorSize())
+                continue;
+            const int lanes = param.isScalar() ? 1 : param.vectorSize();
+            warnNarrowing(arg, param, expr->arguments[i]->loc);
+            cutToLanes(expr->arguments[i], arg, lanes);
+            narrows = true;
+        }
+        // Only such a call takes an int version for a float argument, which is
+        // cut to whole numbers: clamp(float3, float3, int2) is an int2.
+        for (size_t i = 0; narrows && i < argTypes.size() && i < candidate->symbol->parameterTypes.size(); ++i)
+        {
+            const CgType& param = candidate->symbol->parameterTypes[i];
+            const auto isInt = [](ScalarKind k) { return k == ScalarKind::Int || k == ScalarKind::UInt; };
+            if (!argTypes[i].isNumeric() || !param.isNumeric() || !isInt(param.scalarKind()) ||
+                isInt(argTypes[i].scalarKind()))
+                continue;
+            const SourceLocation loc = expr->arguments[i]->loc;
+            const CgType whole = argTypes[i].isScalar() ? CgType::Scalar(param.scalarKind()) : param;
+            auto cast = std::make_unique<CastExpr>(loc, whole.getNode(), std::move(expr->arguments[i]));
+            cast->resolvedType = whole.getNode();
+            expr->arguments[i] = std::move(cast);
+        }
+    }
+
     if (!expr->resolvedFunction && expr->functionName == "tex2D" && expr->arguments.size() == 4)
         deferredVertexGradientFetches_.push_back({currentFunction_, expr->loc});
+    if (!expr->resolvedFunction)
+    {
+        if (auto tex = lookupTypedTexture(expr->functionName); tex && tex->fpOnly)
+        {
+            // A default in a prototype counts only where a call uses it; the
+            // IR builder refuses it there.
+            if (!currentFunction_)
+            {
+                if (shaderInfo_.stage == ShaderStage::Vertex)
+                    error(expr->loc, "error C1115: '" + expr->functionName + "' is only supported in fragment shaders");
+            }
+            else if (currentFunction_->body)
+                deferredFpOnlyBuiltins_.push_back({currentFunction_, expr->loc, expr->functionName});
+        }
+    }
+
+    // lit is a float4 in every vertex program, whichever version is taken.
+    if (!expr->resolvedFunction && expr->functionName == "lit" && shaderInfo_.stage == ShaderStage::Vertex)
+        return CgType::Float4();
 
     // A struct-returning function's type is a bare reference (baseType Struct,
     // name only, no fields); resolve it so a member access off the call finds
@@ -1685,6 +2122,9 @@ CgType SemanticAnalyzer::analyzeTernaryExpr(TernaryExpr* expr)
         return CgType::Error();
     }
 
+    takeTypeOf(thenType, expr->elseExpr, elseType, true);
+    takeTypeOf(elseType, expr->thenExpr, thenType, true);
+
     auto commonType = TypeOperations::commonType(thenType, elseType);
     if (!commonType)
     {
@@ -1841,15 +2281,11 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
 
     // Struct initializers supply one argument per field, with exact aggregate
     // shape. Unlike ordinary assignment, a scalar does not splat and a vector
-    // does not narrow here (measured against the established compiler).
+    // does not narrow here (measured against the established compiler), except
+    // in the default of a uniform.
     if (constructedType.isStruct())
     {
         const auto& fields = constructedType.structFields();
-        if (!currentFunction_)
-        {
-            error(expr->loc, "file-scope struct constructors are not supported (local-struct-initializer)");
-            return CgType::Error();
-        }
         if (expr->arguments.size() != fields.size())
         {
             error(expr->loc, "struct initializer requires one argument per field (local-struct-initializer)");
@@ -1860,7 +2296,9 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
         {
             const CgType fieldType = resolveType(fields[i].type.get());
             auto* arg = expr->arguments[i].get();
-            if (fieldType.isArray() || fieldType.isSampler())
+            const CgType elementType = fieldType.isArray() ? fieldType.elementType() : fieldType;
+            if (fieldType.isSampler() || elementType.isSampler() || elementType.isArray() ||
+                (fieldType.isArray() && !elementType.isNumeric()))
             {
                 error(expr->loc, "array or sampler struct initializer field is not supported (local-struct-initializer)");
                 failed = true;
@@ -1881,10 +2319,49 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
                 fieldType.vectorSize() == argType.vectorSize() &&
                 fieldType.matrixRows() == argType.matrixRows() &&
                 fieldType.matrixCols() == argType.matrixCols();
-            if (!sameStruct && !sameNumericShape)
+            const bool converts = uniformDefault_ && fieldType.isNumeric() && argType.isNumeric() &&
+                !fieldType.isArray() && !argType.isArray() && !argType.isMatrix() &&
+                (argType.isScalar() || fieldType.isScalar() ||
+                 (fieldType.isVector() && fieldType.vectorSize() < argType.vectorSize()));
+            const bool sameArray = fieldType.isArray() && argType.isArray() &&
+                fieldType.arraySize() == argType.arraySize() && argType.elementType().isNumeric() &&
+                !argType.elementType().isArray() && fieldType.elementType().scalarKind() == argType.elementType().scalarKind() &&
+                elementType.vectorSize() == argType.elementType().vectorSize() &&
+                elementType.matrixRows() == argType.elementType().matrixRows() &&
+                elementType.matrixCols() == argType.elementType().matrixCols();
+            if (!sameStruct && !sameNumericShape && !converts && !sameArray)
             {
                 error(arg->loc, "unsupported or mismatched struct field '" + fields[i].name +
                       "' (local-struct-initializer)");
+                failed = true;
+            }
+        }
+        return failed ? CgType::Error() : constructedType;
+    }
+
+    // An array of structs: one struct for each element.
+    if (constructedType.isArray() && constructedType.elementType().isStruct())
+    {
+        const CgType element = constructedType.elementType();
+        bool failed = static_cast<int>(expr->arguments.size()) != constructedType.arraySize();
+        if (failed)
+            error(expr->loc, "an array of structs needs an initializer for each of its " +
+                  std::to_string(constructedType.arraySize()) + " elements (local-struct-initializer)");
+        for (size_t i = 0; i < expr->arguments.size() && !failed; ++i)
+        {
+            auto* arg = expr->arguments[i].get();
+            if (arg->kind == ExprKind::Constructor)
+            {
+                auto* nested = static_cast<ConstructorExpr*>(arg);
+                if (nested->bracedInitializer && !nested->constructedType)
+                    nested->constructedType = std::make_shared<TypeNode>(*element.getNode());
+            }
+            const CgType argType = analyzeExpr(arg);
+            failed = argType.isError();
+            if (!failed && (!argType.isStruct() || argType.structName() != element.structName()))
+            {
+                error(arg->loc, "an element of an array of structs needs a value of that struct "
+                                "(local-struct-initializer)");
                 failed = true;
             }
         }
@@ -1914,7 +2391,7 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
                 context = constructedType.elementType();
             else if (constructedType.isMatrix())
                 context = CgType::Vec(constructedType.scalarKind(), constructedType.matrixCols());
-            if (!context.isVector() && !context.isMatrix())
+            if (!context.isVector() && !context.isMatrix() && !context.isArray())
             {
                 error(arg->loc, "nested braces require a numeric vector element or matrix row (aggregate-brace-initializer)");
                 hasError = true;
@@ -1930,6 +2407,9 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
             hasError = true;
             continue;
         }
+
+        // A row of an array of arrays: counted like an array of its own.
+        if (contextualBrace && argType.isArray()) continue;
 
         if (contextualBrace)
         {
@@ -1971,6 +2451,46 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
         const CgType element = constructedType.elementType();
         const int declared = constructedType.arraySize();
         const int count = static_cast<int>(argTypes.size());
+        // An array of arrays has either one brace list for each row or one
+        // flat list for all of it (measured; a mixture is C1060).
+        if (element.isArray())
+        {
+            int rows = 0, lanes = 0, needed = declared;
+            for (const auto& a : argTypes)
+            {
+                if (a.isArray()) ++rows;
+                else lanes += a.isMatrix() ? 0 : a.componentCount();
+            }
+            CgType leaf = element;
+            for (; leaf.isArray(); leaf = leaf.elementType()) needed *= leaf.arraySize();
+            // One value for each element: each has the width of an element.
+            // `{float3(1,2,3), 4, ...}` for float2 is not a list of lanes.
+            if (rows == 0 && count == needed)
+                for (size_t k = 0; k < argTypes.size(); ++k)
+                    if (argTypes[k].componentCount() != leaf.componentCount())
+                    {
+                        error(expr->arguments[k]->loc, "array constructor element " + std::to_string(k) +
+                              " does not have the width of the element type (aggregate-brace-initializer)");
+                        return CgType::Error();
+                    }
+            needed *= leaf.componentCount();
+            if (leaf.isStruct() || (rows != 0 && rows != count))
+            {
+                error(expr->loc, "incompatible types in the initializer of an array of arrays "
+                                 "(aggregate-brace-initializer)");
+                return CgType::Error();
+            }
+            if (rows != 0 ? (declared > 0 && rows != declared) : (declared == 0 || lanes != needed))
+            {
+                error(expr->loc, "the initializer of an array of arrays has " +
+                      (rows != 0 ? std::to_string(rows) + " rows for " + std::to_string(declared)
+                                 : std::to_string(lanes) + " components for " + std::to_string(needed)) +
+                      " (aggregate-brace-initializer)");
+                return CgType::Error();
+            }
+            if (declared == 0) expr->constructedType->arraySize = count;
+            return CgType::Array(element, rows != 0 ? rows : declared);
+        }
         // A FLATTENED list fills the elements lane by lane: `const float2
         // o[4] = {x0, y0, x1, y1, ...}` and mixes like `{float2(1,2), 3, 4}`
         // (measured: accepted with warning C1058; ogre HeatVision, mudlord
@@ -2244,8 +2764,11 @@ bool SemanticAnalyzer::isLvalue(ExprNode* expr)
     case ExprKind::MemberAccess:
         {
             MemberAccessExpr* ma = static_cast<MemberAccessExpr*>(expr);
-            // A write through a matrix element selector is not lowered yet.
-            if (ma->isMatrixSwizzle) return false;
+            if (ma->isMatrixSwizzle)
+                for (size_t i = 0; i < ma->matrixSwizzle.size(); ++i)
+                    for (size_t k = 0; k < i; ++k)
+                        if (ma->matrixSwizzle[k] == ma->matrixSwizzle[i]) return false;
+            if (repeatsComponent(ma)) return false;
             return isLvalue(ma->object.get());
         }
     case ExprKind::Index:
@@ -2320,6 +2843,7 @@ void SemanticAnalyzer::validateShader()
     // name error inside a function reads before that function's semantic
     // error, which is the established compiler's order.
     emitDeferredNameFindings();
+    emitDeferredNarrowings();
     emitDeferredDiscardFindings();
 
     checkNonEntrySemantics();
@@ -2481,13 +3005,73 @@ void SemanticAnalyzer::emitDeferredNameFindings()
     deferredNameFindings_.clear();
 }
 
+bool SemanticAnalyzer::isLongerVector(const CgType& from, const CgType& to)
+{
+    return !from.isError() && !to.isError() && from.isVector() && !from.isArray() && !to.isArray() &&
+           !to.isMatrix() && (to.isScalar() || to.isVector()) && from.isNumeric() && to.isNumeric() &&
+           from.vectorSize() > (to.isScalar() ? 1 : to.vectorSize());
+}
+
+void SemanticAnalyzer::warnNarrowing(const CgType& from, const CgType& to, const SourceLocation& loc)
+{
+    if (isLongerVector(from, to))
+        deferredNarrowings_.push_back({currentFunction_, loc, "C7011: implicit cast from \"" + from.toString() +
+                                                              "\" to \"" + to.toString() + "\"", prototypeParam_});
+}
+
+void SemanticAnalyzer::cutToLanes(std::unique_ptr<ExprNode>& expr, const CgType& type, int lanes)
+{
+    const SourceLocation loc = expr->loc;
+    auto leading = std::make_unique<MemberAccessExpr>(loc, std::move(expr), std::string("xyzw").substr(0, lanes));
+    leading->isSwizzle = true;
+    leading->swizzleLength = lanes;
+    for (int lane = 0; lane < lanes; ++lane) leading->swizzleIndices[lane] = lane;
+    leading->resolvedType = type.swizzleType(lanes).getNode();
+    expr = std::move(leading);
+}
+
+// Only for functions the entry reaches.  The established compiler also warns
+// in unused functions for initialisers, assignments, binary operators and
+// arguments of source functions, but not for return, built-in arguments and
+// compound assignments (measured); we do not follow that.
+void SemanticAnalyzer::emitDeferredNarrowings()
+{
+    if (deferredNarrowings_.empty() || !shaderInfo_.entryPoint) return;
+    const auto reached = reachedFunctions();
+    std::set<std::tuple<std::string, int, int, std::string>> seen;
+    for (const DeferredNarrowing& finding : deferredNarrowings_)
+    {
+        // A prototype's default counts where a call takes it (measured: also
+        // in a function that is never called).
+        if (finding.prototypeParam >= 0)
+        {
+            if (std::none_of(omittedArguments_.begin(), omittedArguments_.end(), [&](const auto& call) {
+                    return call.first == finding.function &&
+                           call.second <= static_cast<size_t>(finding.prototypeParam);
+                }))
+                continue;
+        }
+        else if (finding.function)
+        {
+            FunctionDecl* first = firstDeclarationOf(finding.function);
+            if (reached.find(first ? first : finding.function) == reached.end()) continue;
+        }
+        if (seen.insert({finding.loc.filename, finding.loc.line, finding.loc.column, finding.message}).second)
+            warning(finding.loc, finding.message);
+    }
+    deferredNarrowings_.clear();
+}
+
 void SemanticAnalyzer::emitDeferredDiscardFindings()
 {
-    if (deferredDiscardFindings_.empty() && deferredVertexGradientFetches_.empty()) return;
+    if (deferredDiscardFindings_.empty() && deferredVertexGradientFetches_.empty() &&
+        deferredFpOnlyBuiltins_.empty())
+        return;
     if (!shaderInfo_.entryPoint)
     {
         deferredDiscardFindings_.clear();
         deferredVertexGradientFetches_.clear();
+        deferredFpOnlyBuiltins_.clear();
         return;
     }
 
@@ -2518,6 +3102,16 @@ void SemanticAnalyzer::emitDeferredDiscardFindings()
                                      "a later version refuses this call");
         }
     deferredVertexGradientFetches_.clear();
+
+    if (shaderInfo_.stage == ShaderStage::Vertex)
+        for (const DeferredFpOnlyBuiltinFinding& finding : deferredFpOnlyBuiltins_)
+        {
+            FunctionDecl* first = firstDeclarationOf(finding.function);
+            if (!first) first = finding.function;
+            if (reached.find(first) != reached.end())
+                error(finding.loc, "error C1115: '" + finding.name + "' is only supported in fragment shaders");
+        }
+    deferredFpOnlyBuiltins_.clear();
 }
 
 std::unordered_set<const FunctionDecl*>
@@ -2553,6 +3147,17 @@ void SemanticAnalyzer::checkNonEntrySemantics()
     }
 }
 
+// Two declared types.  `typedef struct T S;` may name a struct that is never
+// defined: it has no type to resolve, and is the same as itself by its tag.
+bool SemanticAnalyzer::sameDeclaredType(TypeNode* a, TypeNode* b) const
+{
+    if (!a || !b) return false;
+    const CgType ta = resolveType(a);
+    const CgType tb = resolveType(b);
+    if (!ta.isError() || !tb.isError()) return ta.equals(tb);
+    return CgType(std::make_shared<TypeNode>(*a)).equals(CgType(std::make_shared<TypeNode>(*b)));
+}
+
 bool SemanticAnalyzer::sameSignature(const FunctionDecl* a,
                                      const FunctionDecl* b) const
 {
@@ -2575,9 +3180,7 @@ bool SemanticAnalyzer::sameSignature(const FunctionDecl* a,
         // CgType::equals is the tree-walking identity the rest of the analyser
         // already uses; a second, shallower notion of "same type" living only
         // in this check is exactly how the two drift apart.
-        const CgType ta = resolveType(pa->type.get());
-        const CgType tb = resolveType(pb->type.get());
-        if (!ta.equals(tb)) return false;
+        if (!sameDeclaredType(pa->type.get(), pb->type.get())) return false;
     }
     return true;
 }
@@ -2608,28 +3211,34 @@ void SemanticAnalyzer::checkDuplicateDefinition(FunctionDecl* decl)
 bool SemanticAnalyzer::checkParameterQualifierConsistency(FunctionDecl* decl)
 {
     if (!decl) return true;
-    const auto isInput = [](StorageQualifier q) {
-        return q == StorageQualifier::None || q == StorageQualifier::In ||
-               q == StorageQualifier::Const;
+    // `in` is the default.
+    const auto passing = [](StorageQualifier q) {
+        return q == StorageQualifier::None ? StorageQualifier::In : q;
     };
     for (FunctionDecl* previous : allFunctions_)
     {
         if (previous == decl) break;
         if (!previous || previous->isIntrinsic || !sameSignature(previous, decl)) continue;
+        // Applies to repeated prototypes and unused helpers too. Do not make
+        // qualifiers part of overload identity: that would change definition
+        // lookup and visible default arguments.
         for (size_t i = 0; i < decl->parameters.size(); ++i)
         {
-            const auto before = previous->parameters[i]->storage;
-            const auto after = decl->parameters[i]->storage;
-            if (isInput(before) && isInput(after) &&
-                (before == StorageQualifier::Const) != (after == StorageQualifier::Const))
+            const auto before = passing(previous->parameters[i]->storage);
+            const auto after = passing(decl->parameters[i]->storage);
+            if (before != after || previous->parameters[i]->isConst != decl->parameters[i]->isConst)
             {
-                // Applies to repeated prototypes and unused helpers too. Do
-                // not make qualifiers part of overload identity: that would
-                // change definition lookup and visible default arguments.
                 error(decl->loc, "error C1106: overloaded function declaration \"" +
                                  decl->name + "\" differs only in parameter qualifiers");
                 return false;
             }
+        }
+        if (previous->returnType && decl->returnType &&
+            !sameDeclaredType(previous->returnType.get(), decl->returnType.get()))
+        {
+            error(decl->loc, "error C1107: overloaded function declaration \"" +
+                             decl->name + "\" differs only in return type");
+            return false;
         }
     }
     return true;
@@ -2944,7 +3553,61 @@ void SemanticAnalyzer::validateEntryPoint()
         return;
     }
 
+    checkEntrySemantics(shaderInfo_.entryPoint);
     collectShaderIO(shaderInfo_.entryPoint);
+}
+
+// The semantic names the established compiler knows, per stage (measured:
+// 100 names, 10 places, both stages).  Compared without case and without a
+// number at the end, so TEXCOORD3 and texcoord are TEXCOORD.  Everything
+// else - SV_POSITION, SV_TARGET, FOO, and the stage-crossing names - is
+// unknown on the entry function and refused there.  The codes noted in the
+// measurement table come from that table; the wording below is ours.
+//
+// Each name has the highest number that it may have as an input and as an
+// output; -1 is a place where the name may not stand (measured with the
+// numbers 0 to 17 on scalars and vectors).  No number is the same as 0.
+struct SemanticEntry
+{
+    const char* name;
+    int maxInput;
+    int maxOutput;
+};
+
+static const SemanticEntry kVertexSemantics[] = {
+    {"POSITION", 0, 0}, {"HPOS", -1, 0}, {"COLOR", 1, 1}, {"COL", -1, 1},
+    {"BCOL", -1, 1}, {"DIFFUSE", 0, -1}, {"SPECULAR", 0, -1}, {"FOG", -1, 0},
+    {"FOGC", -1, 0}, {"FOGCOORD", 0, -1}, {"FOGP", -1, 0}, {"PSIZE", 0, 0},
+    {"PSIZ", -1, 0}, {"TEXCOORD", 7, 9}, {"TEX", -1, 9}, {"TEXUNIT", -1, -1},
+    {"NORMAL", 0, -1}, {"TANGENT", 0, -1}, {"BINORMAL", 0, -1},
+    {"BLENDWEIGHT", 0, -1}, {"BLENDINDICES", 0, -1}, {"TESSFACTOR", 0, -1},
+    {"ATTR", 15, -1}, {"WPOS", -1, 0}, {"CLP", -1, 5}, {"C", -1, -1},
+};
+
+static const SemanticEntry kFragmentSemantics[] = {
+    {"POSITION", 0, -1}, {"HPOS", 0, -1}, {"COLOR", 1, 3}, {"COL", 1, 3},
+    {"BCOL", 1, -1}, {"DEPTH", -1, 0}, {"DEPR", -1, 0}, {"FOG", 0, -1},
+    {"FOGC", 0, -1}, {"FOGFRAC", 0, -1}, {"FOGP", 0, -1}, {"PSIZE", 0, -1},
+    {"PSIZ", 0, -1}, {"TEXCOORD", 9, -1}, {"TEX", 9, -1}, {"TEXUNIT", -1, -1},
+    {"WPOS", 0, -1}, {"FACE", 0, -1}, {"CLP", 5, -1}, {"C", -1, -1},
+};
+
+// The place a semantic is checked against: an input, an output, or both (an
+// inout parameter).  A parameter's storage says which, also for the members of
+// a struct parameter; the function result and its members are outputs.
+enum class SemanticPlace { Input, Output, Both };
+
+// The entry of a semantic, null when the stage does not know the name.
+static const SemanticEntry* findSemanticEntry(const std::string& name, ShaderStage stage)
+{
+    std::string base = name;
+    for (char& c : base) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    const auto find = [&](const auto& table) -> const SemanticEntry* {
+        for (const SemanticEntry& entry : table)
+            if (base == entry.name) return &entry;
+        return nullptr;
+    };
+    return stage == ShaderStage::Vertex ? find(kVertexSemantics) : find(kFragmentSemantics);
 }
 
 // A struct member is a uniform when declared `uniform`, and always when it
@@ -2954,6 +3617,110 @@ void SemanticAnalyzer::validateEntryPoint()
 static bool uniformMember(const StructField& field)
 {
     return field.storage == StorageQualifier::Uniform || (field.type && field.type->isSampler());
+}
+
+// One error per unknown name on the ENTRY function: parameters (in, out,
+// inout), the function result, and the members of a struct parameter or
+// struct result.  A uniform parameter and a helper function's parameters
+// are NOT refused - those are accepted.  An unused entry parameter
+// with an unknown semantic is refused too.  Samplers are uniforms without
+// the keyword.  Only a scalar or a vector is checked: the established
+// compiler takes any name on an array, a matrix or a whole struct.
+//
+// A semantic that IS known on the stage can still be in the wrong place: a
+// vertex INPUT, a vertex OUTPUT, a fragment INPUT or a fragment OUTPUT
+// (measured on the established compiler).  An inout parameter is both an
+// input and an output.  Its number can be too large for the place as well.  The
+// tables above have both.  An output that is bound twice is not checked here.
+void SemanticAnalyzer::checkEntrySemantics(FunctionDecl* entryPoint)
+{
+    if (!entryPoint)
+        return;
+
+    // One error per semantic on the entry function: unknown on the stage, or
+    // known but used in a place the stage refuses, or known with a number too
+    // large for that place.  `: register(C5)` binds a register and is not a
+    // semantic; an array, a matrix or a whole struct takes any name.  The
+    // tables above carry, per name, the places the stage accepts it in and the
+    // highest number it accepts there; an inout parameter is named by the
+    // direction whose table has it, and by the input when both have it.
+    auto refuse = [&](const Semantic& sem, const CgType& type, const SourceLocation& loc,
+                      const std::string& onName, SemanticPlace place) {
+        if (sem.isEmpty() || sem.hasExplicitRegister() || type.isArray() || type.isMatrix() ||
+            type.isStruct())
+            return;
+        std::string shown = sem.rawName.empty() ? sem.name : sem.rawName;
+        if (!sem.bracket.empty()) shown += "[" + sem.bracket + "]";
+        const SemanticEntry* entry = findSemanticEntry(sem.name, shaderInfo_.stage);
+        if (!entry)
+        {
+            error(loc, "unknown semantic '" + shown + "' on '" + onName + "'");
+            return;
+        }
+        const bool badInput = place != SemanticPlace::Output && entry->maxInput < 0;
+        const bool badOutput = place != SemanticPlace::Input && entry->maxOutput < 0;
+        if (badInput || badOutput)
+        {
+            error(loc, "semantic '" + shown + "' cannot be used for an " +
+                  (badInput ? "input" : "output") + ", on '" + onName + "'");
+            return;
+        }
+        // An inout parameter has to pass both, and no name allows more as an
+        // input and less as an output.
+        const bool output = place == SemanticPlace::Output;
+        const int highest = output ? entry->maxOutput : entry->maxInput;
+        if (sem.index > highest)
+            error(loc, "semantic '" + shown + "' has a number that is too large for an " +
+                  (output ? "output" : "input") + " (highest " + std::to_string(highest) + "), on '" + onName + "'");
+    };
+
+    // The place a parameter's storage names: an inout parameter is both.
+    auto placeOf = [](StorageQualifier storage) {
+        return storage == StorageQualifier::InOut ? SemanticPlace::Both
+             : storage == StorageQualifier::Out ? SemanticPlace::Output
+             : SemanticPlace::Input;
+    };
+
+    // The members of a struct, or of the structs in an array, with their full
+    // path: 's.i.k'.  A struct cannot contain itself, that is refused before.
+    const std::function<void(CgType, const std::string&, const SourceLocation&, SemanticPlace)> checkMembers =
+        [&](CgType type, const std::string& path, const SourceLocation& loc, SemanticPlace place) {
+            while (type.isArray()) type = CgType(type.elementType());
+            if (!type.isStruct()) return;
+            for (const auto& field : type.structFields())
+            {
+                if (uniformMember(field)) continue;
+                const std::string name = path + "." + field.name;
+                const CgType member = resolveType(field.type.get());
+                CgType element = member;
+                while (element.isArray()) element = CgType(element.elementType());
+                if (element.isStruct()) checkMembers(member, name, loc, place);
+                else refuse(field.semantic, member, loc, name, place);
+            }
+        };
+
+    for (const auto& param : entryPoint->parameters)
+    {
+        if (!param)
+            continue;
+        CgType paramType = resolveType(param->type.get());
+        // A uniform parameter is skipped whole, members included.  A sampler
+        // parameter is uniform domain even without the `uniform` keyword
+        // (collectShaderIO normalizes it the same way), so it is skipped too.
+        if (param->storage == StorageQualifier::Uniform || paramType.isSampler())
+            continue;
+        const SemanticPlace place = placeOf(param->storage);
+        refuse(param->semantic, paramType, param->loc, param->name, place);
+        checkMembers(paramType, param->name, param->loc, place);
+    }
+
+    // The function result: the established compiler names the function itself.
+    if (entryPoint->returnType)
+    {
+        const CgType returnType = resolveType(entryPoint->returnType.get());
+        refuse(entryPoint->returnSemantic, returnType, entryPoint->loc, entryPoint->name, SemanticPlace::Output);
+        checkMembers(returnType, entryPoint->name, entryPoint->loc, SemanticPlace::Output);
+    }
 }
 
 void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
@@ -2966,8 +3733,7 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
     for (const auto& param : entryPoint->parameters)
     {
         if ((param->storage == StorageQualifier::None ||
-             param->storage == StorageQualifier::In ||
-             param->storage == StorageQualifier::Const) &&
+             param->storage == StorageQualifier::In) &&
             resolveType(param->type.get()).isSampler())
             param->storage = StorageQualifier::Uniform;
     }
@@ -2992,6 +3758,12 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
             for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
             return up == "TEXCOORD" || up == "TEX";
         };
+        // An array takes one index per element, a matrix one per row, read or not.
+        const auto explicitSlots = [](CgType type) {
+            int slots = 1;
+            for (; type.isArray(); type = type.elementType()) slots *= std::max(1, type.arraySize());
+            return type.isMatrix() ? slots * std::max(1, type.matrixRows()) : slots;
+        };
         auto reserveMembers = [&](auto& self, const CgType& sType) -> void {
             for (const auto& field : sType.structFields())
             {
@@ -3004,8 +3776,7 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
                 }
                 if (!field.semantic.inferred && isTexCoordSem(field.semantic.name))
                 {
-                    const int slots = (fieldType.isMatrix() && !fieldType.isArray())
-                        ? std::max(1, fieldType.matrixRows()) : 1;
+                    const int slots = explicitSlots(fieldType);
                     for (int r = 0; r < slots; ++r)
                         usedTexCoordIndices.insert(field.semantic.index + r);
                 }
@@ -3024,8 +3795,7 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
             }
             if (isTexCoordSem(param->semantic.name))
             {
-                const int slots = (pt.isMatrix() && !pt.isArray())
-                    ? std::max(1, pt.matrixRows()) : 1;
+                const int slots = explicitSlots(pt);
                 for (int r = 0; r < slots; ++r)
                     usedTexCoordIndices.insert(param->semantic.index + r);
             }

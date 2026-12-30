@@ -4,6 +4,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
+#include <map>
+#include <set>
+#include <tuple>
 
 namespace {
 // Restore optional-name visibility even when error recovery unwinds a scope.
@@ -177,24 +181,55 @@ void Parser::retypeShadowedTypeNames()
             return n;
         }
     };
-    // `float s = 0, half = t.x;`: a later declarator of a statement-level
-    // declaration whose type is a built-in type.
-    const auto commaDeclarator = [&](size_t i) {
-        if (tokens[i - 1].type != TokenType::COMMA || parenDepth[i] != 0) return false;
+    const auto isQualifier = [&](size_t k) {
+        switch (tokens[k].type) {
+        case TokenType::KW_CONST: case TokenType::KW_STATIC: case TokenType::KW_UNIFORM:
+        case TokenType::KW_EXTERN: case TokenType::KW_INLINE: case TokenType::KW_IN:
+        case TokenType::KW_OUT: case TokenType::KW_INOUT: return true;
+        default: return false;
+        }
+    };
+    // The name at i follows a type, or a type and qualifiers: `float const half`.
+    const auto afterType = [&](size_t i) {
         size_t k = i - 1;
-        while (k > 0) {
+        while (k > 0 && isQualifier(k)) --k;
+        return isTypeToken(tokens[k]) && !shadowedTypeTokens_.count(k);
+    };
+    // `float s = 0, half = t.x;`: a later declarator of a statement-level
+    // declaration, or of one in the initialiser of a for statement.
+    const auto commaDeclarator = [&](size_t i) {
+        if (tokens[i - 1].type != TokenType::COMMA) return false;
+        size_t k = i - 1;
+        if (parenDepth[i] > 0) {
+            // Back to the parenthesis around it; behind a ';' it is the
+            // condition or the increment, without `for` an argument.
+            for (;; --k) {
+                if (k < 2) return false;
+                if (parenDepth[k - 1] == parenDepth[i] && tokens[k - 1].type == TokenType::SEMICOLON) return false;
+                if (parenDepth[k - 1] == parenDepth[i] - 1 && tokens[k - 1].type == TokenType::LPAREN) break;
+            }
+            if (tokens[k - 2].type != TokenType::KW_FOR || braceDepth[k - 1] != braceDepth[i]) return false;
+        } else while (k > 0) {
             // A '{' records the depth outside it.
             const TokenType t = tokens[k - 1].type;
+            if (t == TokenType::RBRACE && braceDepth[k - 1] == braceDepth[i]) {
+                // The braces of an initialiser, `k[2] = {3, 4}, half`, end nothing.
+                size_t open = k - 1;
+                while (open > 0 && !(tokens[open].type == TokenType::LBRACE && braceDepth[open] == braceDepth[i])) --open;
+                if (open > 0 && tokens[open - 1].type == TokenType::OP_ASSIGN) {
+                    k = open;
+                    continue;
+                }
+            }
             if (parenDepth[k - 1] == 0 &&
                 (((t == TokenType::SEMICOLON || t == TokenType::RBRACE) && braceDepth[k - 1] == braceDepth[i]) ||
                  (t == TokenType::LBRACE && braceDepth[k - 1] + 1 == braceDepth[i]))) break;
             --k;
         }
-        while (k < i && (tokens[k].type == TokenType::KW_CONST || tokens[k].type == TokenType::KW_STATIC ||
-                         tokens[k].type == TokenType::KW_UNIFORM || tokens[k].type == TokenType::KW_EXTERN))
-            ++k;
-        return k + 1 < i && isTypeToken(tokens[k]) && !shadowedTypeTokens_.count(k) &&
-               (tokens[k + 1].type == TokenType::IDENTIFIER || shadowedTypeTokens_.count(k + 1));
+        while (k < i && (isQualifier(k) || tokens[k].type == TokenType::KW_STRUCT)) ++k;
+        if (!isTypeToken(tokens[k]) || shadowedTypeTokens_.count(k)) return false;
+        do ++k; while (k < i && isQualifier(k));
+        return k < i && (tokens[k].type == TokenType::IDENTIFIER || shadowedTypeTokens_.count(k));
     };
     for (size_t i = 1; i + 1 < n; ++i) {
         // A user type name declared as a variable (`typedef float4 B; ...
@@ -213,9 +248,9 @@ void Parser::retypeShadowedTypeNames()
         // `half(uv.x)` after it as the call), so from its name to the end of
         // the file the word is that function.
         const bool function = !userName && next == TokenType::LPAREN && braceDepth[i] == 0 &&
-            parenDepth[i] == 0 && isTypeToken(tokens[i - 1]) && !shadowedTypeTokens_.count(i - 1);
+            parenDepth[i] == 0 && afterType(i);
         if (!declarator && !function) continue;
-        if (!(isTypeToken(tokens[i - 1]) && !shadowedTypeTokens_.count(i - 1)) && !commaDeclarator(i)) continue;
+        if (!afterType(i) && !commaDeclarator(i)) continue;
         if (function) {
             const std::string name = tokens[i].lexeme;
             for (size_t m = i; m < n; ++m)
@@ -270,8 +305,225 @@ void Parser::retypeShadowedTypeNames()
         }
 }
 
+// A STRUCT DEFINITION WHERE A TYPE STANDS: `static struct V { .. } g;`, one
+// with its variable inside a function, a member's, a parameter's, one without
+// a name.  Such a definition moves in front of the file-scope declaration it is
+// in, and `struct V` stays in its place; the rest of the compiler sees plain
+// definitions only.  A tag from a block or from another struct is known there
+// alone (measured), so it gets a name of its own, V$1, up to the closing brace.
+// `struct V { .. };` and `struct V { .. } g;` at file scope and the struct of a
+// file-scope typedef stay for the parser.
+void Parser::moveStructDefinitions()
+{
+    struct Open
+    {
+        size_t brace;
+        size_t definition;   // the `struct` token, or none
+        int id;
+    };
+    constexpr size_t none = static_cast<size_t>(-1);
+    std::vector<Open> open;
+    std::map<std::string, int> block;       // a new tag -> the braces it was made in
+    std::set<std::string> fileTags;
+    int braces = 0, made = 0;
+    size_t declaration = 0;                 // where the file-scope declaration starts
+
+    const auto is = [&](size_t i, TokenType type) { return i < tokens.size() && tokens[i].type == type; };
+    const auto isIn = [&](size_t i, std::initializer_list<TokenType> types) {
+        return i < tokens.size() && std::find(types.begin(), types.end(), tokens[i].type) != types.end();
+    };
+    const auto startsStatement = [&](size_t i) {
+        while (i > 0 && isIn(i - 1, {TokenType::KW_CONST, TokenType::KW_STATIC, TokenType::KW_UNIFORM,
+                                     TokenType::KW_EXTERN, TokenType::KW_TYPEDEF})) --i;
+        return i > 0 && isIn(i - 1, {TokenType::SEMICOLON, TokenType::LBRACE, TokenType::RBRACE});
+    };
+
+    // The closing brace of the block that k is in.
+    const auto scopeEnd = [&](size_t k) {
+        int depth = 1;
+        for (++k; k + 1 < tokens.size(); ++k)
+        {
+            if (is(k, TokenType::LBRACE)) ++depth;
+            if (is(k, TokenType::RBRACE) && --depth == 0) break;
+        }
+        return k;
+    };
+    // The `for` whose parentheses k is in, or none.
+    const auto forHeader = [&](size_t k) {
+        int depth = 0;
+        while (k-- > 1 && !isIn(k, {TokenType::LBRACE, TokenType::RBRACE}))
+        {
+            if (is(k, TokenType::RPAREN)) ++depth;
+            if (is(k, TokenType::LPAREN) && depth-- == 0) return is(k - 1, TokenType::KW_FOR) ? k - 1 : none;
+        }
+        return none;
+    };
+    // One past the end of the statement that starts at k.
+    const std::function<size_t(size_t)> statementEnd = [&](size_t k) -> size_t {
+        if (is(k, TokenType::LBRACE)) return scopeEnd(k) + 1;
+        if (isIn(k, {TokenType::KW_FOR, TokenType::KW_WHILE, TokenType::KW_IF}))
+        {
+            const bool condition = is(k, TokenType::KW_IF);
+            int depth = 0;
+            for (++k; k + 1 < tokens.size(); ++k)
+            {
+                if (is(k, TokenType::LPAREN)) ++depth;
+                if (is(k, TokenType::RPAREN) && --depth == 0) break;
+            }
+            k = statementEnd(k + 1);
+            return condition && is(k, TokenType::KW_ELSE) ? statementEnd(k + 1) : k;
+        }
+        if (is(k, TokenType::KW_DO)) k = statementEnd(k + 1);
+        while (k + 1 < tokens.size() && !is(k, TokenType::SEMICOLON)) ++k;
+        return std::min(k + 1, tokens.size());
+    };
+
+    for (size_t i = 0; i < tokens.size(); ++i)
+    {
+        if (open.empty() && is(i, TokenType::KW_STRUCT) && is(i + 1, TokenType::IDENTIFIER))
+            fileTags.insert(tokens[i + 1].lexeme);
+        if (is(i, TokenType::LBRACE))
+        {
+            size_t definition = none;
+            if (i > 0 && is(i - 1, TokenType::KW_STRUCT)) definition = i - 1;
+            else if (i > 1 && is(i - 1, TokenType::IDENTIFIER) && is(i - 2, TokenType::KW_STRUCT)) definition = i - 2;
+            open.push_back({i, definition, ++braces});
+            continue;
+        }
+        if (is(i, TokenType::SEMICOLON) && open.empty())
+            declaration = i + 1;
+        if (!is(i, TokenType::RBRACE) || open.empty())
+            continue;
+
+        const Open body = open.back();
+        open.pop_back();
+        if (body.definition == none)
+        {
+            // The end of a function; the braces of an initialiser end nothing.
+            if (open.empty() && !(body.brace > 0 && is(body.brace - 1, TokenType::OP_ASSIGN)))
+                declaration = i + 1;
+            continue;
+        }
+
+        size_t start = body.definition;
+        const bool named = body.brace == start + 2;
+        if (open.empty())
+        {
+            const bool plain = start == declaration && named &&
+                (is(i + 1, TokenType::SEMICOLON) || (is(i + 1, TokenType::IDENTIFIER) && !is(i + 2, TokenType::LPAREN)));
+            if (plain || is(declaration, TokenType::KW_TYPEDEF) || is(i + 1, TokenType::SEMICOLON)) continue;
+        }
+        else if (!startsStatement(start))
+            continue;   // a cast, or behind if (..): the parser reports it
+
+        // `struct V v; struct V { .. } w;` in a block: a tag that is unknown so
+        // far is this one, and `struct V;` makes a new one in any case.
+        size_t from = start;
+        if (named && !open.empty())
+        {
+            int depth = 0;
+            for (size_t k = open.back().brace + 1; k < start; ++k)
+            {
+                if (is(k, TokenType::LBRACE)) ++depth;
+                if (is(k, TokenType::RBRACE)) --depth;
+                if (depth != 0 || !is(k, TokenType::KW_STRUCT) || !is(k + 1, TokenType::IDENTIFIER) ||
+                    tokens[k + 1].lexeme != tokens[start + 1].lexeme) continue;
+                const std::string& used = tokens[k + 1].lexeme;
+                const bool forward = is(k + 2, TokenType::SEMICOLON);
+                if (!forward && from == start && (fileTags.count(used) || block.count(used))) continue;
+                const bool first = from == start;
+                if (forward)
+                {
+                    tokens.erase(tokens.begin() + k, tokens.begin() + k + 3);
+                    start -= 3;
+                    i -= 3;
+                }
+                if (first) from = k;
+                if (forward) --k;
+            }
+        }
+
+        Token tag = named ? tokens[start + 1] : tokens[start];
+        tag.type = TokenType::IDENTIFIER;
+        const std::string old = tag.lexeme;
+        const auto known = block.find(old);
+        // The second definition in one block keeps the name of the first: an error.
+        const bool again = named && !open.empty() && known != block.end() && known->second == open.back().id;
+        if (!named) tag.lexeme = "struct$" + std::to_string(++made);
+        else if (!open.empty() && !again)
+        {
+            const std::string bare = old.substr(0, old.find('$'));
+            tag.lexeme = bare + "$" + std::to_string(++made);
+            // A variable of that name hides V up to here, but not struct V.
+            size_t hidden = 0;
+            int depth = 1;
+            for (size_t k = from; k < tokens.size() && depth > 0; ++k)
+            {
+                if (is(k, TokenType::LBRACE)) ++depth;
+                if (is(k, TokenType::RBRACE)) --depth;
+                if (!is(k, TokenType::IDENTIFIER) || (tokens[k].lexeme != old && tokens[k].lexeme != bare) ||
+                    is(k - 1, TokenType::DOT) || (k < hidden && !is(k - 1, TokenType::KW_STRUCT))) continue;
+                // A semantic; behind the ':' of `c ? x : V(..)` it is the struct.
+                if (is(k - 1, TokenType::COLON) && !is(k + 1, TokenType::LPAREN)) continue;
+                // Qualifiers can stand behind the type, float4 uniform V, and the
+                // type can be a definition: struct I { .. } V.
+                size_t type = k - 1;
+                while (type > i && isIn(type, {TokenType::KW_CONST, TokenType::KW_STATIC, TokenType::KW_UNIFORM,
+                                               TokenType::KW_EXTERN, TokenType::KW_INLINE, TokenType::KW_IN,
+                                               TokenType::KW_OUT, TokenType::KW_INOUT})) --type;
+                const bool declared = isIn(k + 1, {TokenType::SEMICOLON, TokenType::COMMA, TokenType::OP_ASSIGN,
+                                                   TokenType::LBRACKET, TokenType::COLON}) &&
+                    (isIn(type, {TokenType::IDENTIFIER, TokenType::RBRACE}) || is(k - 1, TokenType::COMMA) ||
+                     typeNames.count(tokens[type].lexeme));
+                if (!declared)
+                {
+                    tokens[k].lexeme = tag.lexeme;
+                    continue;
+                }
+                const size_t loop = forHeader(k);
+                if (loop != none) hidden = statementEnd(loop);
+                else if (depth > 1) hidden = scopeEnd(k);
+                else
+                {
+                    current = k;
+                    error("the name '" + bare + "' is already defined");
+                    current = 0;
+                    return;
+                }
+            }
+        }
+        if (!open.empty()) block[tag.lexeme] = open.back().id;
+
+        std::vector<Token> definition(tokens.begin() + start, tokens.begin() + i + 1);
+        if (named) definition[1] = tag;
+        else definition.insert(definition.begin() + 1, tag);
+        Token end = tokens[i];
+        end.type = TokenType::SEMICOLON;
+        end.lexeme = ";";
+        definition.push_back(end);
+
+        // `struct V { .. };` in a block leaves nothing, any other one `struct V`.
+        const bool alone = is(i + 1, TokenType::SEMICOLON) &&
+            isIn(start - 1, {TokenType::SEMICOLON, TokenType::LBRACE, TokenType::RBRACE});
+        std::vector<Token> rest;
+        if (!alone) rest = {tokens[start], tag};
+        tokens.erase(tokens.begin() + start, tokens.begin() + i + (alone ? 2 : 1));
+        tokens.insert(tokens.begin() + start, rest.begin(), rest.end());
+        tokens.insert(tokens.begin() + declaration, definition.begin(), definition.end());
+
+        for (Open& outer : open)
+        {
+            outer.brace += definition.size();
+            if (outer.definition != none) outer.definition += definition.size();
+        }
+        declaration += definition.size();
+        i = start + definition.size() + rest.size() - 1;
+    }
+}
+
 std::unique_ptr<TranslationUnit> Parser::parse()
 {
+    moveStructDefinitions();
     retypeShadowedTypeNames();
     collectGlobalValueNames();
     auto unit = std::make_unique<TranslationUnit>();
@@ -459,7 +711,7 @@ void Parser::error(const std::string& message)
 
 void Parser::error(const SourceLocation& loc, const std::string& message)
 {
-    errors.push_back({loc, message, false});
+    errors.push_back({loc, withSourceNames(message), false});
     panicMode = true;
     // Hard cap for every recovery loop, not only the top-level one: a loop
     // that records an error without advancing must not grow without bound.
@@ -549,7 +801,11 @@ void Parser::collectGlobalValueNames()
             if (t == TokenType::SEMICOLON) inTypedef = false;
             if (!inTypedef && t == TokenType::IDENTIFIER && i && i + 1 < tokens.size())
             {
-                const auto& previous = tokens[i - 1];
+                size_t p = i - 1;   // qualifiers may stand between the type and the name
+                while (p > 0 && (tokens[p].type == TokenType::KW_CONST || tokens[p].type == TokenType::KW_STATIC ||
+                                 tokens[p].type == TokenType::KW_UNIFORM || tokens[p].type == TokenType::KW_EXTERN))
+                    --p;
+                const auto& previous = tokens[p];
                 const auto next = tokens[i + 1].type;
                 const bool afterType = typeNames.count(previous.lexeme) ||
                     previous.type == TokenType::KW_INT || previous.type == TokenType::KW_UINT ||
@@ -698,6 +954,9 @@ bool Parser::isTypeName(bool expressionContext) const
         break;
     }
 
+    if (atStructTypeName())
+        return true;
+
     // Check if it's a known type name (struct/typedef)
     if (tok.type == TokenType::IDENTIFIER)
     {
@@ -706,6 +965,13 @@ bool Parser::isTypeName(bool expressionContext) const
     }
 
     return false;
+}
+
+// `struct S` as the name of a type, not a definition with a body.
+bool Parser::atStructTypeName() const
+{
+    return check(TokenType::KW_STRUCT) && peek(1).type == TokenType::IDENTIFIER &&
+           peek(2).type != TokenType::LBRACE;
 }
 
 bool Parser::isTypeStart() const
@@ -766,6 +1032,20 @@ std::shared_ptr<TypeNode> Parser::parseBaseType()
     if (match(TokenType::KW_PACKED))
     {
         type->isPacked = true;
+    }
+
+    if (atStructTypeName())
+    {
+        const Token& tag = peek(1);
+        const auto alias = typeAliases_.find(tag.lexeme);
+        if (alias != typeAliases_.end() && alias->second->baseType != BaseType::Struct)
+            error(tokenLocation(tag), "'" + tag.lexeme + "' is not a struct");
+        else if (tag.lexeme == "matrix")   // the parser's own name for float4x4
+            error(tokenLocation(tag), "unknown struct 'matrix'");
+        // The tag may be defined later.  One that never is gets reported in
+        // semantic analysis as an unknown type.
+        typeNames.insert(tag.lexeme);
+        advance();
     }
 
     const Token& tok = peek();
@@ -1026,7 +1306,7 @@ std::shared_ptr<TypeNode> Parser::parseBaseType()
     return type;
 }
 
-Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out) const
+Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out, bool& isUnsigned) const
 {
     if (!e) return ConstEval::NotConstant;
     switch (e->kind)
@@ -1036,6 +1316,7 @@ Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out) const
         const auto* lit = static_cast<const LiteralExpr*>(e);
         if (lit->literalKind != LiteralExpr::LiteralKind::Int) return ConstEval::NotIntegral;
         out = static_cast<long long>(std::get<int64_t>(lit->value));
+        isUnsigned = lit->suffix == "u";
         return ConstEval::Ok;
     }
     case ExprKind::Identifier:
@@ -1046,7 +1327,7 @@ Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out) const
             const auto found = it->find(name);
             if (found == it->end()) continue;
             if (!found->second) return ConstEval::NotConstant;
-            out = *found->second;
+            std::tie(out, isUnsigned) = *found->second;
             return ConstEval::Ok;
         }
         return ConstEval::NotConstant;
@@ -1055,27 +1336,26 @@ Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out) const
     {
         const auto* u = static_cast<const UnaryExpr*>(e);
         if (u->op != UnaryOp::Negate) return ConstEval::NotConstant;
-        const ConstEval r = evalConstInt(u->operand.get(), out);
-        if (r == ConstEval::Ok) out = -out;
+        const ConstEval r = evalConstInt(u->operand.get(), out, isUnsigned);
+        if (r == ConstEval::Ok) out = wrapInteger(-out, isUnsigned);
         return r;
     }
     case ExprKind::Binary:
     {
         const auto* b = static_cast<const BinaryExpr*>(e);
         long long l = 0, r = 0;
-        const ConstEval lr = evalConstInt(b->left.get(), l);
+        bool leftUnsigned = false, rightUnsigned = false;
+        const ConstEval lr = evalConstInt(b->left.get(), l, leftUnsigned);
         if (lr != ConstEval::Ok) return lr;
-        const ConstEval rr = evalConstInt(b->right.get(), r);
+        const ConstEval rr = evalConstInt(b->right.get(), r, rightUnsigned);
         if (rr != ConstEval::Ok) return rr;
-        switch (b->op)
-        {
-        case BinaryOp::Add: out = l + r; return ConstEval::Ok;
-        case BinaryOp::Sub: out = l - r; return ConstEval::Ok;
-        case BinaryOp::Mul: out = l * r; return ConstEval::Ok;
-        case BinaryOp::Div: if (r == 0) return ConstEval::NotConstant; out = l / r; return ConstEval::Ok;
-        case BinaryOp::Mod: if (r == 0) return ConstEval::NotConstant; out = l % r; return ConstEval::Ok;
-        default: return ConstEval::NotConstant;
-        }
+        const bool shift = b->op == BinaryOp::ShiftLeft || b->op == BinaryOp::ShiftRight;
+        isUnsigned = leftUnsigned || (rightUnsigned && !shift);
+        auto value = foldBits(b->op, l, r, isUnsigned);
+        if (!value) value = foldIntegers(b->op, l, r, isUnsigned);
+        if (!value) return ConstEval::NotConstant;
+        out = *value;
+        return ConstEval::Ok;
     }
     default:
         return ConstEval::NotConstant;
@@ -1115,26 +1395,20 @@ std::shared_ptr<TypeNode> Parser::parseArrayType(std::shared_ptr<TypeNode> eleme
     // is C1309, a uniform or a non-static const is C1307.
     if (!check(TokenType::RBRACKET))
     {
-        if (check(TokenType::NUMBER) && peek(1).type == TokenType::RBRACKET &&
-            peek().lexeme.find_first_of(".eEfFhH") == std::string::npos)
-        {
-            const Token& sizeTok = advance();
-            arrayType->arraySize = std::stoi(sizeTok.lexeme);
-        }
+        auto sizeExpr = parseTernaryExpression();
+        long long value = 0;
+        bool isUnsigned = false;
+        const ConstEval r = sizeExpr ? evalConstInt(sizeExpr.get(), value, isUnsigned) : ConstEval::NotConstant;
+        if (r == ConstEval::NotIntegral)
+            error("C1309: non integral expression for array size");
+        else if (r != ConstEval::Ok)
+            error("C1307: non constant expression for array size");
+        else if (value <= 0)
+            error("array size must be positive");
+        else if (value > INT32_MAX)
+            error("array size is too large");
         else
-        {
-            auto sizeExpr = parseTernaryExpression();
-            long long value = 0;
-            const ConstEval r = sizeExpr ? evalConstInt(sizeExpr.get(), value) : ConstEval::NotConstant;
-            if (r == ConstEval::NotIntegral)
-                error("C1309: non integral expression for array size");
-            else if (r != ConstEval::Ok)
-                error("C1307: non constant expression for array size");
-            else if (value <= 0)
-                error("array size must be positive");
-            else
-                arrayType->arraySize = static_cast<int>(value);
-        }
+            arrayType->arraySize = static_cast<int>(value);
     }
     else
     {
@@ -1261,9 +1535,17 @@ std::unique_ptr<DeclNode> Parser::parseTopLevelDeclaration(
         return nullptr;
 
     // Check for struct
-    if (check(TokenType::KW_STRUCT))
+    if (check(TokenType::KW_STRUCT) && !atStructTypeName())
     {
-        return parseStructDeclaration();
+        return parseStructDeclaration(extraDeclarations);
+    }
+    if (atStructTypeName() && peek(2).type == TokenType::SEMICOLON)
+    {
+        // `struct S;` names a struct that is defined later.
+        advance();
+        typeNames.insert(advance().lexeme);
+        advance();
+        return nullptr;
     }
 
     // Check for typedef
@@ -1295,6 +1577,10 @@ std::unique_ptr<StructDecl> Parser::parseStructBody()
 
     consume(TokenType::LBRACE, "Expected '{' after struct name");
 
+    // One set for the whole body: `float4 p; float4 p;` are two member
+    // statements, and the second one is the fault.
+    std::set<std::string> memberNames;
+
     while (!check(TokenType::RBRACE) && !isAtEnd())
     {
         // A member may lead with a storage/interface qualifier.  The
@@ -1315,6 +1601,19 @@ std::unique_ptr<StructDecl> Parser::parseStructBody()
             continue;
         }
 
+        // `float inline x;` is still a non-function declaration.  The modifier
+        // may follow the type, where parseStorageQualifier cannot read it.
+        const bool afterTypeInline = swallowAfterTypeQualifiers(memberStorage);
+        if (memberInline || afterTypeInline)
+        {
+            error("inline modifier only for functions");
+            while (!isAtEnd() && !check(TokenType::SEMICOLON))
+                advance();
+            if (check(TokenType::SEMICOLON))
+                advance();
+            continue;
+        }
+
         // One type may name several members, `float2 UL, UR, DL, DR, M;`
         // (fxaa-edge-detect), each with its own array extent and semantic.
         bool memberOk = true;
@@ -1328,9 +1627,15 @@ std::unique_ptr<StructDecl> Parser::parseStructBody()
             }
 
             StructField field;
-            field.name = advance().lexeme;
+            const Token& nameToken = advance();
+            field.name = withSourceNames(nameToken.lexeme);  // never a tag that moveStructDefinitions renamed
             field.type = type;
-            field.storage = memberStorage;
+            // Two members of one name in a struct are refused (C1002 there).
+            if (!memberNames.insert(field.name).second)
+                error(tokenLocation(nameToken), "the name '" + field.name + "' is already defined");
+            // On a member `uniform` decides where the value comes from, also
+            // next to const or static.
+            field.storage = qualifiers_.isUniform ? StorageQualifier::Uniform : memberStorage;
 
             // Check for array brackets after field name (e.g., float4 positions[8])
             field.type = parseArraySuffixes(field.type);
@@ -1357,19 +1662,26 @@ std::unique_ptr<StructDecl> Parser::parseStructBody()
     return structDecl;
 }
 
-std::unique_ptr<StructDecl> Parser::parseStructDeclaration()
+std::unique_ptr<StructDecl> Parser::parseStructDeclaration(
+    std::vector<std::unique_ptr<DeclNode>>* extraDeclarations)
 {
     auto structDecl = parseStructBody();
     if (!structDecl)
         return nullptr;
 
-    // Struct declarations are often followed by a semicolon or variable name
-    if (check(TokenType::IDENTIFIER))
+    // `struct S { ... } a, b;` defines the struct and declares variables.
+    if (check(TokenType::IDENTIFIER) && !structDecl->name.empty() && extraDeclarations)
     {
-        // This is a variable declaration using the struct type
-        // For now, we just register the struct and skip this case
-        // Full handling would create a VarDecl
-        warning("Variable declaration after struct not fully supported yet");
+        auto type = std::make_shared<TypeNode>();
+        type->baseType = BaseType::Struct;
+        type->structName = structDecl->name;
+        typeNames.insert(structDecl->name);
+        qualifiers_ = {};
+        const SourceLocation loc = currentLocation();
+        const std::string name = advance().lexeme;
+        for (auto& var : parseMultipleVariableDeclarations(loc, type, name, StorageQualifier::None))
+            extraDeclarations->push_back(std::move(var));
+        return structDecl;
     }
 
     consume(TokenType::SEMICOLON, "Expected ';' after struct declaration");
@@ -1401,6 +1713,18 @@ std::unique_ptr<DeclNode> Parser::parseTypedefDeclaration(
     //                                      or never and never used)
     //   typedef <type> Name;               any type, another alias included
     //   typedef <type> Name[N]...;         a C-style extent after the name
+    // const, uniform and inline may stand on either side of the type and have
+    // no effect on the alias.  A storage class is refused.
+    StorageQualifier ignored = parseStorageQualifier();
+    const DeclQualifiers leading = qualifiers_;
+    const auto storageClass = [&]() {
+        qualifiers_ = leading;   // the members of a struct body have their own
+        swallowAfterTypeQualifiers(ignored);
+        if (!qualifiers_.isStatic && !qualifiers_.isExtern)
+            return false;
+        error("a typedef cannot have a storage class");  // C1065
+        return true;
+    };
     std::shared_ptr<TypeNode> type;
     std::unique_ptr<StructDecl> body;   // the struct a tagged typedef defines
 
@@ -1438,6 +1762,8 @@ std::unique_ptr<DeclNode> Parser::parseTypedefDeclaration(
             error("Expected struct body in typedef");
             return skipDeclaration();
         }
+        if (storageClass())
+            return skipDeclaration();
         if (body->name.empty())
         {
             // Anonymous: the typedef supplies the struct's only name, and the
@@ -1475,6 +1801,9 @@ std::unique_ptr<DeclNode> Parser::parseTypedefDeclaration(
         if (!type)
             return skipDeclaration();
     }
+
+    if (!body && storageClass())
+        return skipDeclaration();
 
     if (!check(TokenType::IDENTIFIER))
     {
@@ -1530,7 +1859,9 @@ std::unique_ptr<DeclNode> Parser::parseVariableOrFunctionDeclaration(
         return nullptr;
     }
 
-    // Parse name
+    // `float inline h(...)` and `float static inline h(...)` write the
+    // modifier after the type.  static there means what it means before.
+    const bool afterTypeInline = swallowAfterTypeQualifiers(storage);
     if (!check(TokenType::IDENTIFIER))
     {
         error("Expected identifier after type");
@@ -1550,9 +1881,13 @@ std::unique_ptr<DeclNode> Parser::parseVariableOrFunctionDeclaration(
         // `inline float k = 0;` is not a function; the established compiler refuses it
         // (C1005 "inline modifier only for functions"), so a program that
         // relied on it being ignored must not silently compile here.
-        if (declaredInline)
+        if (declaredInline || afterTypeInline)
         {
             error("inline modifier only for functions");
+            while (!isAtEnd() && !check(TokenType::SEMICOLON))
+                advance();
+            if (check(TokenType::SEMICOLON))
+                advance();
             return nullptr;
         }
         // Could be multiple variable declarations: int a, b, c;
@@ -1627,7 +1962,8 @@ std::unique_ptr<VarDecl> Parser::parseVariableDeclaration(
 {
     auto var = std::make_unique<VarDecl>(loc, name, type);
     var->storage = storage;
-    var->isStatic = lastStorageWasStatic_;
+    var->isStatic = qualifiers_.isStatic;
+    const bool isExtern = qualifiers_.isExtern;
 
     // Check for array brackets after name
     var->type = parseArraySuffixes(var->type);
@@ -1642,6 +1978,8 @@ std::unique_ptr<VarDecl> Parser::parseVariableDeclaration(
     // Check for initializer
     if (match(TokenType::OP_ASSIGN))
     {
+        if (isExtern)
+            error(loc, "an extern variable cannot have an initializer");  // C1061
         if (check(TokenType::LBRACE))
             var->initializer = parseBracedInitializerExpression(var->type);
         else
@@ -1651,13 +1989,17 @@ std::unique_ptr<VarDecl> Parser::parseVariableDeclaration(
     // Record the name for array extents: a `static const int/uint` scalar
     // with a constant initialiser is a value, anything else shadows.
     {
-        std::optional<long long> value;
+        std::optional<std::pair<long long, bool>> value;
         long long v = 0;
+        bool isUnsigned = false;
         if (var->isStatic && storage == StorageQualifier::Const && var->type &&
             (var->type->baseType == BaseType::Int || var->type->baseType == BaseType::UInt) &&
             var->type->isScalar() && var->initializer &&
-            evalConstInt(var->initializer.get(), v) == ConstEval::Ok)
-            value = v;
+            evalConstInt(var->initializer.get(), v, isUnsigned) == ConstEval::Ok)
+        {
+            isUnsigned = var->type->baseType == BaseType::UInt;
+            value.emplace(wrapInteger(v, isUnsigned), isUnsigned);
+        }
         constScopes_.back()[name] = value;
     }
 
@@ -1728,33 +2070,39 @@ std::unique_ptr<ParamDecl> Parser::parseParameter(bool selectedEntry)
 {
     SourceLocation loc = currentLocation();
 
-    // Parse storage qualifier (in/out/inout/uniform).  `inline` carries no
-    // meaning on a parameter and the established compiler accepts it in any position
-    // ("inline out", "out inline"), so it is swallowed before and after the
-    // storage word.
+    // The qualifiers are a set: `const`, `uniform` and the direction may come
+    // in any order, repeated, and before or after the type; `in out` is
+    // `inout`.  `inline` carries no meaning on a parameter.
+    bool isConst = false, isUniform = false, isIn = false, isOut = false, isInOut = false;
+    const auto readQualifiers = [&]() {
+        for (;;)
+        {
+            if (match(TokenType::KW_CONST)) isConst = true;
+            else if (match(TokenType::KW_UNIFORM)) isUniform = true;
+            else if (match(TokenType::KW_IN)) isIn = true;
+            else if (match(TokenType::KW_OUT)) isOut = true;
+            else if (match(TokenType::KW_INOUT)) isInOut = true;
+            else if (!match(TokenType::KW_INLINE)) return;
+        }
+    };
     while (match(TokenType::KW_INLINE)) {}
     StorageQualifier storage = StorageQualifier::In;  // default
     bool declaredStatic = false;
     if (match(TokenType::KW_STATIC))
     {
         declaredStatic = true;
-        if (match(TokenType::KW_CONST))
-            storage = StorageQualifier::Const;
+        isConst = match(TokenType::KW_CONST);
+        while (match(TokenType::KW_INLINE)) {}
     }
-    else if (match(TokenType::KW_IN))
-        storage = StorageQualifier::In;
-    else if (match(TokenType::KW_OUT))
-        storage = StorageQualifier::Out;
-    else if (match(TokenType::KW_INOUT))
-        storage = StorageQualifier::InOut;
-    else if (match(TokenType::KW_UNIFORM))
-        storage = StorageQualifier::Uniform;
-    else if (match(TokenType::KW_CONST))
+    else if (check(TokenType::KW_CONST) && peek(1).type == TokenType::KW_STATIC)
     {
-        storage = StorageQualifier::Const;
+        advance();
         declaredStatic = match(TokenType::KW_STATIC);
+        isConst = true;
+        while (match(TokenType::KW_INLINE)) {}
     }
-    while (match(TokenType::KW_INLINE)) {}
+    else
+        readQualifiers();
 
     if (declaredStatic)
     {
@@ -1790,6 +2138,21 @@ std::unique_ptr<ParamDecl> Parser::parseParameter(bool selectedEntry)
         error("Expected parameter type");
         return nullptr;
     }
+    if (!declaredStatic) readQualifiers();
+
+    if (isInOut && (isIn || isOut))
+        error(loc, "'inout' cannot be combined with 'in' or 'out'");
+    isInOut = isInOut || (isIn && isOut);
+    if (isInOut || isOut)
+    {
+        storage = isInOut ? StorageQualifier::InOut : StorageQualifier::Out;
+        if (isConst)
+            error(loc, "C1039: const and out qualifiers not allowed together");
+        else if (isUniform)
+            error(loc, "a uniform parameter cannot be 'out' or 'inout'");
+    }
+    else if (isUniform)
+        storage = StorageQualifier::Uniform;
 
     // Parse name (optional for prototypes)
     std::string name;
@@ -1800,6 +2163,7 @@ std::unique_ptr<ParamDecl> Parser::parseParameter(bool selectedEntry)
 
     auto param = std::make_unique<ParamDecl>(loc, name, type);
     param->storage = storage;
+    param->isConst = isConst;
 
     // Check for array brackets
     param->type = parseArraySuffixes(param->type);
@@ -1861,52 +2225,80 @@ std::vector<std::unique_ptr<ParamDecl>> Parser::parseParameterList(bool selected
 
 StorageQualifier Parser::parseStorageQualifier(bool* sawInline)
 {
-    // `inline` carries no storage meaning and may sit before or after the
-    // storage class ("inline float f", "static inline float f").  It is
-    // swallowed on either side of the storage decision and reported through
-    // `sawInline`; whether it is legal here at all is the caller's to decide.
-    // The storage decision itself is first-match, with "static const" and
-    // "const static" both canonicalized to StorageQualifier::Const so const
-    // evaluation and immutability are preserved regardless of qualifier order.
-    bool inlineSeen = false;
-    lastStorageWasStatic_ = false;
-    auto swallowInline = [&]() {
-        while (match(TokenType::KW_INLINE))
-            inlineSeen = true;
-    };
-    swallowInline();
-    StorageQualifier result = [&]() -> StorageQualifier {
-        if (match(TokenType::KW_UNIFORM))
-            return StorageQualifier::Uniform;
-        if (match(TokenType::KW_IN))
-            return StorageQualifier::In;
-        if (match(TokenType::KW_OUT))
-            return StorageQualifier::Out;
-        if (match(TokenType::KW_INOUT))
-            return StorageQualifier::InOut;
-        if (match(TokenType::KW_CONST))
-        {
-            // Handle "const static" combination: treat as Const
-            if (match(TokenType::KW_STATIC))
-                lastStorageWasStatic_ = true;
-            return StorageQualifier::Const;
-        }
-        if (match(TokenType::KW_STATIC))
-        {
-            lastStorageWasStatic_ = true;
-            // Handle "static const" combination: treat as Const
-            if (match(TokenType::KW_CONST))
-                return StorageQualifier::Const;
-            return StorageQualifier::Static;
-        }
-        if (match(TokenType::KW_EXTERN))
-            return StorageQualifier::Extern;
-        return StorageQualifier::None;
-    }();
-    swallowInline();
+    qualifiers_ = {};
+    readQualifiers();
     if (sawInline)
-        *sawInline = inlineSeen;
-    return result;
+        *sawInline = qualifiers_.isInline;
+    return qualifiers_.storage();
+}
+
+// The qualifiers of a declaration are a set: any order, before or after the
+// type.  `const` and `uniform` may be repeated; the storage classes `static`
+// and `extern` may not, and exclude each other.  `inline` has no storage
+// meaning; whether it is legal is the caller's to decide.
+void Parser::readQualifiers()
+{
+    DeclQualifiers& q = qualifiers_;
+    while (true)
+    {
+        if (match(TokenType::KW_INLINE))
+            q.isInline = true;
+        else if (match(TokenType::KW_CONST))
+            q.isConst = true;
+        else if (match(TokenType::KW_UNIFORM))
+            q.isUniform = true;
+        else if (check(TokenType::KW_STATIC) || check(TokenType::KW_EXTERN))
+        {
+            const bool isStatic = advance().type == TokenType::KW_STATIC;
+            if (isStatic ? q.isStatic : q.isExtern)
+                error("storage class specified twice");  // C1062
+            else if (q.isStatic || q.isExtern)
+                error("static and extern cannot be combined");  // C1063
+            (isStatic ? q.isStatic : q.isExtern) = true;
+        }
+        else if (!q.any() && match(TokenType::KW_IN))
+        {
+            q.direction = StorageQualifier::In;
+            return;
+        }
+        else if (!q.any() && match(TokenType::KW_OUT))
+        {
+            q.direction = StorageQualifier::Out;
+            return;
+        }
+        else if (!q.any() && match(TokenType::KW_INOUT))
+        {
+            q.direction = StorageQualifier::InOut;
+            return;
+        }
+        else
+            return;
+    }
+}
+
+// The qualifiers behind the type, `float static const k`.  Returns whether
+// there was an `inline` among them.
+bool Parser::swallowAfterTypeQualifiers(StorageQualifier& storage)
+{
+    const bool before = qualifiers_.isInline;
+    qualifiers_.isInline = false;
+    readQualifiers();
+    const bool after = qualifiers_.isInline;
+    qualifiers_.isInline = before || after;
+    storage = qualifiers_.storage();
+    return after;
+}
+
+// The largest number of a semantic or a register that is kept.  Later steps
+// add the rows and elements of a matrix or an array to it, in an int; this
+// leaves room for real shaders, not for every array size the parser takes.
+static constexpr int64_t kLargestSemanticNumber = 2000000000;
+
+static int semanticNumber(const std::string& digits)
+{
+    int64_t number = 0;
+    for (const char digit : digits) number = std::min(number * 10 + (digit - '0'), kLargestSemanticNumber);
+    return static_cast<int>(number);
 }
 
 Semantic Parser::parseSemantic()
@@ -1950,7 +2342,7 @@ Semantic Parser::parseSemantic()
                 }
                 else if (cut > 1)
                 {
-                    sem.explicitRegisterIndex = std::stoi(body.substr(1));
+                    sem.explicitRegisterIndex = semanticNumber(body.substr(1));
                 }
                 else
                 {
@@ -1983,7 +2375,7 @@ Semantic Parser::parseSemantic()
     if (digitStart < semName.length())
     {
         sem.name = semName.substr(0, digitStart);
-        sem.index = std::stoi(semName.substr(digitStart));
+        sem.index = semanticNumber(semName.substr(digitStart));
     }
     else
     {
@@ -1994,14 +2386,18 @@ Semantic Parser::parseSemantic()
     // Handle bracket syntax for index (e.g., BUFFER[0])
     if (match(TokenType::LBRACKET))
     {
-        if (check(TokenType::NUMBER))
+        // An integer literal, so [0x1] and [010] too, but not [2u].
+        const std::string written = peek().lexeme;
+        const auto index = check(TokenType::NUMBER) ? parseNumberLiteral() : nullptr;
+        if (index && index->literalKind == LiteralExpr::LiteralKind::Int && index->suffix.empty())
         {
-            sem.index = std::stoi(advance().lexeme);
+            // The digits of TEXCOORD1[2] belong to the name.
+            sem.name = semName;
+            sem.bracket = written;
+            sem.index = static_cast<int>(std::min(std::get<int64_t>(index->value), kLargestSemanticNumber));
         }
         else
-        {
             error("Expected integer index in semantic brackets");
-        }
         consume(TokenType::RBRACKET, "Expected ']' after semantic index");
     }
 
@@ -2260,13 +2656,34 @@ std::unique_ptr<StmtNode> Parser::parseForStatement()
     OptionalNameScope forNames(optionalTypeShadows_);
 
     // Init
+    bool initFailed = false;
     if (!check(TokenType::SEMICOLON))
     {
         forStmt->init = parseExpressionOrDeclStatement();
+        initFailed = !forStmt->init;
     }
     else
     {
         advance();  // consume semicolon
+    }
+
+    if (initFailed)
+    {
+        // The C1005 above already names the whole fault.  The rejected header
+        // is not a for-clause any more, so recover the header as a unit and
+        // report nothing else for it: without this, the condition and increment
+        // are parsed as fresh statements and one bad modifier cascades into the
+        // rest of the function.
+        int depth = 1;
+        while (!isAtEnd() && depth > 0)
+        {
+            const auto type = peek().type;
+            if (type == TokenType::LPAREN) ++depth;
+            else if (type == TokenType::RPAREN) --depth;
+            advance();
+        }
+        forStmt->body = parseStatement();
+        return forStmt;
     }
 
     // Condition
@@ -2410,14 +2827,26 @@ std::unique_ptr<StmtNode> Parser::parseExpressionOrDeclStatement()
     {
         // This looks like a declaration
         auto type = parseType();
+        const bool afterTypeInline = swallowAfterTypeQualifiers(storage);
         if (type && check(TokenType::IDENTIFIER))
         {
-            // `inline` is legal only on a function, and there are no local
-            // functions here - a local declaration carrying it is the same
-            // C1005 the file-scope path refuses.
-            if (declaredInline)
+            // `float inline x` is the same declaration as `inline float x`.
+            if (afterTypeInline || declaredInline)
             {
                 error("inline modifier only for functions");
+                while (!isAtEnd() && !check(TokenType::SEMICOLON))
+                    advance();
+                if (check(TokenType::SEMICOLON))
+                    advance();
+                return nullptr;
+            }
+            // The value of a uniform comes from outside; a local has none.
+            if (qualifiers_.isUniform)
+            {
+                error("a local variable cannot be uniform");  // C5056
+                while (!isAtEnd() && !check(TokenType::SEMICOLON))
+                    advance();
+                match(TokenType::SEMICOLON);
                 return nullptr;
             }
             std::string name = advance().lexeme;
@@ -2523,7 +2952,9 @@ std::unique_ptr<ExprNode> Parser::parseAssignmentExpression()
     auto left = parseTernaryExpression();
 
     if (match({TokenType::OP_ASSIGN, TokenType::OP_PLUS_ASSIGN, TokenType::OP_MINUS_ASSIGN,
-               TokenType::OP_MULTIPLY_ASSIGN, TokenType::OP_DIVIDE_ASSIGN, TokenType::OP_MODULO_ASSIGN}))
+               TokenType::OP_MULTIPLY_ASSIGN, TokenType::OP_DIVIDE_ASSIGN, TokenType::OP_MODULO_ASSIGN,
+               TokenType::OP_AND_ASSIGN, TokenType::OP_OR_ASSIGN, TokenType::OP_XOR_ASSIGN,
+               TokenType::OP_SHIFT_LEFT_ASSIGN, TokenType::OP_SHIFT_RIGHT_ASSIGN}))
     {
         Token op = previous();
         SourceLocation loc = tokenLocation(op);
@@ -2548,6 +2979,21 @@ std::unique_ptr<ExprNode> Parser::parseAssignmentExpression()
             break;
         case TokenType::OP_MODULO_ASSIGN:
             binOp = BinaryOp::ModAssign;
+            break;
+        case TokenType::OP_AND_ASSIGN:
+            binOp = BinaryOp::AndAssign;
+            break;
+        case TokenType::OP_OR_ASSIGN:
+            binOp = BinaryOp::OrAssign;
+            break;
+        case TokenType::OP_XOR_ASSIGN:
+            binOp = BinaryOp::XorAssign;
+            break;
+        case TokenType::OP_SHIFT_LEFT_ASSIGN:
+            binOp = BinaryOp::ShiftLeftAssign;
+            break;
+        case TokenType::OP_SHIFT_RIGHT_ASSIGN:
+            binOp = BinaryOp::ShiftRightAssign;
             break;
         default:
             binOp = BinaryOp::Assign;
@@ -3094,6 +3540,10 @@ std::unique_ptr<LiteralExpr> Parser::parseNumberLiteral()
     std::string lexeme = tok.lexeme;
     std::string suffix;
 
+    const bool hex = lexeme.length() > 1 && lexeme[0] == '0' && (lexeme[1] == 'x' || lexeme[1] == 'X');
+    if (hex || lexeme.back() == 'u' || lexeme.back() == 'U')
+        return parseIntegerLiteral(loc, lexeme);
+
     // Extract suffix (f, h, etc.)
     size_t suffixStart = lexeme.length();
     while (suffixStart > 0 && std::isalpha(lexeme[suffixStart - 1]))
@@ -3106,6 +3556,9 @@ std::unique_ptr<LiteralExpr> Parser::parseNumberLiteral()
         lexeme = lexeme.substr(0, suffixStart);
     }
 
+    if (suffix == "x" || suffix == "X")
+        return std::make_unique<LiteralExpr>(loc, fixedValue(std::stod(lexeme)), "x");
+
     // Check for float (has decimal point or exponent)
     bool isFloat = (lexeme.find('.') != std::string::npos) ||
                    (lexeme.find('e') != std::string::npos) ||
@@ -3115,26 +3568,54 @@ std::unique_ptr<LiteralExpr> Parser::parseNumberLiteral()
     if (isFloat)
     {
         double value = std::stod(lexeme);
+        if (suffix == "h" || suffix == "H")
+            value = halfValue(static_cast<float>(value));
         return std::make_unique<LiteralExpr>(loc, value, suffix);
     }
     else
     {
-        // Integer - handle hex (0x), octal (0), decimal
-        int64_t value = 0;
-        if (lexeme.length() > 2 && lexeme[0] == '0' && (lexeme[1] == 'x' || lexeme[1] == 'X'))
-        {
-            value = std::stoll(lexeme, nullptr, 16);
-        }
-        else if (lexeme.length() > 1 && lexeme[0] == '0')
-        {
-            value = std::stoll(lexeme, nullptr, 8);
-        }
-        else
-        {
-            value = std::stoll(lexeme);
-        }
-        return std::make_unique<LiteralExpr>(loc, value);
+        return parseIntegerLiteral(loc, lexeme);
     }
+}
+
+// Decimal, octal (0..) or hexadecimal (0x..), with any number of `u` after it.
+// A value above 2147483647 is an unsigned int, one above 32 bits an error.
+std::unique_ptr<LiteralExpr> Parser::parseIntegerLiteral(const SourceLocation& loc, std::string digits)
+{
+    const size_t length = digits.find_last_not_of("uU") + 1;
+    bool isUnsigned = length < digits.length();
+    digits.resize(length);
+
+    int64_t base = 10;
+    if (digits.length() > 1 && digits[0] == '0')
+    {
+        const bool hex = digits[1] == 'x' || digits[1] == 'X';
+        base = hex ? 16 : 8;
+        digits.erase(0, hex ? 2 : 1);
+    }
+    if (digits.empty()) error(loc, "C0127: error in hex constant");
+
+    int64_t value = 0;
+    for (const char c : digits)
+    {
+        const int digit = std::isdigit(static_cast<unsigned char>(c))
+            ? c - '0' : std::tolower(static_cast<unsigned char>(c)) - 'a' + 10;
+        if (digit >= base)
+        {
+            error(loc, std::string("C0128: invalid digit '") + c + "' in octal constant");
+            break;
+        }
+        value = value * base + digit;
+        if (value > UINT32_MAX)
+        {
+            error(loc, base == 16 ? "C0126: hex constant overflow" : "C0125: integer constant overflow");
+            value = 0;
+            break;
+        }
+    }
+    auto literal = std::make_unique<LiteralExpr>(loc, value);
+    if (isUnsigned || value > INT32_MAX) literal->suffix = "u";
+    return literal;
 }
 
 // ============================================================================
@@ -3418,6 +3899,16 @@ std::string binaryOpToString(BinaryOp op)
         return "/=";
     case BinaryOp::ModAssign:
         return "%=";
+    case BinaryOp::AndAssign:
+        return "&=";
+    case BinaryOp::OrAssign:
+        return "|=";
+    case BinaryOp::XorAssign:
+        return "^=";
+    case BinaryOp::ShiftLeftAssign:
+        return "<<=";
+    case BinaryOp::ShiftRightAssign:
+        return ">>=";
     case BinaryOp::Comma:
         return ",";
     default:

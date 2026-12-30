@@ -54,10 +54,10 @@ Lexer::Lexer(
 	int startColumn)
 	: source(source), filename(filename), currentPos(0), line(startLine), column(startColumn)
 {
-	initKeywords();
 }
 
-void Lexer::initKeywords() {
+std::unordered_map<std::string, TokenType> Lexer::makeKeywords() {
+    std::unordered_map<std::string, TokenType> keywords;
     // Cg types
     keywords["void"] = TokenType::KW_VOID;
     keywords["float"] = TokenType::KW_FLOAT;
@@ -213,6 +213,7 @@ void Lexer::initKeywords() {
     keywords["struct"] = TokenType::KW_STRUCT;
     keywords["typedef"] = TokenType::KW_TYPEDEF;
     keywords["sizeof"] = TokenType::KW_SIZEOF;
+    return keywords;
 }
 
 bool Lexer::parseLineMarker(const std::string& directive,
@@ -290,6 +291,7 @@ void Lexer::applyLineDirective(const std::string& directive)
 std::vector<Token> Lexer::tokenize()
 {
     std::vector<Token> tokens;
+    size_t previousEnd = 0;
 
     while(!isAtEnd())
     {
@@ -335,9 +337,13 @@ std::vector<Token> Lexer::tokenize()
             }
         }
 
+        const bool touches = currentPos == previousEnd;
         Token token = nextToken();
         if (token.type == TokenType::UNKNOWN)
             throw LexerError(token, filename);
+        token.afterNumber = touches && token.type == TokenType::IDENTIFIER && !tokens.empty() &&
+                            tokens.back().type == TokenType::NUMBER;
+        previousEnd = currentPos;
         tokens.push_back(token);
 	}
 
@@ -566,6 +572,11 @@ Token Lexer::nextToken(bool keepPreprocessor)
         if (peek() == '<')
         {
             advance();
+            if (peek() == '=')
+            {
+                advance();
+                return { TokenType::OP_SHIFT_LEFT_ASSIGN, "<<=", startLine, startColumn };
+            }
             return { TokenType::OP_SHIFT_LEFT, "<<", startLine, startColumn };
         }
         if (peek() == '=')
@@ -580,6 +591,11 @@ Token Lexer::nextToken(bool keepPreprocessor)
         if (peek() == '>')
         {
             advance();
+            if (peek() == '=')
+            {
+                advance();
+                return { TokenType::OP_SHIFT_RIGHT_ASSIGN, ">>=", startLine, startColumn };
+            }
             return { TokenType::OP_SHIFT_RIGHT, ">>", startLine, startColumn };
         }
         if (peek() == '=') 
@@ -597,6 +613,12 @@ Token Lexer::nextToken(bool keepPreprocessor)
             return { TokenType::OP_LOGICAL_AND, "&&", startLine, startColumn };
         }
 
+        if (peek() == '=')
+        {
+            advance();
+            return { TokenType::OP_AND_ASSIGN, "&=", startLine, startColumn };
+        }
+
         return { TokenType::OP_BITWISE_AND, "&", startLine, startColumn };
 
     case '|':
@@ -606,9 +628,21 @@ Token Lexer::nextToken(bool keepPreprocessor)
             return { TokenType::OP_LOGICAL_OR, "||", startLine, startColumn };
         }
 
+        if (peek() == '=')
+        {
+            advance();
+            return { TokenType::OP_OR_ASSIGN, "|=", startLine, startColumn };
+        }
+
         return { TokenType::OP_BITWISE_OR, "|", startLine, startColumn };
 
     case '^':
+        if (peek() == '=')
+        {
+            advance();
+            return { TokenType::OP_XOR_ASSIGN, "^=", startLine, startColumn };
+        }
+
         return { TokenType::OP_BITWISE_XOR, "^", startLine, startColumn };
 
     case '~':
@@ -655,7 +689,7 @@ Token Lexer::scanIdentifierOrKeyword(int startLine, int startColumn)
 
     std::string lexeme = source.substr(start, currentPos - start);
 
-	// Check if it's a keyword
+    static const auto keywords = makeKeywords();
     auto it = keywords.find(lexeme);
     if (it != keywords.end()) 
     {
@@ -672,6 +706,23 @@ Token Lexer::scanNumber(int startLine, int startColumn)
     bool hasDecimal = (firstChar == '.');
     bool hasExponent = false;
     bool hasFloatSuffix = false;
+    // `1u`, `0xFFU`; a digit group before other letters (`2D` in a pasted
+    // name, `1uv`) stays apart from them.
+    const auto takeUnsignedSuffix = [&] {
+        size_t n = 0;
+        while (peek(n) == 'u' || peek(n) == 'U') ++n;
+        if (std::isalnum(static_cast<unsigned char>(peek(n))) || peek(n) == '_') return;
+        while (n-- > 0) advance();
+    };
+
+    // 0x..: its digits include e and f, so it has no exponent and no float suffix.
+    if (firstChar == '0' && (peek() == 'x' || peek() == 'X'))
+    {
+        advance();
+        while (std::isxdigit(static_cast<unsigned char>(peek()))) advance();
+        takeUnsignedSuffix();
+        return { TokenType::NUMBER, source.substr(start, currentPos - start), startLine, startColumn, filename };
+    }
 
     // Integer part / digits
     while (std::isdigit(peek())) 
@@ -723,6 +774,15 @@ Token Lexer::scanNumber(int startLine, int startColumn)
         hasFloatSuffix = true;
         advance(); // consume suffix
     }
+    // 1.5x is a fixed; `1.xxxx` and names like `2x2` keep their letters.
+    else if ((peek() == 'x' || peek() == 'X') &&
+             !std::isalnum(static_cast<unsigned char>(peek(1))) && peek(1) != '_')
+    {
+        hasFloatSuffix = true;
+        advance();
+    }
+    else if (!hasDecimal && !hasExponent)
+        takeUnsignedSuffix();
 
     std::string lexeme = source.substr(start, currentPos - start);
     return { TokenType::NUMBER, lexeme, startLine, startColumn, filename };

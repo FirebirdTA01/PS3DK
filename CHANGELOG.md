@@ -13,6 +13,290 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`vagconv encode --exact-loop` fits a loop to whole VAG blocks.** It adjusts
+  the sample rate and reports any silence added before the sound. See the
+  [loop guide](docs/tools/vagconv.md#fit-a-loop-to-whole-blocks).
+
+- **`pamf-gui` opens and saves PAMF projects.** Save the video, optional sound,
+  rates and output path as a `.pamfproj` on the Create tab. Open it again in the
+  window or run `pamftool build` with the same file. See the
+  [project guide](docs/tools/pamf-gui.md#save-a-pamf-project).
+
+- **`pamf-gui`: create, inspect, extract and rebuild PAMF files in a window.**  Opens H.264 video
+  and optional WAV/LPCM sound to create a PAMF, inspects and extracts chosen streams from a PAMF,
+  and rebuilds a PAMF from a template and replacement streams, using the libraries of `pamftool`
+  and `project-file`.  Making and writing run in the background with the window locked; asks before
+  replacing existing files (naming every file that would be replaced, checking each file's identity
+  again before writing), restores old files if a multi-stream write fails partway, refuses to
+  overwrite any input (including through links) or non-regular file, and keeps write errors visible
+  until dismissed or a new write is tried.  See `docs/tools/pamf-gui.md`.
+
+- **`vag-gui` opens and saves VAG projects.** Open a WAV, AIFF or AIFF-C
+  sound, set the loop and output, and save a `.vagproj` for `vagconv build`.
+  The editor shows the source and playback rates when a project overrides
+  the rate. It asks before discarding settings and refuses to save a project
+  when edits or a changed source would give a different sound. See
+  [the project guide](docs/tools/vag-gui.md#save-a-vag-project).
+- **`pamftool build`: a PAMF from a project file.**  A `.pamfproj` file beside the sources names the
+  video, the sound, the settings and the output of one `create`, with paths that work on Windows and
+  Linux.  The sound may be a WAV file (48 kHz, 16 bit, stereo).  An unknown, doubled or wrong entry is
+  refused with its line and column.  `create` and `build` write beside the output, so an old file stays
+  when something fails.  See `docs/tools/pamftool.md`.
+
+- **Sample `hello-ppu-vag`, and `ps3_add_vag` for CMake.**  The sample loads VAG files, decodes them on
+  the PPU and plays them through `cellAudio`, without and with a loop; it compares its samples with
+  `vagconv decode` first.  The sound, its generator and the project files are included.
+  `ps3_add_vag(<project.vagproj>)` makes the VAG files of a `vagconv` project file in any CMake build,
+  and makes them again when the sound or the project changes.  See `docs/tools/vagconv.md`.
+  Playback on a console has not been tried yet.
+
+- **Sample `hello-spu-vag`: up to 64 VAG voices on one SPU.**  Each voice has its own pitch, gains and
+  loop.  The SPU program and the PPU share the decoder and the mixer; the sample compares both, and the
+  SPU with `vagconv decode`, before it plays, and prints how long 1, 16 and 64 voices take.  It has not
+  been run on a console yet.
+
+- **`libmstream`: VAG streams play.**  A stream with the input type `CELL_MS_ADPCM` was accepted and stayed
+  silent; now it sounds, decoded on the SPU, with one or two channels.  The samples follow the platform's
+  arithmetic, not that of `vagconv decode`.  `cellMSStreamSetInfo` refuses more than two channels and an
+  `initialOffset` outside 0 to 511.
+  Guide: `docs/sdk/libmstream.md`; sample: `samples/audio/hello-mstream-vag`, with loops, notes that close
+  themselves and an echo effect of its own.  It has not been run on a console yet.
+
+- **Sample `hello-ppu-xmb-icon`: an animated icon on the XMB.**  Its build makes an `ICON1.PAM`
+  with `pamftool create` and puts it into the package.  The video and the script that draws it are
+  included.  Playback on a console has not been tried yet.
+
+- **`vag-gui`: VAG sounds in a window.**  Opens a WAV or VAG file, shows its waveform and loop, and plays
+  the source, the encoded sound and the join of the loop.  A loop value that is not on a 28-sample block
+  is refused with the valid ones beside it.  Exports a mono file or a `_L` / `_R` pair, or all
+  samples as one WAV; a VAG can also get only another loop or name, without loss.  Asks before it
+  replaces a file, and leaves both old files in place when one of a pair cannot be written.  The `vagconv`
+  library has two new parts for it: `vag_info`, and `VagPlayer`, which decodes on through a loop.
+  The waveform zooms down to single samples and scrolls; samples are selected with the mouse, keys or
+  numbers and played alone, and the loop ends can be dragged.
+  Samples can be cut, copied, pasted, deleted, trimmed and replaced by silence, with undo and redo.  The
+  loop moves with its samples, and the opened file is never changed.  The window asks before edits or a
+  loop that were not exported are lost.  With an opened VAG, edits keep to its 28-sample blocks, so that
+  encoding it again loses almost no quality; the window warns when an edit has moved the sound off them.
+  Volume, normalize, fades, reverse, mute, invert and removal of a DC offset work on the selection or
+  the whole sound; what would clip is refused unless it is allowed.  Stereo becomes mono, and a
+  crossfade takes a click out of the loop join.  The sample rate can be changed.
+  The export proposes a file name that is not the opened file, and a grey **Export** button says why.
+  Guide: `docs/tools/vag-gui.md`.
+
+- **`vagconv encode --channel left|right`: export a single channel of a stereo input.**  In
+  single-file mode writes exactly `OUT.vag` (no `_L`/`_R` suffix); with `--out-dir` writes
+  `DIR/<stem>_L.vag` or `DIR/<stem>_R.vag` so separate left and right runs build the full pair and
+  `--skip-existing` inspects only that one channel.  Bytes match the corresponding file of a full
+  stereo run with the same options; mono inputs fail by name with exit status 4 (continuing the
+  rest in a batch); the unwritten channel is neither checked nor touched.  See
+  `docs/tools/vagconv.md`.
+
+- **`vagconv`: batch `encode` and `decode` with `--out-dir DIR`.**  Convert one or more WAV/AIFF
+  or VAG files into an output folder in one command, with `--force` (`-f`) or `--skip-existing`
+  controlling existing outputs (refusing the whole batch upfront without either flag, listing the
+  first 10 existing paths and the count of any remainder).  Rejects output collisions (naming the
+  repeated input when the same input is listed twice for one output, and catching stereo/mono and
+  hard-linked outputs) and `--name` before creating `DIR`; honors `--` before dash-prefixed names
+  (including `--help`/`--version`); expands `*` and `?` in the last path component on Windows
+  (sorted, skipping directories, error on no match); stops if an input's identity cannot be
+  verified, refuses non-regular inputs by name, and continues past missing, non-regular, unreadable
+  or malformed inputs while keeping every existing input protected, printing a
+  `written, skipped, failed` summary with exit status 4 for format-only failures and 1 for I/O or
+  path failures.  See `docs/tools/vagconv.md`.
+
+- **`vagconv build`: VAG output from a `.vagproj` project file.**  A `.vagproj` file beside the
+  sources names the WAV or AIFF input, output, optional VAG name (up to 16 bytes, no silent cut),
+  rate and loop (`"none"`, `"file"`, `"whole"` or `{"start": N, "end": N}`), producing the same
+  bytes as `vagconv encode` for mono and stereo.  Unknown, duplicated or malformed entries are
+  refused with line and column.  Without `--force` nothing is replaced (not even one file of a
+  stereo pair); outputs that refer to the input or project file are always refused, and if putting
+  the second file of a pair in its place fails, the message names the file already written.  See
+  `docs/tools/vagconv.md`.
+
+- **`vagconv`: AIFF/AIFF-C input, stored loops (`--file-loop`), `--whole-loop`, and `info` on WAV/AIFF.**
+  `vagconv encode` and `info` now read 16-bit PCM mono and stereo AIFF and AIFF-C (`NONE` and `sowt`)
+  beside WAV, detected by content rather than filename.  `encode --file-loop` takes the forward loop
+  from a WAV `smpl` chunk (inclusive end) or AIFF `INST`/`MARK` sustain loop (exclusive marker end);
+  `--whole-loop` loops the entire sound; unaligned loops are refused with the nearest valid multiples
+  of 28 within the sound, and unsupported loop types (backward, ping-pong, sustain+release, non-zero
+  fraction, multiple loops) are refused by name.  Without a loop option, output stays byte-identical
+  and a note on stderr mentions any unused stored loop.  See `docs/tools/vagconv.md`.
+
+- **`pamftool create`: a new PAMF from separate streams.**  One progressive H.264 stream and, if
+  wanted, one LPCM stream (48 kHz, 16 bit, stereo) become a PAMF without a template: header, times,
+  packs and entry points are computed, and `extract` gives the streams back unchanged.  Everything
+  else is refused with a message.  Playback on a console has not been tried yet.
+  See `docs/tools/pamftool.md`.
+
+- **`libmstream`: a reverb.**  `cellMSFXReverb*` with the effect `reverb`: early reflections and a
+  dense tail with settings for the room size, damping, diffusion, pre-delay and the balance of the
+  two.  An own design; its loudness over time and its decay are fitted to measurements.
+  Heard in part 7 of `samples/audio/hello-mstream-bus-effects`.
+
+- **`rsx-cg-compiler`: more texture functions in fragment programs.**  `texRECTproj`, `tex1Dproj`,
+  `tex3Dproj`, `texCUBEproj`; `tex1D`, `tex3D`, `texCUBE` and `texRECT` with `bias` and `lod`; and 100
+  typed forms: `x1tex2D` to `x4tex2D` (12-bit fixed point), `f4tex2Dproj`, `h4tex2Dbias` and so on.
+
+- **`rsx-cg-compiler`: sampler arrays in vertex programs.**  `uniform sampler2D s[2]` with
+  `tex2D(s[1], uv)` was refused.  The elements that are read take the four vertex texture units in the
+  order of their first use, as on the established compiler; the index must be a constant.
+
+- **`rsx-cg-compiler`: structs as `out` and `inout` parameters.**  `void fill(out VertexOut o, ...)` was
+  refused for every struct, and so was an `out` array.  The function now works on its own copy, and
+  the members go back to the caller's variable when it ends, the arguments from left to right.  The
+  argument can be a local or `static` struct, a struct member, the shader's own output or input struct
+  or a file-scope uniform, also as an element of an array.  Still refused with a message: a uniform
+  struct parameter of `main`, and file-scope uniforms that are arrays or have array members.
+
+- **`rsx-cg-compiler`: local arrays of structs.**  `Light l[2]; l[1].color = c;` was refused in every
+  form.  Elements can be read, written, copied, initialized with `{{...}, {...}}` and passed to a
+  function, alone or as the whole array.  The index must be known while compiling, as on the
+  established compiler: a constant or the counter of an expanded loop.  Still refused with a message:
+  an index that the same statement changes, `static` arrays of structs, and arrays of structs with two
+  dimensions or as a member of another struct.
+
+- **`rsx-cg-compiler`: `s = Pair(x, y);` on whole structs** works in fragment programs, on a parameter
+  of a function and on a `static` struct too.  Before, only a vertex program could do it, on a local
+  struct or an output of `main`, and could not return the struct by its name afterwards.
+
+- **`rsx-cg-compiler`: uniform structs copied as a whole.**  `P w = h[1];` from an array of uniform
+  structs, `S t = g;` for a struct with an array, and both as function arguments and return values.
+  Braces and constructors also fill structs with arrays, `S t = {{a, b}, 2};`.  An array member of a
+  uniform struct that one function writes can be read in another.
+
+### Changed
+
+- **`rsx-cg-compiler` does less work to compile large shaders and emits the same programs.**  Dead code
+  elimination indexes the definitions once and removes unused instructions in one pass per block.
+  Compiling one large fragment shader took 16.53 billion host instructions, down from 31.34 billion;
+  small shaders take about as many as before.
+
+- **`gtfconv`: `--help` prints to standard output and ends with 0**, as the other tools do.
+
+- **`rsx-cg-compiler`: what `-O0` and `-O4` do is described as it is.**  The documentation and
+  `--help` called `-O4` the level for optimisations that are not safe by default.  It is kept for
+  searches that cost compile time and gives the default program today; the documentation says when
+  to pass it.  It also said that `-O0` changes the scalar packing only; `-O0` leaves out further
+  steps of the fragment back end, and the measured difference is given.  No program changes.
+
+- **`rsx-cg-compiler`: vector constructors take less work to compile.**  To find the one instruction that
+  made a value, the compiler built a table of all values in the function each time; now it searches backwards
+  from the end.  One large shader takes 48 % fewer host instructions to compile, two others 2 % and 3 %, small
+  ones as many as before.  The programs are the same.
+
+- **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays
+  were missing from the parameter list of a vertex program, and `a[1]` or `s.x` were flat names that
+  PSGL does not find.  The list is a tree now, as on the established compiler, and has only parameters
+  the program reads.  `cellCgbMapLookup` and `cellCgbMapGetName` use full names such as `a[1].y`.
+  Vertex arrays that are read completely with ascending registers are one entry, `a`: look up `a` and
+  add the index.
+
+- **`rsx-cg-compiler`: taking out copies takes less work.**  The step that removes copies between registers
+  analysed the whole fragment program again even when the pass before had changed nothing.  It keeps the
+  analysis in that case.  Two large shaders take 39 % and 43 % fewer host instructions to compile, small ones
+  about as many as before.  The programs are the same.
+
+- **`rsx-cg-compiler`: uniform arrays of `int`, `unsigned int` and `bool`.**  They were refused, with
+  or without a default.  They now have the registers and the parameter records of a `float` array, as
+  on the established compiler.
+
+- **`rsx-cg-compiler`: partly written uniform arrays as arguments.**  After `u[0] = a;`, passing the
+  file-scope array `u` to a function was refused.  The function now gets the written element, and the
+  uniform's values for the others.  Also, after a function had written to such an array in a
+  run-time `if` while a local variable hid its name, later writes to its other elements were lost.
+
+- **`rsx-cg-compiler`: uniform arrays of one name.**  When a parameter of `main` and a file-scope
+  array had the same name, a vertex program listed elements of both as used if either was, and gave
+  them registers.  Each now has only its own.
+
+- **`rsx-cg-compiler`: defaults for uniform array parameters.**  `uniform float4 v[2] = {{1, 2, 3, 4},
+  {5, 6, 7, 8}}` as a parameter of `main` was refused.  Each element now has its default in the
+  parameter table and in the program, as on the established compiler.
+
+- **`rsx-cg-compiler`: folding copies and inlining functions take less work.**  After it folded a copy in a
+  fragment program the compiler searched again from the start; now it goes back only as far as something can
+  have changed.  Inlining a function no longer copies a table of all swizzles.  Three large shaders take 19 %,
+  10 % and 2 % fewer host instructions to compile, small ones as many as before.  The programs are the same.
+
+- **`rsx-cg-compiler`: assignments of whole arrays.**  `r = s;` and `q[0] = q[1];` had no effect,
+  without a message.  They now copy the elements, as does `float r[2] = s;`, which was refused.  The
+  arrays need the same sizes and element type.
+
+- **`rsx-cg-compiler`: writes to an array parameter that is given a uniform array.**  In a function
+  other than `main` they were lost without a message, and the function went on reading the uniform.
+  They now change the parameter; the uniform keeps its values.
+
+- **`rsx-cg-compiler`: local arrays of arrays take any constant index.**  `q[i - 1][0]` and
+  `q[i++][0]` were refused, as were local arrays of three or more dimensions.  Three dimensions
+  are still refused if a row is used as a value, for example as an argument.
+
+- **`rsx-cg-compiler`: initializers for arrays of arrays.**  `float q[2][2] = {{1, 2}, {3, 4}};`
+  and the flat list `{1, 2, 3, 4}` are accepted for local arrays, `static const` arrays and
+  file-scope uniforms with a default, as on the established compiler.  A list that mixes rows
+  with values is refused, and so is a list of single values with too few or too many of them.  A
+  list with vectors in it is not checked as strictly as on the established compiler:
+  `float q[2] = {float2(1, 2)}` is accepted.
+
+- **`rsx-cg-compiler`: arrays of arrays as inputs and uniforms.**  With `float4 v[2][2]` as an
+  input or a uniform, `v[1][0]` silently read one lane of `v[1]`.  It now reads that element, and the
+  parameter table has an entry for each `v[i][j]`, as on the established compiler.  Using a whole row,
+  or such an array inside a struct, is refused by name.
+
+- **`rsx-cg-compiler`: square roots behind `&&` and `||` take less work to compile.**  The check whether such a
+  root may be computed ahead built a set of visited values for each search; it marks them in an array now.  One
+  large fragment shader takes 10 % fewer host instructions to compile, others as many as before.  The programs
+  are the same.
+
+- **`rsx-cg-compiler`: input arrays share no slot with other inputs.**  `float4 v[2], float4 b`
+  without semantics could give `b` or a second array the slot of an element of `v`, and the program
+  read a wrong value.  Every element that is read now has a slot of its own, as on the established
+  compiler; elements that are not read have none.  Vertex programs that bind such arrays by a fixed
+  attribute number must look the number up again.  The same holds next to an `inout` position
+  in vertex programs, and a read input beyond the last slot is refused.
+
+- **`rsx-cg-compiler`: parameter qualifiers in any order.**  `const in`, `in uniform`,
+  `uniform const` and `in out` (the same as `inout`) are accepted, before or after the type.  They
+  were syntax errors.  `const` with `out` or `inout` is refused (C1039).  A `const` input of the
+  entry function (`const float4 a : TEXCOORD0`) works; it was refused.
+
+- **`rsx-cg-compiler`: small shaders and vertex programs take less work to compile.**  The table of keywords
+  and the patterns of the preprocessor were built again for each use; they are built once now.  Two small
+  fragment shaders take 40 % and 39 % fewer host instructions to compile, a large vertex program 58 %, three
+  large fragment shaders 3 % to 7 %.  The programs are the same.
+
+- **`rsx-cg-compiler`: the entry function may have a prototype.**  `float4 main(float4 a : TEXCOORD0)
+  : COLOR;` before or after the definition was refused as a second definition.  A semantic on a
+  prototype's parameter is ignored, with a warning (C7007).  The semantic of the result is taken from
+  the first declaration.
+
+- **`rsx-cg-compiler`: all declarations of a function must match.**  A prototype and a definition
+  that differ in `in`, `out`, `inout` or `uniform` (C1106) or in the return type (C1107) are refused;
+  they were accepted without a message.  For `const` this was so already.
+
+- **`rsx-cg-compiler`: a float matrix works with every scalar type.**  `m * i`, `m += h` and
+  `float2x2 m = b` were refused for most `int` values and for `unsigned int`, `half` and `bool`,
+  also `m * i` with a parameter `i` of a helper function.
+
+- **`ps3_add_self` says when it ignores `TITLE`, `APPID` or `CONTENTID`.**  They have no effect there and
+  were dropped without a word; they belong to `ps3_add_pkg`.  There is one warning now that names them.  They
+  stay accepted, so no build breaks.
+
+- **`rsx-cg-compiler`: a builtin takes a longer vector and reads its first components.**
+  `min(v.xyz, uv)` is a `float2`, with warning C7011; it was refused.  `cross(float4, float4)` and
+  `reflect(float4, half4)` stay ambiguous: write `.xyz`.
+
+- **`rsx-cg-compiler`: a longer vector is cut wherever a shorter one is needed, with warning C7011.**
+  `r = v`, `return v` and `v3 + v2` work now for a shorter `r`, result or operand; they were refused.
+  The warning also comes where the cut worked silently: initialisers, `+=` and function arguments.
+
+- **`rsx-cg-compiler`: assigning registers in large fragment shaders takes less work.**  The compiler keeps
+  the register lanes in use as bits and visits only those, not all 512 at every instruction.  Two large
+  shaders take 18 % and 23 % fewer host instructions to compile, small ones 1 to 2 %.  The programs are the
+  same.
+
 ### Fixed
 
 - **Windows GDB: a real iconv, so name lookups work.**  The mingw-w64 cross-build
@@ -23,11 +307,370 @@ The version stamped into builds is generated from the most recent
   Windows host triple (pinned like GMP and MPFR) and gives it to GDB with
   `--with-libiconv-prefix`; `scripts/package-windows-release.sh` checks the shipped
   `.exe` carries the libiconv symbols.  The Linux GDB is unaffected (system iconv).
+- **`libmstream`: `cellMSStreamPlay` and `cellMSStreamSetFirstRead` on a stream that is playing** work as on
+  the platform.  `Play` had no effect but a fade-in; now it starts the buffer again.  `SetFirstRead` started
+  the new buffer at its beginning with a hard cut, which could be heard as a click; now it goes on at the
+  same byte and the two sounds cross over.  **A program that wants the new buffer from its beginning calls
+  `Play` after `SetFirstRead`.**  The room for the old sounds makes a program that links the library about
+  35 KB larger.  Guide: `docs/sdk/libmstream.md`.
+- **`libmstream`: `cellMSStreamPlay` ends a pause and takes back a stop** that no period has carried out yet, as
+  on the platform.  A paused stream stayed silent, and a stream that was stopped and played again before the next
+  period ended all the same.  After a stop `Play` starts the buffer from its beginning; it went on where the
+  stream had stopped.
+- **`libmstream`: a release takes the whole `ReleaseRate`, as on the platform.**  After `cellMSCoreStop` with
+  `CELL_MS_KEYOFF` a note at half level faded out in half the time.  Now the release is a factor on the
+  envelope, which goes on under it.
+- **`libmstream`: `cellMSStreamPlay` starts the envelope from its beginning and ends a release,** also on a
+  stream that is playing.  The envelope ran on, and a note that was struck again during its release died away
+  all the same.
+- **`libmstream`: an echo in a stream that is stopped sounds one period longer, as on the platform.**  What the
+  effects of a stream made in the period of `cellMSCoreStop` was dropped, so the sound was one period short.
+- **`libmstream`: `initialOffset` of `CellMSInfo` has another meaning now, the platform's.**  It is a delay of 0
+  to 511 output samples before the sound of each `Play`; it was a start inside the buffer, in bytes.  **A program
+  that used it to start inside a buffer passes a later address and a smaller size instead.**
+- **`sprxlinker`: no file is an error, and `--help` works.**  Without a file
+  argument (and with `--lp64` alone) it printed the usage on stdout and exited
+  0, so a Makefile variable that expanded to nothing (`sprxlinker $(ELF)`)
+  looked like success and the program was not fixed up.  It now prints the
+  usage on stderr and exits 1.  `-h` and `--help` print the usage on stdout and
+  exit 0; an argument that begins with `-` and is not known is refused by name
+  (`unknown option: <arg>`, exit 1) instead of being taken as a file name.  A
+  path that begins with `./-` is still a path.
+
+- **`rsx-cg-compiler` accepts empty headers.**  An empty `#include` still
+  appears in the dependency file. A header containing only a byte order mark
+  works the same way with the matching extension enabled.
+
+- **NMake build folders.** The SPU and shader helpers that use depfiles now
+  warn once per configure if a short Windows path can hide changes to included files.
+
+- **`ps3_add_spu_image` notices a changed header.** A change in a header that an SPU source includes,
+  directly or not, builds the object and the image again; before, the old SPU program stayed in the
+  SELF until its source changed or the build folder was new. Holds for C, C++ and `.S` sources, with
+  Ninja and Makefiles.
+
+- **Windows shader include paths.** The MinGW build of `rsx-cg-compiler`
+  now finds headers under names such as `Müller` when the Windows code page
+  supports the name. Previously the compiler could fail during path conversion.
+- **Shader includes now trigger a rebuild.** `ps3_add_cg_shader_rsxcgc` uses
+  `rsx-cg-compiler --depfile` to track direct and nested includes. Older
+  compilers still build. See [Tracking includes](docs/tools/rsx-cg-compiler.md#tracking-includes)
+  for the manual dependencies needed with those versions and with cgcomp.
+  On Unix the new option refuses file names ending in a backslash or containing
+  a backslash immediately before `#` because Make and Ninja read them differently.
+
+- **Samples `hello-mstream-1` and `hello-mstream-2`: `MSTREAM_SPURS` can be changed in a build folder that
+  exists.**  The folder went on with the first `libmstream` archive, and the link failed.  An old build
+  folder is put right as well; an archive named with `MSTREAM_ARCHIVE` still wins.
+
+- **`pamftool mux --force` and `extract --force` no longer write over their own input.**  With the
+  template or a stream as the output of `mux`, or an input in the output folder that has the name of a
+  stream, the source was lost without a message.  All commands now refuse an output that is one of
+  their inputs, also when it is a hard link to it.  `extract` also checks every output path again
+  after creating the output folder, and non-regular inputs such as named pipes are skipped when
+  comparing against existing outputs.
+
+- **`vagconv` no longer writes over its own input.**  `vagconv encode a.wav a.wav` replaced the sound
+  with the VAG, also through a link and for one file of a stereo pair.  It is refused now, before
+  anything is written.  Each file takes its place when it is complete; if the second rename of a
+  stereo pair fails, the left file is already the new one.
+
+- **`rsx-cg-compiler`: wrong values in fragment loops with a write under a condition.**  In a fragment
+  program with a loop whose bound is known only at run time, a variable written under a condition
+  inside the loop could be read too early or too late: the step that takes copies out joined two
+  instructions, or moved a read, across that write.  The result was a wrong colour, with no message.
+  Affected is v0.39.0, the first release with that step; there `RSX_FP_COPIES=0` in the environment
+  of the compiler avoids it.
+
+- **Desktop tools: a click no longer scrolls the page.**  In `sfo-gui`, `vag-gui` and the others that
+  use the shared page, a click with a moving pointer could throw the page away from under it.  Pages
+  scroll with the wheel and the scroll bar.
+
+- **`rsx-cg-compiler`: structs with a value at file scope.**  `static const S g = {3, {1, 2, 3, 4}};`
+  was refused.  A static struct starts with its value, also when it is a call or another struct, and a
+  static struct may contain an array.  One that is not static is a uniform: `S g = {..};` gives each
+  member its default in the container.  A parameter of the entry function that has the name of a uniform
+  struct is read again; the members of the uniform were read in its place.
+- **`rsx-cg-compiler`: the semantic names of samplers and uniforms in the container.**  They are recorded as
+  written, also with brackets: `WORLDVIEWPROJECTION`, `TEXUNIT[2]`, `C[5]`, `C1[5]`.  Most of them were empty
+  before.  In fragment programs `C[5]` and `C` no longer name a register, a uniform the program does not use
+  records none, and a used `register(C1024)` or higher is refused.  `sampler2D tex : C[3];` in a uniform
+  struct sampled the wrong texture.
+- **`rsx-cg-compiler`: the names of shader inputs and outputs in the container.**  They are recorded in
+  capitals and with their bracket: `texcoord1` gives `TEXCOORD1`, `TEXCOORD[01]` gives `TEXCOORD[1]`.  A vertex
+  input without a semantic has an empty name, no longer `ATTR0`.  Registers and microcode are the same.
+- **`rsx-cg-compiler`: `uniform S p : C5;` and `register(c5)` on a struct.**  The register was dropped without a
+  message: the members got automatic registers, and a sampler in it used unit 0.  They count up from the given number now.
+  A member keeps its own (`float4 b : C9;`), and names like `TEXUNIT2` reach the samplers.  `TEXUNIT` on a struct with
+  numbers in it is refused.
+
+- **`rsx-cg-compiler`: one output semantic used twice through a struct is refused (C5121).**  Two members with
+  `POSITION`, or a member and an `out` parameter, compiled without a message, and one of the values was lost.
+- **`rsx-cg-compiler`: `out S a, out S b` with a struct inside `S`.**  Members without a semantic got the same
+  output in both, and one of the values was lost.
+- **`rsx-cg-compiler`: `return (int)x;` from a vertex program fills all four components.**  Only the first
+  one had the number.
+- **`rsx-cg-compiler`: lost writes to a `static` variable.**  With a parameter or a local of the same name
+  in `main`, a write two function calls deep was lost for the functions that read the variable later.
+- **`rsx-cg-compiler`: array members of a returned struct.**  `f(x).q[1]` works, and so does `f(x).q` as
+  a value to copy or as an argument.  Both were refused.
+- **`rsx-cg-compiler`: arrays of structs with values at file scope.**  `static P g[2] = {{..}, {..}};` was
+  refused, and so was every use of a static array of structs.  For a uniform one each member gets its
+  default in the container.  Arrays of such arrays are still refused.
+- **`rsx-cg-compiler`: more start values at file scope.**  In the default of a uniform struct one number
+  fills a vector member, `uniform P g = {3, 2};`.  Struct values work with `unsigned int` members, a
+  `static const` can start as a member of a static struct (`static const float m = g.k;`), as a call or from a uniform,
+  a static array of structs can start as a copy of a uniform one, and a start value that is not a plain
+  constant is converted to the declared type, `static int n = g.k;`.  All of these were refused.
+- **`rsx-cg-compiler`: constant vectors between `int` and `unsigned int`.**  `unsigned int2 k = f();`
+  kept -1 as -1 instead of 4294967295 when `f` returns constants, and the other way round.
+  Constants beyond 2^24 are rounded to float where the established compiler does it, so `1e20` for an
+  `unsigned int` gives the same number.
+- **`rsx-cg-compiler`: constants of the `short` and `char` types are cut to 16 and 8 bits.**
+  `short k = 70000;` is 4464 and `(unsigned char)300` is 44, as on the established compiler; both kept
+  the whole number.  `+ - * / %`, minus and `~` keep the type: `(unsigned char)200 + (unsigned char)100`
+  is 44, and `-(unsigned short)5` is 65531.  Two of these types meet in the wider one, or in the unsigned one
+  of the same width: `(short)-9 / (unsigned short)2` is 32763; next to an `int` each counts as an `int`,
+  also in loops and array indices.  Struct initializers accept members of these types.
+- **`rsx-cg-compiler`: struct definitions wherever a type can stand.**  `static struct V { .. } g;`,
+  `struct { .. } g;`, a struct inside a function or inside another struct, and one for a parameter or a
+  function result were refused.  A tag from a block or a struct is known only there.
+
+- **`rsx-cg-compiler`: `&=`, `|=`, `^=`, `<<=` and `>>=`.**  They were a syntax error.  They work on numbers
+  that are known when the program is compiled, like `&`, `|`, `^`, `<<` and `>>`; a number of the running
+  program is refused with C5508, as on the established compiler.  `&`, `|` and `^` take a `bool` now.
+  `-8 >> 1u` gave 2147483648; a shift has the type of its left side, so it is -4.  A count with a
+  fraction is cut: `3 << 1.9` is 6.
+
+- **`rsx-cg-compiler`: a whole number in a `float` constant.**  `(int)(float)16777217` was 16777216, and
+  after `half f = 5u;` the value `-f` was infinity.  Such a number keeps its digits now when it becomes
+  an `int` again, `-f` is -5, and minus a `float` zero is -0.0, as on the established compiler.
+
+- **`rsx-cg-compiler`: whole numbers beyond 2^24.**  `int2(16777217, 3) * 3` lost its last digits, and
+  `v.x > 16777216` could be wrong for such a number when another component of `v` was written on its own.
+  Numbers that are known when the program is compiled keep all digits now; only the result is a float.
+
+- **`rsx-cg-compiler`: two members of one name in a struct are refused.**  `struct S { float4 p; float4 p; };`
+  was accepted.  It is an error now that names the member.
+
+- **`rsx-cg-compiler`: functions that return a struct.**  `S f(S s) { s.x += 1; return s; }` was refused,
+  as were `return other(s);`, `return s.inner;`, a result passed on, `g(f(s))`, and `s = f(s);` for a
+  struct with an array.  A result that depends on a run-time `return` in a branch is still refused.
+
+- **`rsx-cg-compiler`: qualifiers in any order, and `struct S` as a type.**  `float static const k`,
+  `uniform const float k`, `typedef const float T`, `struct S f(struct S s)` and
+  `struct S { ... } a, b;` were refused.  `const float k;` and `extern float k;` at file scope are
+  parameters like `float k;`.  Refused now, as the established compiler does: a local `uniform`,
+  an `extern` variable with a value, and `static` or `extern` in a typedef.
+  A struct that contains itself is an error; it could crash the compiler.  After `float static T = 2;`
+  with a type `T`, `(T)-1` is the variable minus one, no longer a cast.
+
+- **`rsx-cg-compiler`: an unknown semantic on the entry function is refused.**  `SV_POSITION`, `SV_TARGET` or a
+  misspelt name on a parameter or the result of `main` was accepted without a message.  It is an error now,
+  `unknown semantic 'SV_POSITION' on 'pos'`, also in a struct and for a parameter that is not used.  A known
+  one in the wrong place, like `DIFFUSE` for an output, is an error as well, and so is one with a number that
+  is too large for its place, like `TEXCOORD8` for a vertex input.
+
+- **`rsx-cg-compiler`: `#line`, `# 30` and `#` alone.**  After `#line 30` without a file name an error in the
+  next line named line 30, the established compiler names 29; with a file name both say 30.  `# 30` and
+  `# 30 "file.cg"` are accepted as line markers, and `#` alone, `# !!` and `#(x)` are ignored instead of
+  refused.
+  A file name in a marker no longer changes where `#include "x.cg"` is searched: that is next to the file that
+  is read.  An include after a `#line` with a name in another folder took a file from that folder.
+
+- **`rsx-cg-compiler`: a vector filled by index.**  `float2 t; t[0] = 5; t[1] = v.y;` and
+  `t[0] = v.x; t.y = v.y;` were refused, and so was `t[0]` stored in both branches of an `if`.  They work
+  like `t.x = 5;` now.  A known whole number in a component, `int2 t; t.x = -1;`, stays known: `t.x < 1u`
+  gave true, and `q[t.x]` was refused.  Arrays of vectors filled by index are still refused.
+
+- **`rsx-cg-compiler`: local half matrices.**  `half2x2 m; m[0] = v.xy;` was refused unless the matrix
+  had a start value, and so were `if (c) m._11 = x;` and reading `m._11`.  They work like float
+  matrices now, and storing one element costs no conversion: 1 instruction instead of 5 for
+  `m._11 = v.w;` in the simplest fragment program.
+
+- **`rsx-cg-compiler`: a write to a component in an array of uniform structs was lost.**
+  `lights[1].color.x = a.x;` left the uniform's value, without a message, in vertex and fragment
+  programs; v0.39.0 has the fault too.  Whole members and elements, `lights[1].color = a;` and
+  `lights[1] = lights[0];`, were refused and work now.  The index must be known while compiling.
+  `if (c) u = a;` on a uniform that nothing used before was refused as well.
+  So was a loop with a run-time count on `float4 x = s.ambient;` from a uniform struct, or on a
+  file-scope variable.
+
+- **`rsx-cg-compiler`: `x = s.color;` from a uniform struct was refused** when `x` was declared
+  before and as wide as the member, or a vector set from a single number.  v0.39.0 refuses it too;
+  `float4 x = s.color;` always worked.  A whole number in braces, `Pair s = {a.xy, 2};`, no longer
+  costs an extra instruction in fragment programs.
+
+- **`rsx-cg-compiler`: a wrong value in fragment programs that share registers.**  Single numbers share
+  a register; when the last of them was never read, its write could overwrite another value that was
+  still needed.  A program with several conditions returned a wrong colour component without a message.
+  v0.39.0 has the fault too.  A select that nothing reads is now left out as well.
+
+- **`rsx-cg-compiler`: integer literals.**  `0xFF`, `0xFFFFFFFF` and `1u` were refused.  A literal above
+  2147483647 is an `unsigned int` now: `float f = 4294967295;` stored -1 without a message.  One above
+  4294967295 is an error instead of 0, as are `08` and `0x`.  An array size of `010` is 8; it was 10.
+- **`rsx-cg-compiler`: constants of `int` and `unsigned int` mixed.**  The result is an `unsigned int`
+  in either order, for `+ - * / %`, `?:` and overloads, and constant vectors wrap too.  Array indices
+  and sizes wrap at 32 bits in every step: `q[(2147483647 + 2) % 2 + 1]` read the wrong element.
+  Loops like `for (int i = 0; i < 3u; i++)` are expanded.
+- **`rsx-cg-compiler`: `#if` computes with 32-bit numbers.**  `#if 0xffffffff == -1` was false and
+  is true.  Anything that is not one whole expression is an error now: `#if 08`, `#if 1.0`, `#if 1 +`
+  and `#if 1 / 0` were accepted with some value, `#if 0 x10` and `#if 1++2` too.
+- **`rsx-cg-compiler`: a comment stands for a space.**  `float4/**/main(...)` was refused, and
+  `ye/**/s` was read as `yes`.  A comment over several lines in a `#define` no longer ends it.
+- **`rsx-cg-compiler`: `fixed` literals and constants.**  `1.5x` was refused.  `+ - * /`, `-` and `++`
+  of constants of type `fixed` give a `fixed`: `(fixed)1.5 + 1` was 2.5 and is 1.99902, the largest
+  one.  `fixed` with `half` is a `half`.
+- **`rsx-cg-compiler`: `int(b)` of a run-time `bool` in vertex programs** was refused.
+- **`rsx-cg-compiler`: `int(k)` of an `unsigned int`, and `unsigned int(i)` of an `int`,** are accepted
+  like the casts `(int)k` and `(unsigned int)i`.
+- **`rsx-cg-compiler`: `b++` and `b--` of a `bool` are errors,** as on the established compiler.
+- **`rsx-cg-compiler`: some fragment programs lost their whole calculation.**  When a vector was
+  copied to a wider type, changed by component and returned together with the original, as in
+  `half2 h = a.xy; h.y = 3; float2 w = h; w.x += a.z; return float4(w, h);`, the result was a register
+  that nothing wrote.  There was no message.  v0.39.0 has this fault: compile fragment programs again.
+- **PPU and SPU compiler: wrong code for some loops at `-O3`.**  A loop that read
+  a few neighbouring elements, skipped some and went on, such as
+  `a[4*i+0..3] = b[16*i+1..4]`, could take elements from the wrong place.  A loop
+  that reads what its earlier turns wrote, such as
+  `a[4*i+8..10] = b[4*i+4..6] - a[4*i+3..5]`, could read the old values.  The SPU
+  compiler had two more: one element written to a whole group (fixed for the PPU
+  in patch 0082), and stores between two loads of the same vector.  Build SPU
+  and PPU code that uses `-O3` or `-ftree-vectorize` again.
+- **`rsx-cg-compiler`: `inline` after the type of a function,** as in `float inline h(float v)` or
+  `float static inline h(float v)`, was refused.  `inline` on a variable is one error now, not several.
+- **`rsx-cg-compiler`: `clamp` of constants whose lower bound is above the upper one** gives the
+  lower bound, as it does at run time: `clamp(0.5, 1.0, 0.0)` is 1.  It was 0, and refused as the
+  initialiser of a `static const float`.
+- **`rsx-cg-compiler`: `-b` of a `bool` is an `int`.**  `bool s = -b;` stored -1 instead of 1, a
+  call with `-b` chose the `bool` overload, and `-true < k` with an `unsigned int k` was true.
+- **`rsx-cg-compiler`: a constant int vector divided by another gives whole numbers.**
+  `int4(7, -7, 5, -5) / int4(2, 2, 3, 3)` gave 3.5, -3.5, 1.67, -1.67 without a message, in vertex
+  and fragment programs.
+- **`rsx-cg-compiler`: `min` and `max` of ints are floats.**  `min(5, 7) / 2` is 2.5; it was 2 without
+  a message.  An array index like `t[min(1, 2)]` is accepted now.  Assign to an int to keep whole
+  numbers.
+- **`rsx-cg-compiler`: `reflect` of a scalar and a four-component vector gives three components.**
+  `reflect(float, float4)` used the fourth component too.  `reflect(float2, float)` and
+  `reflect(float4, half)` are refused now; two vectors of 2 or 4 components still compile.
+- **`cellGcmSetFragmentProgramParameter` and `cellGcmSetFragmentProgramParameterUnsafe` accept a
+  local offset of 0.**  A guard that treated the offset as a presence flag dropped the patch when
+  the caller passed 0, a valid RSX local-memory address; the SPU writer's `SetFragmentProgramParameter`
+  did the same.
+
+- **`rsx-cg-compiler`: a number without a suffix takes the type of the other operand.**  With a `half`
+  or `fixed` value, `h * 0.3` and `x + 1.0` were calculated as `float`; they are `half` and `fixed` now, as
+  on the established compiler.  The number is rounded to that type as well: for a `fixed x`, `x * 3` is
+  `x * 1.99902`.  Write `3.0f` or `3h` for the wider type.  Shaders with `half` values get shorter: of
+  1,662 test programs 282 changed, with 387 instructions less in total.
+
+- **`rsx-cg-compiler`: constants of type `half` are rounded in every operation.**  `1.0h + 0.0005h`
+  kept more digits than a `half` has, and `1000h * 1000h` was 1000000; it is infinite, as on the
+  established compiler.
+  An assignment to a `half` rounds a constant too: after `half y = 0.1;` the variable kept 0.1
+  exactly, now it is 0.09998.
+  A whole number that is known at compile time follows as well: with `const int k = 3` and a
+  `fixed x`, `x * k` is `x * 1.99902`, and `x * (c ? 3 : 1)` is at most `x * 2`.
+  The rounds of a loop with a `half` counter are calculated from start, bound and step as
+  there: `for (half i = 0.2; i < 1; i += 0.1)` has 9.  In a
+  fragment program copying `v.rgb` into a half register takes one instruction instead of three.
+- **`rsx-cg-compiler`: numbers in a `half` matrix are rounded to `half`.**  `half2x2(0.1, 0.2, 0.3, 0.4)`
+  and `half2x2 m = {...}` kept the digits of a `float`, 0.1 instead of 0.0999755859375.  A single number
+  now fills a `half` matrix too, `half2x2 m = 0.1;` was refused, and an array of `half` matrices can have
+  an initializer.
+- **`rsx-cg-compiler`: a number in a nested `?:` takes the type of the other operand too.**  With a
+  `fixed` `x`, `x * (a ? 3 : (b ? 4.0 : 1.0))` was calculated as `float` and gave 3 or 4; it is a `fixed`
+  now and gives 2.  Write `4.0f` for the wider type.
+- **`rsx-cg-compiler`: a constant read from a constructor is rounded.**  `half x = float2(0.1, a.y).x`
+  kept 0.1; it is 0.0999755859375 now, and a `fixed` likewise.  The component of a named vector keeps
+  its digits, as on the established compiler.
+- **`rsx-cg-compiler`: known numbers chosen for a `fixed` are limited to 2.**  `fixed y = c ? 3.0 : 5.0`
+  gave 3 or 5.  With a run-time value among them they stay as they are, and so
+  do a `float` variable that was given such a choice before and a single component of a vector.
+- **`rsx-cg-compiler`: one number beside a vector in a `?:` with a known condition is repeated.**
+  `float2 w = true ? v.x : v.xy;` lost its width: `length(w)` was wrong and `float4(w, 0, 1)` refused.
+- **`rsx-cg-compiler`: members of a file-scope `uniform` struct have their own width.**  `length`, `dot`
+  and `normalize` of a `float4` or `float2` member used three components, and `float4(s.v, 0, 1)` was refused.
+- **`rsx-cg-compiler`: array members of a `uniform` struct.**  `s.q[1]` and `s.i.q[k]` are read like a
+  plain uniform array, for a file-scope struct and a struct parameter of `main`, and `z[1].q[0]` for a
+  file-scope array of structs; they were refused.
+- **`rsx-cg-compiler`: writes to a uniform array parameter of `main`.**  `q[1] = a;` starts from the
+  uniform's elements, also for an array member of a uniform struct parameter; it was refused.  The
+  index of a write has to be known at compile time.
+- **`rsx-cg-compiler`: stores to single matrix elements.**  `m[1].y = x`, `m[1].zx = v`, `m._m01 = x`
+  and `m._12_21 = v` work, and a new matrix can be filled element by element, also in the arms of an
+  `if`; they were refused.
+
+- **`rsx-cg-compiler`: an `inout` parameter of `main` starts with its input.**  `a.xy = float2(3, 4);`
+  on an `inout float4 a : POSITION` left `z` and `w` unwritten, without a message, and `a = a * 2;`
+  was refused.  Arrays and matrices are unchanged.  Reading an `inout` without a semantic is refused.
+- **`rsx-cg-compiler`: two outputs of `main` with the same semantic are an error (C5121).**  The last
+  write won, without a message.  An `inout` with a semantic that is not both an input and an output of
+  the stage is refused too (C5109, C5102), and so are the vertex outputs `COLOR2` and `POSITION1` and up.
+- **`rsx-cg-compiler`: a `return` ends a vertex program's `main`.**  After `if (true) return a;`,
+  a return in an unrolled loop or `{ return a; }`, the code behind it still ran, and its output
+  replaced the returned one, without a message.  Fragment programs were right.
+- **`rsx-cg-compiler`: a `float` set from a whole number divides as a float.**  `float k = 5; k / 2`
+  gave 2 and gives 2.5, also for `half`, for arguments and for return values.  It affected divisions
+  where both values are known at compile time.
+- **`rsx-cg-compiler`: a call through a prototype runs the right overload.**  With two functions of
+  the same name and number of parameters, the body that came first ran, whatever its types.
+- **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In
+  `f(a.x)` with a `float2 x`, `dot(x, x)` added three components, without a message, and `return x`
+  was refused.  The same goes for a scalar default (`float2 x = 1.75`).
+- **`rsx-cg-compiler`: every part of a constructor is converted.**  `int2(2.7, a.x)` kept the fraction
+  of `a.x`, `fixed2(5, a.x)` kept 5, and `bool q[2] = {2, a.x}` kept both numbers, without a message.
+- **`rsx-cg-compiler`: `out` values are copied back left to right.**  After `h(v, v)` with two `out`
+  parameters, `v` has the last one's value; it had the first one's, without a message.  An array
+  element, as in `h(q[0], q[i])`, can be an `out` or `inout` argument too.  A helper can
+  also use `s[i] += 1` on its own array parameter.
+- **`rsx-cg-compiler`: a helper function can choose an array element, a vector component or a matrix row
+  with its parameter**, when every call gives it a constant.  An element of `float q[2] = {1, 2}` can be
+  an index too.  A loop can end at `q[i]`.  A component outside its vector, as in `v[i]` with `i` at 2
+  for a `float2`, is an error; in a loop it gave another component.
+- **`rsx-cg-compiler`: `sinh`, `cosh`, `tanh`, `ldexp`, `frexp` and `sincos`** are available in vertex
+  and fragment programs, for `float` and `half` numbers and vectors.  `modf` also takes an `int`, and
+  a `half` with a `float` for the whole part.  A component written twice, as in
+  `v.xx = a.xy`, is an error.
+- **`rsx-cg-compiler`: a constant `int` compares as unsigned next to an `unsigned int`.**  `-1 < k`
+  was true for `unsigned int k = 1` and is false now, as in C, also in loop conditions.  Casts between
+  `int` and `unsigned int` are accepted; a run-time value keeps its number.
+- **`rsx-cg-compiler`: more loops with a constant number of rounds are accepted.**  `while` and `do`
+  loops, `half` counters, steps such as `i = i + 2`, a `for` without a start or step, two counters
+  in one `for`, and conditions with `&&`, `||` and `!`, all up to 64 rounds.  Loops of these forms
+  with `break` or `continue` are still refused.
+- **`rsx-cg-compiler`: a sum of constant bools keeps its number.**  `true + true` gave 1 and gives 2
+  now, and `false - true` gives -1.  `!` of such a sum gives 0, and `||` and `any` give 0 or 1, also
+  when the sum is only known at run time.  The value of a `static const bool` is unchanged.
+- **`rsx-cg-compiler`: `+=`, `-=`, `*=` and `/=` on a `bool` store 0 or 1.**  `q += a` with a number
+  `a` stored the sum itself, so `q` used as a number gave 2.5, for example.  `q %= i` with an int
+  works too; it was refused.
+- **`rsx-cg-compiler`: a number returned from a `bool` function becomes 0 or 1.**
+  `bool g(float v){return v;}` used as a number gave `v`.
+- **`rsx-cg-compiler`: the default of a prototype's `int` or `bool` parameter is converted.**
+  `int2 f(int2 x = float2(1.75, 0));`, called as `f()` before the definition, crashed the compiler,
+  and a `bool` parameter got the raw number.
 
 ## [v0.40.0] — 2026-12-19
 
 ### Added
 
+- **`libmstream`: auxiliary sends and returns.**  `cellMSFXAuxSend*` and `cellMSFXAuxReturn*` with
+  the effects `aux_send` and `aux_return`: many sounds can share one effect on another bus.
+  Sample for this and the next two: `samples/audio/hello-mstream-bus-effects`.
+- **`libmstream`: a compressor for the channels of a bus.**  `cellMSFXMultiCompressor*` with the
+  effects `multi_compressor` (on bands) and `multi_compressor_TD` (on samples).  Each channel has
+  its own settings and follows the average or the loudest of the channels it listens to.
+- **`libmstream`: parametric equaliser, graphic equaliser and level meter.**  Three more
+  ready-made effects with their calls: `cellMSFXParaEQ*` (four filters in a row for each
+  channel, and the steep low-pass for a bass speaker), `cellMSFXEQ*` (a gain for each of the
+  512 bands) and `cellMSFXMeterInit`.
+- **`rsx-cg-compiler`: `-DNAME` / `-DNAME=VALUE`.**  A macro can be defined on the command line
+  before the source is preprocessed, the way the C compilers take it.  `-DNAME` defines the name to
+  `1`, `-DNAME=VALUE` defines it to `VALUE` (the value may be empty), and the separated form
+  `-D NAME` is accepted too.  A name that is not a valid identifier is refused with a message and
+  exit 1; giving the same name twice keeps the last value and prints a note, and a `#define` of the
+  same name written in the source wins over `-D`.  Guide: `docs/tools/rsx-cg-compiler.md`.
 - **`libmstream`: six ready-made effects.**  Distortion, soft clip, ring modulator,
   filter (12 kinds), a delay with four taps and a compressor, with their
   `cellMSFX*` calls.  They are installed under `ppu/lib/pic/multistream` as objects to link and as files to
@@ -38,10 +681,11 @@ The version stamped into builds is generated from the most recent
 - **`libmstream`: loaded effects run.**  Effects in the slots of streams and buses
   are now part of the sound, on an SPU thread and as a SPURS task, for effects that
   work on samples or on frequencies, with the channel masks of buses and echoes
-  that go on after a stream's data.  `<cell/mstream_effect.h>` is the SPU header
-  for writing one.  The larger worker starts only when the configuration asks for
-  effect pages.  Guide: `docs/sdk/libmstream.md`; sample:
-  `samples/audio/hello-mstream-effects`.
+  that go on after a stream's data.  They get 64 KB of work memory, because effects
+  made for the platform use more than the documented 40 KB.
+  `<cell/mstream_effect.h>` is the SPU header for writing one.  The larger worker
+  starts only when the configuration asks for effect pages.
+  Guide: `docs/sdk/libmstream.md`; sample: `samples/audio/hello-mstream-effects`.
 - **libmstream: the equaliser of streams, sub-buses and the master bus.**
   `cellMSCoreSetEQ`, `GetEQ`, `SetEQEnable` and `GetEQEnable`, and the ten
   `cellMSEQ*` calls that calculate a curve.  The factors of everything on the way
@@ -62,9 +706,35 @@ The version stamped into builds is generated from the most recent
   sides get the swizzled tight layout and anything else the linear padded one,
   which is what the existing files do, and `--linear` forces the linear one.
   Guide: `docs/tools/gtfconv.md`.
+- **`pamftool`: inspect, extract and rebuild PAMF (PlayStation Advanced Media
+  Format) files.**  `pamftool info` prints the header, the stream table (type,
+  channel, parameters), the presentation times, the mux rate and the entry-point
+  tables.  The measured AVC and MPEG-2 bit fields are printed with their names
+  (frameMbsOnlyFlag, videoSignalInfoFlag, frame rate code,
+  entropyCodingModeFlag, deblockingFilterFlag, minNumSlicePerPictureIdc, nfwIdc,
+  maxMeanBitrate, sarWidth/sarHeight with aspect code 255, frame crop offsets,
+  colour fields with the videoSignalInfoFlag).  `pamftool extract` writes each
+  elementary stream to its own file;
+  `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...` rebuilds a PAMF from
+  elementary streams, taking the fields that are not established from the
+  template.  An existing output file is refused unless `--force` is given.  The
+  header layout was measured from existing files; the fields whose meaning is
+  not established are printed raw, never guessed.  Guide:
+  `docs/tools/pamftool.md`.
 
 ### Changed
 
+- **`rsx-cg-compiler`: a texture read that is written twice is made once** in
+  fragment programs: same sampler, same kind of read, same coordinate value and
+  level, and the first read made on every path to the second.
+  `tex2D(s, uv).r` and `tex2D(s, uv).g` are one read.  The merged program is
+  taken when it is not longer and needs no more registers.  24 of 1767 test
+  programs change; on the PS3 the 17 different ones that were shorter take
+  15.6 percent less time in the mean (up to 52 percent) and none is slower, and
+  four that keep their length take 0 to 12 percent less.  Reads in a loop that
+  stays a loop, in the two arms of an `if`, and in a program with
+  `#pragma alphakill` stay as they are.  `-O0` and `RSX_FP_TEX_MERGE=0`
+  leave the step out; `docs/tools/rsx-cg-compiler.md` names what was measured.
 - **PPU GCC: a branch on one vector lane stays in the vector unit.**  Reading
   one lane of a vector (`vec_extract (v, i)` or `v[i]`) goes through a store to
   the stack and a load, which stalls the Cell PPU.  When optimizing, a lane that
@@ -113,9 +783,27 @@ The version stamped into builds is generated from the most recent
   shorter, by 72 instructions together; on the PS3 they take 2.1 percent less
   time in the mean and none is slower.  `docs/tools/rsx-cg-compiler.md` names
   what was measured.
+- rsx-cg-compiler: `&&`, `||` and `!` with an operand known at compile time
+  (a macro, a `static const`, a comparison of constants) are decided at
+  compile time. `false && x` and `true || x` write no instruction for the
+  condition, `true && x` and `false || x` are `x`, a branch the result rules
+  out is left out, and a `discard` it rules out is removed. A helper called
+  in the other operand still runs, as before. Shaders that switch features
+  with such conditions get shorter; of 1767 measured fragment programs 5
+  change (up to 17 instructions and 3 texture reads fewer).
 
 ### Fixed
 
+- **`rsx-cg-compiler`: a loop whose bound is arithmetic on constants, with a
+  `break` or `continue` in it.**  `for (i = 0; i < RECORDS - 3; ++i)` with
+  `#define RECORDS (4 + K)` was refused when the body had a `break` or a
+  `continue` ("unproven for-loop" in a helper, "control flow has a back-edge"
+  in the entry function); with the number written out it compiled.  A start or
+  bound may now be a sum, difference or product of whole-number constants.
+- **`rsx-cg-compiler`: a `discard` after a loop that has both a `break` and a
+  `continue`.**  It was refused ("merge block ... is not a complementary pair
+  of arms of one branch").  The program is now accepted, and the pixels it
+  discards are tested by value.
 - **ps3dk-run: the loader sets the rights of its `state` folder at every start.**
   A program that runs without the loader's rights could not read its run key and
   ended without a report.  Programs may now pass through the folder; they cannot
@@ -177,6 +865,17 @@ The version stamped into builds is generated from the most recent
   `utime`, `truncate` and `ftruncate`.  If it stood before the C library, they were
   imported from a firmware module that is not loaded when a program starts.  RPCS3
   ran such programs.  These ten now always come from the toolchain's C library.
+- **`rsx-cg-compiler` configures on a Windows host where the WSL `bash.exe` comes
+  first on `PATH`.**  CMake took that one, it could not open `scripts/version.sh`
+  under its Windows path, and configure stopped with "rc=127".  The bash of Git
+  for Windows is used now; `-D_bash_exe=<path>` still selects another one.
+- **SPU `libsync`, `libsync2` and `libsheap` leave the caller's DMA tag mask
+  alone.**  A call that moved data (`cellSyncQueuePush`, `cellSyncQueuePop`,
+  `cellSyncRwmReadBegin`, `cellSyncLFQueuePushEnd` and others) returned with its
+  own tag selected.  A program that had selected its tags once and then waited
+  again waited for the wrong transfer, and could read local store before its
+  data was there.  RPCS3 finishes transfers at once and does not show the fault.
+  Every wait now puts the caller's mask back.
 
 ## [v0.39.0] — 2026-12-17
 

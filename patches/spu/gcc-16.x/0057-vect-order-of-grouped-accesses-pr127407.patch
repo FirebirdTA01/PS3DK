@@ -1,0 +1,19 @@
+Subject: [PATCH] vect: check the order of grouped accesses also for negative distances
+
+Backport of c97c50e from the GCC 16 branch (PR tree-optimization/127407, by
+Richard Biener), committed after GCC 16.2.  a[4*i+8..10] = b[4*i+4..6] -
+a[4*i+3..5] was vectorized at -O3 with all loads before the stores they need.
+---
+diff --git a/gcc/tree-vect-data-refs.cc b/gcc/tree-vect-data-refs.cc
+--- a/gcc/tree-vect-data-refs.cc
++++ b/gcc/tree-vect-data-refs.cc
+@@ -595,6 +595,9 @@ vect_analyze_data_ref_dependence (struct data_dependence_relation *ddr,
+ 					       "between data-refs %T and %T\n",
+ 					       DR_REF (dra), DR_REF (drb));
+ 	    }
++	  if (!vect_preserves_scalar_order_p (dr_info_a, dr_info_b))
++	    return opt_result::failure_at (stmtinfo_a->stmt,
++					   "dependence in interleaving.\n");
+ 	  /* Record a negative dependence distance to later limit the
+ 	     amount of stmt copying / unrolling we can perform.
+ 	     Only need to handle read-after-write dependence.  */

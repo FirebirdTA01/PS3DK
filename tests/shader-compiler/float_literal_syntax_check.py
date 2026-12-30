@@ -95,11 +95,16 @@ float4 main(float4 a : TEXCOORD0) : COLOR {
         assert blob4 == blob4_twin, "literal swizzle differs from constructor twin"
         print("PASS: literal swizzles (0.0.xxxx) byte-equals constructor twin", flush=True)
 
-        # 5. Negative controls: hex, unsigned, malformed numbers, and attributes cleanly refuse with rc=1 and no container artifact
+        # 4b. Hexadecimal and unsigned literals are accepted by the established compiler too
+        for literal, decimal in [("0xFF", "255"), ("0x1F", "31"), ("4294967295u / 2u", "2147483647")]:
+            whole = "float4 main(float4 a : TEXCOORD0) : COLOR { return a * float(%s); }"
+            blob, _ = compile_shader(compiler, work, 'integer_literal', 'sce_fp_rsx', whole % literal)
+            twin, _ = compile_shader(compiler, work, 'integer_literal_twin', 'sce_fp_rsx', whole % decimal)
+            assert blob == twin, f"{literal} differs from {decimal}"
+        print("PASS: hexadecimal and unsigned literals byte-equal their decimal twins", flush=True)
+
+        # 5. Negative controls: malformed numbers and attributes cleanly refuse with rc=1 and no container artifact
         for bad_code, bad_name, expected_reason in [
-            ("float4 main(float4 a : TEXCOORD0) : COLOR { return a * float(0xFF); }", "refuse_hex_ff", "hex integer literal"),
-            ("float4 main(float4 a : TEXCOORD0) : COLOR { return a * float(0x1F); }", "refuse_hex_1f", "hex integer literal"),
-            ("float4 main(float4 a : TEXCOORD0) : COLOR { return a * float(4294967295u / 2u); }", "refuse_unsigned", "unsigned integer literal"),
             ("float4 main(float4 a : TEXCOORD0) : COLOR { return a * 1.xxxx; }", "refuse_int_swizzle", "integer literal with swizzle"),
             ("float4 main(float4 a : TEXCOORD0) : COLOR { return a * 1.e; }", "refuse_exp_no_digits", "exponent with no digits (C0124)"),
             ("float4 main(float4 a : TEXCOORD0) : COLOR { return a * 1..5; }", "refuse_double_dot", "multiple decimal points"),

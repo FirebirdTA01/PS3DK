@@ -148,6 +148,7 @@ separate argument: `-I dir`, not `-Idir`; `-p sce_fp_rsx`, not
 | `-p`, `--profile <name>` | `sce_vp_rsx` | Target stage. `sce_vp_rsx` compiles a vertex program, `sce_fp_rsx` a fragment program. Any other name is refused (`unknown profile`, exit 1). The default is the **vertex** profile, so always pass `-p` for fragment shaders. |
 | `-e`, `--entry <name>` | `main` | Name of the entry function. An entry that does not exist is a semantic error. |
 | `-I <dir>` | none | Add a directory to the `#include` search path. Repeatable; searched in the order given. |
+| `-DNAME` / `-DNAME=VALUE` | none | Define a macro before the source is preprocessed. `-DNAME` defines the name to `1`; `-DNAME=VALUE` defines it to `VALUE` (the value may be empty, `-DNAME=`). The separated form `-D NAME` / `-D NAME=VALUE` is also accepted. The name must be a valid identifier (a letter or underscore, then letters, digits or underscores); anything else is refused with a message, exit 1. Giving the same name more than once keeps the **last** value and prints a note on stderr. A function-like macro (`-D'F(x)=x'`) is not supported: the `(` is not a valid identifier character, so it is refused as an invalid name. A `#define` of the same name written in the source wins over `-D`, silently, the way a second `#define` in one source does. A value that does not tokenise (for example `-DUNUSED=@`) is reported at definition time and stops with exit 1 even when the macro is never used — unlike a `#define` body that does not tokenise, which is only reported when the macro is expanded. |
 | `--no-stdlib` | off | Do not prepend the embedded Cg standard-library header (the built-in declarations of the Cg intrinsics). Only useful for front-end testing; ordinary shaders need it. |
 | `--extension=<name>` | none | Enable one named language extension. Repeatable, one name per flag, exact case-sensitive spelling; there is no "all". An unknown name is refused before any file is read. `--extension` without `=<name>` is refused. See [Extensions](#extensions). |
 | `--list-extensions` | | Print the supported extension names with a one-line summary each (tab separated) and exit 0. |
@@ -156,6 +157,7 @@ separate argument: `-I dir`, not `-Idir`; `-p sce_fp_rsx`, not
 
 | Option | Default | Effect |
 |---|---|---|
+| `--depfile <path>` | none | Write a Make-style dependency rule for the output of `--emit-container` or `--emit-cgb-container`. See [Tracking includes](#tracking-includes). |
 | `--emit-container <path>` | none | Write the binary program container (`.vpo`/`.fpo`) to `<path>`. |
 | `--emit-cgb-container <path>` | none | Write the compact CGB container instead (see [Outputs](#outputs)). Mutually exclusive with `--emit-container`; giving both is an error. |
 
@@ -166,17 +168,26 @@ printed to stdout.
 
 | Option | Default | Effect |
 |---|---|---|
-| `-O0` / `--O0` | | Fragment programs are packed only when they do not fit the register budget otherwise (see [below](#which-setting-is-faster-for-my-shader)). Everything else as at `-O1`. |
+| `-O0` / `--O0` | | Fragment scalars are packed only when a program is estimated to need more than 48 registers, and five optional fragment steps are left out (named under "Current behaviour"). Everything else as at `-O1`. |
 | `-O1`, `-O2`, `-O3` (also `--O1` ... `--O3`) | `-O1` | Optimisation level, named to match the established compiler's levels. All three give the same output today. |
-| `-O4` / `--O4` | | Reserved for optimisations that are not safe to apply by default. Gives the default program today. |
+| `-O4` / `--O4` | | Reserved for searches that cost compile time, for example a wider search over instruction orders. Gives the default program today. |
 | `--simplify-all` | off | Remove every operation of a fragment program that does nothing. Can make a program faster or slower: see [Which setting is faster for my shader](#which-setting-is-faster-for-my-shader). |
 | `--fastmath` | on | Fast-math. |
 | `--nofastmath` | | Disable fast-math. Accepted for compatibility: no effect today. |
 
-**Current behaviour:** `-O1` to `-O3` and the fast-math switches are accepted
+**Current behaviour:** `-O1` to `-O4` and the fast-math switches are accepted
 and recorded, but no pass in this compiler is gated on them yet, so they all
-produce the same output today. `-O0` turns the optional scalar packing off, and
-`--simplify-all` is the only other option that changes the speed of a program. The cleanup the
+produce the same output today. `-O0` is different. It packs fragment scalars
+only when a program is estimated to need more than 48 registers, and it leaves
+out five optional steps of the fragment back end: assigning registers again over
+the finished program, the instruction order that holds fewer values at once, the
+build without copies between registers, the removal of loads of 0, and the
+merging of equal texture reads. Of the 1018 real fragment programs that every
+measured level of this compiler and of the established compiler accepts, 449
+had other instruction or register counts at `-O0`: 4.6 percent more
+instructions and 27 percent more registers in total, and no program had fewer
+registers. `--simplify-all` is the only other option that changes the speed of a
+program. The cleanup the
 compiler always does (algebraic simplification, common-subexpression
 elimination, dead-code elimination, constant folding and constant sharing,
 if-conversion, expansion of `for` loops with constant bounds) runs at every level.
@@ -249,8 +260,9 @@ took 58% of the time in 12 registers that they took in 26). So the compiler
 builds each fragment program up to four times, with and without its scalar
 temporaries packed four to a register and each in up to two instruction
 orders, and keeps the build with the fewest registers, then the fewest
-instructions. A packed build can be a few instructions longer than the
-unpacked one: a copy that is dropped when two values share a register
+instructions. Other instruction orders and the retries for merged texture
+reads and `--simplify-all` can add more builds. A packed build can be a few
+instructions longer than the unpacked one: a copy that is dropped when two values share a register
 survives when they sit in different lanes.
 
 The last step gives the values of the finished program new registers. A scalar
@@ -283,6 +295,34 @@ leaves this step out too.
 
 Full-precision arithmetic on fixed numbers is done when a fragment program is
 compiled: a sum of filter weights is one number in it.
+
+A texture read that is written twice is made once. Two reads are the same read
+when they have the same sampler, the same kind (`tex2D`, `tex2Dproj`,
+`tex2Dbias`, ...) and the same coordinate value, with the same swizzle, sign and
+`abs`, and the same level, bias or divisor; and when the first is made on every
+path that reaches the second. `tex2D(s, uv).r` and `tex2D(s, uv).g` are one
+read. A read in a loop that stays a loop in the program is left alone; if the
+compiler unrolls a loop, its reads are then ordinary reads.
+Two reads in the two arms of an `if` are left alone, and so is every read of a
+program with `#pragma alphakill`, where a read is kept even when nothing uses
+its result. The program is built with and without the merge, and the merged one is
+taken when it is not longer and needs no more registers: the first result must
+then be kept until its last use, which can cost a copy or a register. On the PS3
+the 17 different test programs that this changes took 15.6 percent less time in
+the mean (0 to 52 percent) and none was slower, with four kinds of texture; four
+more that kept their length with one read less took 0 to 12 percent less. One
+program that would have been one instruction longer for eleven reads less was
+2.4 to 3.1 percent slower, so it stays as it was. Two that would have needed one
+register more were faster; two are too few for a rule, so they stay as they were
+too. `-O0` leaves this step out. `RSX_FP_TEX_MERGE=0` leaves it out as well, and
+`RSX_FP_TEX_MERGE_REPORT=1` prints one line to stderr that says whether the
+merged program was taken; both are meant for tests that compare the two forms.
+
+**When to turn it off:** you should not need to; the pictures of all changed test
+programs are equal on the PS3 and on RPCS3. Set `RSX_FP_TEX_MERGE=0` to rule the
+step out while chasing a rendering difference, or to measure what it gains for
+your shader: build it both ways and compare the time on the console as described
+at the end of this section.
 
 The last step takes needless work out of the finished program. A copy between
 registers goes when the value can be written where it is needed, or read where
@@ -340,9 +380,19 @@ does not pack this way, or to take the optional packing out while chasing a
 rendering difference. A program that holds more values at once than there
 are registers is still packed at `-O0`, since it cannot be emitted
 otherwise. Leave `-O0` off otherwise: the unpacked build never has fewer
-registers. Cost of the default: compile time, since the back end runs up to
-four times for a fragment program (up to twice at `-O0`). Vertex programs
+registers. Cost of the default: compile time. The first comparison of packed
+and unpacked builds tries up to four builds for a fragment program (up to two
+at `-O0`); other instruction orders and retries can add more. Vertex programs
 are not affected.
+
+**When to use `-O4`:** not yet. It gives the default program today, at the
+default compile time, so it has no advantage over `-O1`. An improvement that
+keeps every value and is measured faster on the console goes into the default
+level. `-O4` is kept for searches whose price is compile time: a wider search
+over instruction orders than the default already makes, or calculating a cheap
+value again instead of holding it in a register. When the first one is
+in, this section will say what it gains and what it costs. Until then a build
+script may pass `-O4` without harm, and gains nothing by it.
 
 **How to measure it.** Build the shader both ways and compare the time on the
 console, with the textures of your game. With CMake one program can hold both
@@ -390,6 +440,8 @@ Any other argument that starts with `-` is refused as an `unknown option`
 |---|---|
 | `SOURCE_DATE_EPOCH` | When set, `__DATE__` and `__TIME__` expand from this UTC timestamp instead of the clock, for reproducible builds. Must be a non-negative base-10 integer no greater than 253402300799 (end of year 9999); anything else is an error. |
 | `RSXCG_GENERAL` | `RSXCG_GENERAL=0` used to select the removed back end; it is now refused with an explanation. Unset it. Any other value is ignored. |
+| `RSX_FP_TEX_MERGE` | `0` leaves out the merge of equal texture reads in fragment programs (see Optimisation). For comparing the two forms. |
+| `RSX_FP_TEX_MERGE_REPORT` | When set, one line on stderr says whether a fragment program with merged texture reads was taken. Output files are unchanged. |
 | `RSX_DUMP_ORDER` | Debugging aid for compiler developers: when set, the general lowering prints its instruction-ordering decisions to stderr. Output files are unchanged. |
 
 ### Exit status
@@ -413,6 +465,55 @@ The compiler itself does not look at the file extension; the profile comes
 from `-p`. The build helpers and `scripts/shader-compile-check.py` pick the
 profile from `.vcg`/`.fcg` (and the check script also from a `_v`/`_f`
 name suffix on `.cg` files).
+
+### Tracking includes
+
+```sh
+rsx-cg-compiler -p sce_fp_rsx -I "common headers" --depfile water.d \
+    --emit-container water.fpo water.fcg
+```
+
+The rule in `water.d` names `water.fpo` as the target. Its prerequisites are
+`water.fcg` and the files the preprocessor read, including nested includes
+found through `-I`. Inactive branches and names supplied by `#line` add
+nothing. The compiler escapes spaces, `#` and `$` and uses forward slashes
+on Windows. The depfile is UTF-8. On Unix, avoid a literal backslash at the
+end of a name or immediately before `#`. Make and Ninja interpret those names
+differently and the compiler refuses them with `--depfile`.
+Run the build tool from the compiler's working directory when using relative
+paths. A failed compile, including a missing include, leaves
+any previous depfile intact. Use a separate depfile for each output.
+
+`ps3_add_cg_shader_rsxcgc` checks the compiler's help at configure time.
+With a compiler that supports `--depfile`, editing an included file rebuilds
+the shaders that used it and relinks the program. Reconfigure after upgrading
+the compiler. With Makefiles and CMake before 4.0, removing a header and
+its include can cause repeated rebuilds of that shader until you run CMake
+again.
+
+Older compilers still build with just the shader source tracked. If a shader
+contains an include line, CMake warns once per configure. A line inside a
+comment or inactive branch may trigger the warning too.
+With those compilers or with `ps3_add_cg_shader` (cgcomp), **list every
+included file by hand** in the same CMake directory as the shader command.
+For example, after adding `water.fcg` with the default output name, use
+
+```cmake
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/water.fpo"
+    APPEND DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/common headers/light.cginc")
+```
+
+#### NMake build paths
+
+Use the long path to the build folder or choose Ninja. With a short Windows
+name such as `LONGNA~1`, NMake can miss changes to SPU headers and shader
+includes. `ps3_add_spu_image` and `ps3_add_cg_shader_rsxcgc` with
+`--depfile` support share one warning per configure when any part of the
+build path looks like a short name.
+
+With a non-ASCII name such as `Müller`, NMake with CMake 4.3.1 picked up
+edits to nested shader includes. It can still reassemble and relink unchanged
+programs or rebuild a shader repeatedly after an include was removed.
 
 ### Preprocessor
 
@@ -455,6 +556,15 @@ two RSX profiles:
 - Control flow: `if`/`else`, `for` (see [Loops](#loops)), `break`,
   `continue`, `return`, `discard` (fragment), ternary and comma operators.
   `while` and `do`/`while` parse but are refused by the back end.
+- `&&` and `||` evaluate both operands, as Cg defines them and as the
+  established compiler writes them: a helper called in the second operand
+  still runs (its `out` writes, texture reads and `discard`) when the first
+  operand already decides the result. Where an operand is known at compile
+  time (a macro, a `static const`, a comparison of constants), the result is
+  taken at compile time: `false && x` is false, `true && x` is `x`, and
+  likewise for `||` and `!`; no instruction is written for the condition, a
+  branch it rules out is left out, and a `discard` it rules out is removed.
+  Calls in the other operand stay.
 - The Cg standard library through the embedded header: arithmetic,
   trigonometric and exponential functions, `lerp`, `saturate`, `clamp`,
   `dot`, `cross`, `normalize`, `reflect`, `refract`, `faceforward`, `mul`,
@@ -482,7 +592,10 @@ Only `for` loops compile, in one of two ways:
 
 - **Static expansion.** A `for` whose trip count can be proven from literal
   bounds (including negative literals) is fully unrolled, up to 64
-  iterations. Past 64 the compile fails with `static loop expansion exceeds
+  iterations. A start or bound may also be a sum, difference or product of
+  whole-number constants, as a macro gives it (`i < RECORDS - 3` with
+  `#define RECORDS (4 + K)`); a division or a floating-point expression is
+  not read this way. Past 64 the compile fails with `static loop expansion exceeds
   64 iterations; hardware-loop lowering required`.
   In a fragment program a large loop of this kind is kept as a hardware
   `LOOP` with the fixed trip count instead: one whose trip count times its
@@ -501,7 +614,7 @@ Only `for` loops compile, in one of two ways:
   may close the body; a `break` anywhere else, a nested loop that is not
   statically expanded, reading a variable in the body before it has a value,
   reading an iteration-local variable after the loop, an `if` arm with
-  `discard`/`return`, and writes to `out` parameters or file-scope variables
+  `discard`/`return`, and writes to `out` parameters or array elements
   inside the loop are refused by name.
 
 A `for` inside a helper function must be statically expandable; otherwise the
@@ -670,6 +783,11 @@ it needs `cgcomp`'s layout (see [cgcomp compatibility](#cgcomp-compatibility)).
 A smaller runtime-facing container, starting with the magic `CGB\0`, that
 carries the same microcode with a compact parameter list (register indices
 and their float4 values, sampler units). PSGL's `cgCreateProgram` accepts it.
+Only parameters the program reads are listed. Arrays and structs are trees:
+`a[1].y` is the entry `a`, its child `1` and that one's child `y`. In a vertex
+program an array that is read completely and has ascending registers or units
+is one entry with the first of them. `cellCgbMapLookup` takes the full name
+(`a[1].y`); an element of an array that is one entry is not found by itself.
 Known defect: a program created from a compact CGB **fragment** container
 currently draws nothing; use the regular container for production.
 
@@ -1103,6 +1221,9 @@ microcode offset from a header field `cgcomp` does not have), and
 project to `rsx-cg-compiler` therefore means moving its shader loading to
 `cellGcmCg*` at the same time.
 
+`ps3_add_cg_shader` tracks only the shader source on every generator.
+[List included files by hand](#tracking-includes) when using `cgcomp`.
+
 **`cgcomp` without NVIDIA's Cg runtime.** The bundled `cgcomp` uses NVIDIA's
 Cg runtime when it can load it. When it cannot (the SDK does not ship it,
 so this is the usual case on Windows), `cgcomp` compiles the shader with
@@ -1156,14 +1277,14 @@ Other messages: `cannot open <file>`, `Cannot find include file: <name>`,
 writing`, `write failed`.
 
 The back end **refuses** rather than guessing: a shape it cannot lower
-correctly is an error with a reason (for example `vertex sampler arrays are
-not lowered; refusing`, `unsupported output semantic`, `vp-varying-matrix-input`),
+correctly is an error with a reason (for example `vertex sampler array
+requires an in-range constant index; refusing`, `unsupported output semantic`, `vp-varying-matrix-input`),
 never silently wrong microcode. A refusal that names the source position comes
 from the front end; one that does not comes from the back end.
 
 ## Known limits
 
-- **`-O1` to `-O4` and the fast-math switches have no effect yet** (see [Optimisation](#optimisation)).
+- **`-O1` to `-O4` all give the same program, and the fast-math switches have no effect yet** (see [Optimisation](#optimisation)). Only `-O0` differs.
   The fast/nofast pairs in the differential rig exist to catch the day they
   do.
 - **Loops:** `while` and `do`/`while` are refused; `for` is expanded (up to 64
@@ -1179,7 +1300,8 @@ from the front end; one that does not comes from the back end.
   compiler does; splitting the work or reducing live values helps.
 - **Vertex texture fetch:** four texture units; a fifth used sampler (C6012)
   or a used sampler bound to `TEXUNIT4` or above (C5102) is refused.
-- **Vertex programs:** sampler arrays and varying matrix inputs are refused;
+- **Sampler arrays** need `sampler2D` elements and a constant index.
+- **Vertex programs:** varying matrix inputs are refused;
   integer/bool-to-float conversion of runtime values is refused.
 - **Compact CGB fragment containers** load in PSGL but currently draw nothing.
 - **No PSL1GHT `cgcomp` layout output.**
@@ -1222,7 +1344,8 @@ from the front end; one that does not comes from the back end.
   (`rsx_cg::atLeast(opts.opt, rsx_cg::OptLevel::O2) && opts.fastmath`). A
   pass that changes behaviour gets its own `CompileOptions` field. An
   improvement that is measured faster on the console and keeps every value
-  goes into the default level; `-O4` is for what is not safe by default.
+  goes into the default level; `-O4` is for searches that keep every value
+  too but cost compile time.
 - Extensions are registered in `src/extensions.{h,cpp}`. Each is off by
   default, has exactly one table row, and must reduce to a construct the
   unflagged compiler already accepts; its disabled-mode diagnostic names the

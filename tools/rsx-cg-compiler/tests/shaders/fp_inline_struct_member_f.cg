@@ -1,0 +1,5 @@
+struct S { inline float x; };
+void main(float4 c : TEXCOORD0, out float4 o : COLOR)
+{
+    o = c;
+}

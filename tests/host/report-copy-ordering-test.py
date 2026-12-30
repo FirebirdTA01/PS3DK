@@ -26,6 +26,8 @@ assert src.index('snapshot(immediate,')<src.index('await_final(final,ref)')
 assert 'reports[i] =' not in src and '*source =' not in src and 'reset_slots(' not in src
 assert '../../hello-ppu-gcm-report-ring/source/state_tour_setup.h' in src
 assert 'ord_packet(' in src and 'ord_evidence(' in src and 'ord_result(' in src
+assert src.count("if (init_shaders() < 0)") == 1, "init_shaders check missing or wrong"
+assert src.count("if (init_geometry() < 0)") == 1, "init_geometry check missing or wrong"
 assert '0x1400' not in src and 'cellGcmAddressToOffset' not in src
 import importlib.util
 spec=importlib.util.spec_from_file_location('ring_gate',ROOT/'tests/host/report-ring-probe-test.py')

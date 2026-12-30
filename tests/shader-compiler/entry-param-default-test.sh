@@ -263,11 +263,8 @@ shape_case "float3 u = {1,2}"            "float4(u,1)*uv.x"   refuse s7
 shape_case "float4 u = {1,2,3,4,5}"      "u*uv.x"             refuse s8
 shape_case "float4 u = float2(1)"        "u*uv.x"             refuse s9
 shape_case "float4 u = float2(1,2,3,4)"  "u*uv.x"             refuse s10
-# An ARRAY default: the established compiler ACCEPTS it and records a block per element;
-# we refuse by name until array-default-records measures the element rules.  The row is
-# here so the interim refusal cannot quietly become accept-and-drop - the
-# failure mode this whole slice kept producing.  When that card lands, this
-# expectation flips to accept WITH the per-element blocks checked.
-shape_case "float4 a[2] = { float4(1,2,3,4), float4(5,6,7,8) }"            "a[0]*uv.x + a[1]*uv.y"                             refuse s11
+# An ARRAY default has a block per element; entry-array-default-test.sh checks
+# the blocks and the values.
+shape_case "float4 a[2] = { float4(1,2,3,4), float4(5,6,7,8) }"            "a[0]*uv.x + a[1]*uv.y"                             accept s11
 
-echo "PASS: entry-param-default: four spellings in table and ucode; vertex ""entry defaults and matrix entry rows correct on both surfaces; ten measured ""shapes agree with the established compiler; non-uniform entry default refused ""(permanent); helper default equals its explicit twin; entry swap gives ""different classes from one source"
+echo "PASS: entry-param-default: four spellings in table and ucode; vertex ""entry defaults and matrix entry rows correct on both surfaces; eleven measured ""shapes agree with the established compiler; non-uniform entry default refused ""(permanent); helper default equals its explicit twin; entry swap gives ""different classes from one source"

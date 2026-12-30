@@ -71,6 +71,7 @@ enum class TokenType
 	OP_PLUS, OP_MINUS, OP_MULTIPLY, OP_DIVIDE, OP_MODULO,
 	OP_ASSIGN, OP_PLUS_ASSIGN, OP_MINUS_ASSIGN,
 	OP_MULTIPLY_ASSIGN, OP_DIVIDE_ASSIGN, OP_MODULO_ASSIGN,
+	OP_AND_ASSIGN, OP_OR_ASSIGN, OP_XOR_ASSIGN, OP_SHIFT_LEFT_ASSIGN, OP_SHIFT_RIGHT_ASSIGN,
 	OP_EQUAL, OP_NOT_EQUAL,
 	OP_LESS, OP_LESS_EQUAL, OP_GREATER, OP_GREATER_EQUAL,
 	OP_LOGICAL_AND, OP_LOGICAL_OR, OP_LOGICAL_NOT,
@@ -104,6 +105,7 @@ struct Token
 	int line;
 	int column;
 	std::string filename; // For tracking includes
+	bool afterNumber = false; // letters directly after a number, as the L of 1L
 };
 
 class LexerError : public std::runtime_error
@@ -153,9 +155,8 @@ private:
 	size_t currentPos;
 	int line;
 	int column;
-	std::unordered_map<std::string, TokenType> keywords;
 
-	void initKeywords();
+	static std::unordered_map<std::string, TokenType> makeKeywords();
 	void applyLineDirective(const std::string& directive);
 	bool isAtEnd() const;
 	char peek(size_t offset = 0) const;

@@ -1,0 +1,19 @@
+[package]
+name = "project-file"
+description = "Project files of the media tools: the inputs, the settings and the output of one build"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+same-file = "1.0"
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+
+# The number of a file on its disk; same-file uses it for the same purpose.
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"

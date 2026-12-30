@@ -82,6 +82,7 @@ struct IRTypeInfo
     int matrixCols = 0;
     IRType elementType = IRType::Float32;  // For vectors/matrices
     int arraySize = 0;              // 0 for non-array, >0 for fixed-size arrays
+    std::vector<int> innerSizes;    // of a flattened array of arrays (TypeNode::innerSizes)
 
     bool isScalar() const { return vectorSize == 1 && matrixRows == 0 && arraySize == 0; }
     bool isVector() const { return vectorSize > 1 && matrixRows == 0; }
@@ -386,6 +387,9 @@ public:
     // Additional data for specific instructions
     int swizzleMask = 0;            // For VecShuffle: encoded swizzle pattern
     int componentIndex = 0;          // For VecExtract/VecInsert
+    // For the VecConstruct that `v[componentIndex] = x` builds: v before it.
+    IRValueID elementStoreBase = InvalidIRValue;
+    bool storedByIndex = false;  // VecInsert of t[0] = x;, not of t.x = x;
 
     // LoadUniform of an ARRAY uniform: how the element was chosen.  Explicit
     // so a lowering can never mistake element 0 for the bare array, nor a
@@ -416,10 +420,14 @@ public:
     // value's id (the promotion emits nothing), and normalize(f) is a
     // full-precision normalize while normalize(h) is a half one.
     bool halfArgument = false;
+    // Typed fixed-point texture fetches (x1..x4tex*): emit NVFX_FP_PRECISION_FX12.
+    bool texFixedResult = false;
     std::string targetName;          // For branch targets, function calls
     int semanticIndex = 0;           // For shader I/O operations
     std::string semanticName;        // For shader I/O operations (digit-stripped)
     std::string rawSemanticName;     // For shader I/O operations (source spelling, e.g. "POSITION0")
+    std::string bracketText;          // For sampler/uniform I/O: bracket content; empty if no bracket
+    bool unnamed = false;            // no semantic written: the container records no name
     bool inferredSemantic = false;   // an input member bound by the implicit-TEXCOORD rule: no semantic string
     SourceLocation loc;              // Source expression/statement for diagnostics.
     // Struct-flattened entry params:
@@ -480,6 +488,7 @@ struct IRInputMember
     IRTypeInfo type;
     std::string semanticName;
     std::string rawSemanticName;  // empty if absent
+    std::string bracketText;      // bracket content (e.g. "5" from C[5]); empty if no bracket
     int semanticIndex = 0;
     bool inferredSemantic = false;
     bool uniform = false;  // a uniform or sampler member: its own IRParameter carries the record
@@ -495,8 +504,13 @@ struct IRParameter
     StorageQualifier storage = StorageQualifier::None;
     std::string semanticName;
     std::string rawSemanticName;  // original source spelling (e.g. "TEXCOORD0"); empty if absent
+    std::string bracketText;      // for samplers/uniforms: bracket content (e.g. "5" from C[5]); empty if no bracket
     int semanticIndex = 0;
     bool inferredSemantic = false;  // semantic was assigned by the unbound-input default pass
+    bool unnamed = false;           // no semantic written: the container records no name
+    // An input array without a semantic: the slot of each element, -1 for an
+    // element that has none because nothing reads it.  Set by the binding pass.
+    std::vector<int> elementSlots;
     // Preserve entry-parameter register(sN) bindings for sampler lowering.
     char explicitRegisterBank = 0;
     int explicitRegisterIndex = 0;
@@ -617,6 +631,7 @@ struct IRGlobal
     bool declaredStatic = false;   // `static` was written: a true constant, not a defaulted uniform
     std::string semanticName;
     std::string rawSemanticName;  // Preserve :C009 for reflection, as parameters do.
+    std::string bracketText;      // for samplers/uniforms: bracket content (e.g. "5" from C[5]); empty if no bracket
     int semanticIndex = 0;
 
     // For uniforms: buffer index and offset
@@ -705,56 +720,5 @@ namespace IRUtils
     // Get number of operands for an operation
     int getOperandCount(IROp op);
 
-    // Round float to 16-bit half precision (ties round toward +infinity to match Cg hardware target semantics;
-    // NV40 half supports normal exponent range up to 2^16, overflowing to infinity at 2^17 / exp >= 32)
-    inline float roundToHalf(float f)
-    {
-        if (std::isnan(f) || std::isinf(f)) return f;
-
-        uint32_t u;
-        std::memcpy(&u, &f, sizeof(u));
-        uint32_t sign = u & 0x80000000u;
-        int32_t exp = static_cast<int32_t>((u >> 23) & 0xFFu) - 127 + 15;
-        uint32_t mant = u & 0x7FFFFFu;
-
-        uint32_t u_out;
-        if (exp >= 32)
-        {
-            u_out = sign | 0x7F800000u;
-        }
-        else if (exp <= 0)
-        {
-            u_out = 0;
-        }
-        else
-        {
-            uint32_t rem = mant & 0x1FFFu;
-            // Round ties toward +infinity:
-            // For positive (sign == 0), tie rounds to larger magnitude (roundUp = true).
-            // For negative (sign != 0), tie rounds toward zero / +infinity (roundUp = false).
-            bool roundUp = (rem > 0x1000u) || (rem == 0x1000u && sign == 0);
-            if (roundUp)
-            {
-                mant += 0x2000u - rem;
-                if (mant & 0x800000u)
-                {
-                    mant = 0;
-                    exp++;
-                }
-            }
-            if (exp >= 32)
-            {
-                u_out = sign | 0x7F800000u;
-            }
-            else
-            {
-                uint32_t h_mant = (mant >> 13) & 0x3FFu;
-                u_out = sign | ((static_cast<uint32_t>(exp) + 127 - 15) << 23) | (h_mant << 13);
-            }
-        }
-
-        float res;
-        std::memcpy(&res, &u_out, sizeof(res));
-        return res;
-    }
+    inline float roundToHalf(float f) { return halfValue(f); }
 }

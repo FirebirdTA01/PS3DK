@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "ms_adpcm.h"
 #include "ms_fx_plan.h"
 #include "ms_mix.h"
 
@@ -14,11 +15,16 @@ static int checks, failures;
 
 /* ---- the effects ---- */
 
-enum { PASS_F, PASS_T, GAIN_F, GAIN_T, ONE_F, ONE_T, EFFECTS };
+enum { PASS_F, PASS_T, GAIN_F, GAIN_T, ONE_F, ONE_T, STEADY_F, STEADY_T, EFFECTS };
 typedef struct { float gain; int from, when, single, keep; int pad[27]; int inits, calls; int state[8]; float in[16]; int call; } params;   /* the log starts at byte 128 */
 _Static_assert(offsetof(params, inits) == 128 && sizeof(params) <= 248, "the log is in the half that is written back");
 
-static void init(char *p, void *work, ms_fx_info *i) { (void)work; CHECK(i->call == 0); ((params *)(void *)p)->inits++; }
+/* Every effect here writes over all of its work memory, as one made for the platform may: nothing the
+ * renderer still needs can lie there.  As floats the bytes are NaN, so a block that was not saved is heard. */
+_Static_assert(MS_FX_WORK_BYTES >= 49408, "a platform reverb's use of the work memory (measured)");
+static void use(void *work) { CHECK(!((uintptr_t)work & 127)); memset(work, 0xFF, MS_FX_WORK_BYTES); }
+
+static void init(char *p, void *work, ms_fx_info *i) { use(work); CHECK(i->call == 0); ((params *)(void *)p)->inits++; }
 static void note(params *p, const float *in, const ms_fx_info *i)
 {
 	if (i->call <= 0 && p->calls == p->when) memcpy(p->in, in + p->from, sizeof p->in);
@@ -28,22 +34,29 @@ static void note(params *p, const float *in, const ms_fx_info *i)
 }
 static int pass(float *in, float *out, char *q, void *work, ms_fx_info *i)
 {
-	(void)work; note((params *)(void *)q, in, i); memcpy(out, in, 1024 * sizeof(float)); return ((params *)(void *)q)->keep;
+	use(work); note((params *)(void *)q, in, i); memcpy(out, in, 1024 * sizeof(float)); return ((params *)(void *)q)->keep;
 }
 static int scale(float *in, float *out, char *q, void *work, ms_fx_info *i)
 {
-	params *p = (params *)(void *)q; (void)work; note(p, in, i);
+	params *p = (params *)(void *)q; use(work); note(p, in, i);
 	for (int k = 0; k < 1024; k++) out[k] = in[k] * p->gain;
 	return p->keep;
 }
 static int one(float *in, float *out, char *q, void *work, ms_fx_info *i)
 {
-	params *p = (params *)(void *)q; (void)work; note(p, in, i);
+	params *p = (params *)(void *)q; use(work); note(p, in, i);
 	memset(out, 0, 1024 * sizeof(float)); out[p->single] = 1.0f; return 0;
+}
+/* What it makes does not depend on what it is given now, like an effect that waits. */
+static int steady(float *in, float *out, char *q, void *work, ms_fx_info *i)
+{
+	params *p = (params *)(void *)q; use(work); note(p, in, i);
+	for (int k = 0; k < 1024; k++) out[k] = p->gain;
+	return 0;
 }
 void ms_fx_setup(int page, uint32_t entry, ms_fx_plug *plug)
 {
-	static int (*const f[3])(float *, float *, char *, void *, ms_fx_info *) = { pass, scale, one };
+	static int (*const f[4])(float *, float *, char *, void *, ms_fx_info *) = { pass, scale, one, steady };
 	CHECK(page == 0 && entry < EFFECTS);
 	plug->init = init; plug->apply = f[entry / 2]; plug->domain = (int)(entry & 1u);
 }
@@ -63,6 +76,7 @@ static uint8_t staging[MS_STAGE_BYTES] __attribute__((aligned(128)));
 static float out[512 * 8], plain[512 * 8];
 static int refuse, batches, room, fresh;   /* fresh: the next batch is the first of a new worker */
 
+void spoil_store(void);
 static int render_fx(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
 {
 	(void)ctx; (void)staged; batches++;
@@ -73,6 +87,7 @@ static int render_fx(void *ctx, uint32_t count, uint32_t staged, int batch, int 
 	const ms_fx_chain *const c = (const ms_fx_chain *)(uintptr_t)j->chains_ea;
 	for (uint32_t i = 0; i < j->stream_chains; i++) CHECK(c[i].first_out + c[i].wet_outs <= MS_FX_MAX_OUTS - MS_MAX_FX_PATHS);   /* the rest is for the buses */
 	const float *o = 0;
+	spoil_store();
 	sys.fx_alive = ms_fx_render(ms_fx_current(), voices, count, (uint64_t)(uintptr_t)staging, &o, batch, final);
 	CHECK(!o == !final); if (o) memcpy(out, o, sizeof out);
 	return 0;
@@ -177,8 +192,98 @@ static void compare(const char *what, int effects, int equalisers, float toleran
 static float block[1536];   /* what a first block gives: two periods of channel 0 */
 static void two(void) { for (int t = 0; t < 2; t++) { period(); for (int i = 0; i < 512; i++) block[t * 512 + i] = out[8 * i]; } }
 
+/* ---- VAG streams: the same scene with the sound as VAG blocks and as 16-bit PCM is the same, bit by bit ---- */
+
+enum { STREAMS = 20, GROUPS = 240 };
+static uint8_t vag[STREAMS][GROUPS * 32], pcm[STREAMS][GROUPS * 28 * 4];
+static float heard_pcm[7][512 * 8];
+static void vag_sound(int s, int channels, int groups)
+{
+	static struct { ms_adpcm r; uint8_t data[GROUPS * 32 + GROUPS * 28 * 4 + 16]; } one_record __attribute__((aligned(16)));
+	uint8_t *const blocks = one_record.data;
+	for (int i = 0; i < groups * channels * 16; i++) vag[s][i] = (uint8_t)(rnd() * 256.0f);
+	for (int i = 0; i < groups * channels; i++) { vag[s][16 * i] = (uint8_t)(pick(5) << 4 | (3 + pick(5))); }
+	memset(&one_record.r, 0, sizeof one_record.r); memcpy(blocks, vag[s], (size_t)(groups * channels * 16));
+	for (int i = 0; i < groups * channels; i++) blocks[16 * i + 1] = 28;
+	one_record.r.groups = one_record.r.keep = (uint32_t)groups; one_record.r.channels = (uint32_t)channels;
+	ms_adpcm_decode(&one_record.r);
+	memcpy(pcm[s], blocks + groups * channels * 16 + 2 * channels, (size_t)(groups * channels * 56));
+}
+static ms_stream *vag_stream(int as_vag, int s, int channels, uint32_t groups, int pitch)
+{
+	ms_stream *x = stream(1, 0);
+	x->buf[0] = as_vag ? vag[s] : pcm[s]; x->size[0] = groups * (uint32_t)channels * (as_vag ? 16u : 56u);
+	x->channels = channels; x->pitch = pitch; x->input_type = as_vag ? MS_IN_ADPCM : MS_IN_PCM16_BE; x->dry[0][0] = 0.0f;
+	return x;
+}
+static void vag_scene(int as_vag, int time, int bus_effect, int equalisers)
+{
+	static const int pitches[5] = { 48000, 96000, 22050, 44100, 31000 };
+	system_of(STREAMS, 1, 1); sys.time_buses = time ? 2 : 0;
+	for (int c = 0; c < 8; c++) sys.bus_vol[1][1][c][c] = 0.5f;
+	if (equalisers) { sys.bus_eq_bands[1] = bands[1]; sys.bus_eq_dry[1] = sys.bus_eq_wet[1] = 1; }
+	for (int s = 0; s < STREAMS; s++) {
+		const int ch = 1 + (s & 1);
+		ms_stream *x = vag_stream(as_vag, s, ch, s == 7 ? 40 : GROUPS, pitches[s % 5]);
+		for (int c = 0; c < ch; c++) { x->dry[c][s % 8] = 0.1f; x->wet[c][(s + 3) % 8] = 0.2f; x->wet_in_gains[c] = 0.7f; }
+		if (equalisers && s % 3 == 0) { x->eq_bands = bands[0]; x->eq_dry = x->eq_wet = 1; }
+		if (s % 2 == 1) put(ms_stream_slots(&sys, s), 0, time ? GAIN_T : GAIN_F)->gain = 0.5f;
+		if (s == 5) { memset(x->dry, 0, sizeof x->dry); memset(x->wet, 0, sizeof x->wet); }   /* silent, its effect runs */
+		if (s == 7) { x->flags = MS_STREAM_AUTOCLOSE; ((params *)(void *)ms_stream_slots(&sys, s)->param)->keep = 1; }
+	}
+	if (bus_effect) put(ms_bus_slots(&sys, 1), 2, time ? GAIN_T : GAIN_F)->gain = 0.5f;
+}
+static int same_log(const params *a, const params *b) { return a->calls == b->calls && !memcmp(a->state, b->state, sizeof a->state) && !memcmp(a->in, b->in, sizeof a->in); }
+static void vag_streams(void)
+{
+	seed = 77; for (int k = 0; k < 4; k++) for (int i = 0; i < 512; i++) bands[k][i] = 0.2f + rnd();
+	for (int s = 0; s < STREAMS; s++) vag_sound(s, 1 + (s & 1), GROUPS);
+	for (int c = 0; c < 8; c++) {
+		params log[2][2]; int same = 1, loud = 0;
+		for (int as_vag = 0; as_vag < 2; as_vag++) {
+			vag_scene(as_vag, c & 1, c >> 1 & 1, c >> 2);
+			for (int t = 0; t < 7; t++) {
+				if (t == 3 || t == 5) for (int s = 2; s < 5; s += 2) sys.streams[s].bypass_dry = sys.streams[s].bypass_wet = t == 3;   /* only decoded, beside others */
+				period(); CHECK(batches > 1);
+				if (!as_vag) memcpy(heard_pcm[t], out, sizeof out);
+				else {
+					/* a silent PCM stream takes no voice, a silent VAG stream does: the batches end at other streams then,
+					 * and the last bit of a sum depends on the order */
+					float most = 0.0f; for (int i = 0; i < 512 * 8; i++) most = fmaxf(most, fabsf(out[i] - heard_pcm[t][i]));
+					if (most > (t >= 3 && t <= 5 ? 1e-6f : 0.0f)) { printf("VAG scene %d: period %d differs by %g\n", c, t, (double)most); same = 0; }
+				}
+				for (int i = 0; i < 512 * 8; i++) if (fabsf(out[i]) > 0.001f) loud = 1;
+			}
+			log[as_vag][0] = *(params *)(void *)ms_stream_slots(&sys, 5)->param; log[as_vag][1] = *(params *)(void *)ms_stream_slots(&sys, 7)->param;
+		}
+		CHECK(same && loud);
+		CHECK(log[0][0].calls == 7 && same_log(&log[0][0], &log[1][0]));
+		CHECK(log[0][1].state[6] >> 16 > 0 && same_log(&log[0][1], &log[1][1]));   /* the data ended, the effect goes on */
+	}
+	/* the largest record: twice the rate, two channels, and a buffer that gives two blocks for 30 samples */
+	for (int k = 0; k < 2; k++) vag[0][16 * k] = 4;
+	vag[0][32] = 4; vag[0][34] = 0x35; vag[0][35] = 0x77;
+	{
+		static struct { ms_adpcm r; uint8_t data[64 + 58 * 4 + 16]; } r __attribute__((aligned(16)));
+		memset(&r, 0, sizeof r); memcpy(r.data, vag[0], 35); r.data[1] = 28; r.data[33] = 2; r.r.groups = r.r.keep = 2; r.r.channels = 2;
+		ms_adpcm_decode(&r.r); memcpy(pcm[0], r.data + 64 + 4, 30 * 4);
+	}
+	int same = 1, loud = 0;
+	for (int as_vag = 0; as_vag < 2; as_vag++) {
+		system_of(2, 1, 1); ms_stream *x = vag_stream(as_vag, 0, 2, 1, 96000);
+		x->buf[1] = x->buf[0]; x->size[0] = x->size[1] = as_vag ? 35 : 120;
+		x->dry[0][0] = x->dry[1][1] = 1.0f; x->eq_bands = bands[0]; x->eq_dry = 1; put(ms_stream_slots(&sys, 0), 0, PASS_F);
+		for (int t = 0; t < 4; t++) {
+			period(); if (!as_vag) memcpy(heard_pcm[t], out, sizeof out); else if (memcmp(heard_pcm[t], out, sizeof out)) same = 0;
+			for (int i = 0; i < 512 * 8; i++) if (fabsf(out[i]) > 0.001f) loud = 1;
+		}
+	}
+	CHECK(same && loud);
+}
+
 int main(void)
 {
+	vag_streams();
 	/* smooth sound: what effects on frequencies lose at 24 kHz is not in it */
 	for (size_t i = 0; i < sizeof in / 2; i++) samples((int)i, (float)(0.25 * sin((double)i * 0.011) + 0.2 * sin((double)i * 0.0037 + 1.0)));
 	compare("no effects, no equalisers", 0, 0, 1e-6f);
@@ -257,6 +362,19 @@ int main(void)
 	ms_stream_play(&sys, 0); period(); CHECK(p->calls == 1); x->wet[0][0] = 0; period(); CHECK(p->calls == 2); x->route_wet[0] = 0; period(); CHECK(p->calls == 3);
 	x->bypass_wet = 1; period(); CHECK(p->calls == 4); x->paused = x->fade_out = 1; period(); period(); CHECK(p->calls == 4); x->paused = 0; x->fade_in = 1; period(); CHECK(p->calls == 5);
 	p->when = 5; x->stop_pending = 1; period(); CHECK(p->calls == 6 && p->in[0] == 0.0f); period(); CHECK(p->calls == 6);   /* measured: silence in the last period */
+	/* measured: after STOP they get silence once more, and what they make is heard like in every period: one that hands its input on fades
+	 * out in that period, one that waits sounds in full and fades out in the next.  The callback and OFF come in the period of the STOP. */
+	for (int waits = 0; waits < 2; waits++) {
+		fill(-1); system_of(1, 1, 1); sys.time_buses = 2; x = stream(1, 1); p = put(ms_stream_slots(&sys, 0), 0, waits ? STEADY_T : PASS_T); p->gain = 0.5f; two(); NEAR(out[0], 0.5, 1e-5);
+		event_count = 0; p->when = 2; x->stop_pending = 1; period(); ms_events_deliver(&sys);
+		CHECK(event_count == 1 && events[0] == MS_CB_FINISHSTREAM && x->status == MS_ST_OFF && p->calls == 3 && p->in[0] == 0.0f);
+		static const int at[4] = { 0, 127, 256, 511 }; static const float falls[4] = { 0.96f, 0.8273f, 0.5f, 0.04f };
+		for (int i = 0; i < 4; i++) NEAR(out[at[i] * 8], waits ? 0.5 : 0.5 * (double)falls[i], 1e-4);
+		period(); for (int i = 0; i < 4; i++) NEAR(out[at[i] * 8], waits ? 0.5 * (double)falls[i] : 0.0, 1e-4);
+		period(); NEAR(out[0], 0.0, 1e-6); CHECK(p->calls == 3);
+	}
+	/* one that is muted by its bank stays silent then as well */
+	system_of(1, 1, 1); sys.time_buses = 2; x = stream(1, 1); p = put(ms_stream_slots(&sys, 0), 0, STEADY_T); x->prio_bank = 1; x->prio_level = 1; sys.bank_limit[1] = 0; two(); CHECK(x->status & MS_ST_PRIO_MUTE); NEAR(out[0], 0.0, 1e-6); x->stop_pending = 1; period(); NEAR(out[511 * 8], 0.0, 1e-6);
 	system_of(1, 1, 1); p = put(ms_bus_slots(&sys, 1), 0, PASS_F); memset(sys.bus_vol, 0, sizeof sys.bus_vol); period(); CHECK(p->inits == 1 && p->calls == 8);
 	sys.paused = 1; period(); CHECK(p->calls == 8);
 
@@ -270,6 +388,9 @@ int main(void)
 		CHECK(event_count == 1 && p->state[3] == 2 << 16 && p->state[4] == 3 << 16); p->keep = 0; period(); ms_events_deliver(&sys);
 		CHECK(event_count == 2 && events[1] == MS_CB_CLOSESTREAM && x->status == MS_ST_CLOSED && p->calls == 6);
 	}
+	/* a VAG stream goes on 8 samples inside a block of a new buffer that is over: that is the block with the last of the data */
+	system_of(1, 1, 1); x = stream(0, 1); x->flags = MS_STREAM_AUTOCLOSE; x->input_type = MS_IN_ADPCM; x->size[0] = 4096; ms_adpcm_reset(x); p = put(ms_stream_slots(&sys, 0), 0, PASS_F); p->keep = 1; period();
+	CHECK(x->offset == 288 && x->adpcm_at == 8 && p->state[0] == 0); x->size[0] = 16; x->offset = 16; period(); CHECK(p->state[1] == 1 << 16);   /* as SetFirstRead leaves it */
 	/* its slot is emptied while the effect still goes on: the stream closes */
 	/* measured: a stop while its effects go on after the data closes it, once */
 	system_of(1, 1, 1); x = stream(0, 1); x->flags = MS_STREAM_AUTOCLOSE; x->size[0] = 1024; p = put(ms_stream_slots(&sys, 0), 0, PASS_F); p->keep = 1; period(); period(); ms_events_deliver(&sys);

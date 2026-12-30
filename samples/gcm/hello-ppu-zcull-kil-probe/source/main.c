@@ -75,6 +75,16 @@ static void *local_align(uint32_t align, uint32_t size)
 	return p;
 }
 
+/* Check the result of cellGcmAddressToOffset; print the error and return -1 on failure. */
+static int check_addr_to_offset(int ret, const char *what)
+{
+	if (ret != 0) {
+		printf("  cellGcmAddressToOffset(%s) failed: %d\n", what, ret);
+		return -1;
+	}
+	return 0;
+}
+
 static volatile int g_quit_requested = 0;
 static void on_sysutil(uint64_t status, uint64_t param, void *userdata)
 {
@@ -125,7 +135,7 @@ static CGprogram g_fp_heavy_kil;
 static uint32_t  g_fp_heavy_kil_offset;
 static CGparameter g_param_kil_cutoff;
 
-static void load_fp(CGprogram prog, uint32_t *offset_out)
+static int load_fp(CGprogram prog, uint32_t *offset_out)
 {
 	void *ucode_blob = NULL;
 	uint32_t ucode_size = 0;
@@ -134,7 +144,8 @@ static void load_fp(CGprogram prog, uint32_t *offset_out)
 	uint32_t copy_size = (ucode_size + 63u) & ~63u;
 	void *dst = local_align(64, copy_size ? copy_size : 64);
 	memcpy(dst, ucode_blob, ucode_size);
-	cellGcmAddressToOffset(dst, offset_out);
+	if (check_addr_to_offset(cellGcmAddressToOffset(dst, offset_out), "fp_ucode") < 0) return -1;
+	return 0;
 }
 
 static int init_rsx(void *host_addr)
@@ -156,7 +167,7 @@ static int init_rsx(void *host_addr)
 	return 1;
 }
 
-static void init_shaders(void)
+static int init_shaders(void)
 {
 	uint32_t vpsize = 0;
 	g_vp = (CGprogram)vp_quad_vpo;
@@ -167,18 +178,19 @@ static void init_shaders(void)
 	g_position_attr = pos ? (int)cellGcmCgGetParameterResource(g_vp, pos) - CG_ATTR0 : 0;
 
 	g_fp_flat = (CGprogram)fp_flat_fpo;
-	load_fp(g_fp_flat, &g_fp_flat_offset);
+	if (load_fp(g_fp_flat, &g_fp_flat_offset) < 0) return -1;
 	g_param_flat_color = cellGcmCgGetNamedParameter(g_fp_flat, "in_color");
 
 	g_fp_heavy_nokil = (CGprogram)fp_heavy_nokil_fpo;
-	load_fp(g_fp_heavy_nokil, &g_fp_heavy_nokil_offset);
+	if (load_fp(g_fp_heavy_nokil, &g_fp_heavy_nokil_offset) < 0) return -1;
 
 	g_fp_heavy_kil = (CGprogram)fp_heavy_kil_fpo;
-	load_fp(g_fp_heavy_kil, &g_fp_heavy_kil_offset);
+	if (load_fp(g_fp_heavy_kil, &g_fp_heavy_kil_offset) < 0) return -1;
 	g_param_kil_cutoff = cellGcmCgGetNamedParameter(g_fp_heavy_kil, "cutoff");
+	return 0;
 }
 
-static void init_geometry(void)
+static int init_geometry(void)
 {
 	/* Near quad: NDC z = -0.5f -> window depth zw = 0.25f */
 	g_vb_near = (vertex_t *)local_align(64, 4 * sizeof(vertex_t));
@@ -186,7 +198,7 @@ static void init_geometry(void)
 	g_vb_near[1].pos[0] =  1.0f; g_vb_near[1].pos[1] = -1.0f; g_vb_near[1].pos[2] = -0.5f; g_vb_near[1].pos[3] = 1.0f;
 	g_vb_near[2].pos[0] =  1.0f; g_vb_near[2].pos[1] =  1.0f; g_vb_near[2].pos[2] = -0.5f; g_vb_near[2].pos[3] = 1.0f;
 	g_vb_near[3].pos[0] = -1.0f; g_vb_near[3].pos[1] =  1.0f; g_vb_near[3].pos[2] = -0.5f; g_vb_near[3].pos[3] = 1.0f;
-	cellGcmAddressToOffset(g_vb_near, &g_vb_near_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(g_vb_near, &g_vb_near_offset), "g_vb_near") < 0) return -1;
 
 	/* Far quad: NDC z = 0.5f -> window depth zw = 0.75f */
 	g_vb_far = (vertex_t *)local_align(64, 4 * sizeof(vertex_t));
@@ -194,7 +206,8 @@ static void init_geometry(void)
 	g_vb_far[1].pos[0] =  1.0f; g_vb_far[1].pos[1] = -1.0f; g_vb_far[1].pos[2] =  0.5f; g_vb_far[1].pos[3] = 1.0f;
 	g_vb_far[2].pos[0] =  1.0f; g_vb_far[2].pos[1] =  1.0f; g_vb_far[2].pos[2] =  0.5f; g_vb_far[2].pos[3] = 1.0f;
 	g_vb_far[3].pos[0] = -1.0f; g_vb_far[3].pos[1] =  1.0f; g_vb_far[3].pos[2] =  0.5f; g_vb_far[3].pos[3] = 1.0f;
-	cellGcmAddressToOffset(g_vb_far, &g_vb_far_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(g_vb_far, &g_vb_far_offset), "g_vb_far") < 0) return -1;
+	return 0;
 }
 
 static void bind_surface(CellGcmContextData *ctx)
@@ -573,8 +586,14 @@ int main(int argc, const char **argv)
 		return 1;
 	}
 
-	init_shaders();
-	init_geometry();
+	if (init_shaders() < 0) {
+		printf("  init_shaders failed\n");
+		return 1;
+	}
+	if (init_geometry() < 0) {
+		printf("  init_geometry failed\n");
+		return 1;
+	}
 
 	CellGcmContextData *ctx = CELL_GCM_CURRENT;
 	if (!ctx) {

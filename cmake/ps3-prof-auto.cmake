@@ -276,6 +276,12 @@ PS3DK_PROF_DEFINE_AUTOMATIC_RSX_FRAME_OPTIONS(PS3DK_PROF_RSX_FRAME_OPTIONS_INIT3
     target_link_options("${target}" PRIVATE "-Wl,--require-defined,ps3dk_prof_automatic_rsx_frame_options")
 endfunction()
 
+# ps3_target_prof_auto(target ROOT <prefix>): ROOT names the SDK prefix that
+# holds the automatic observation providers for this target; it is required.
+# The cache variable PS3_PROF_AUTO_ROOT (default $PS3DK) names the same prefix
+# for the include path of every translation unit; the two are independent —
+# set PS3_PROF_AUTO_ROOT when the providers live somewhere else, and pass the
+# same prefix as ROOT here.
 function(ps3_target_prof_auto target)
     cmake_parse_arguments(AUTO "" "ROOT" "" ${ARGN})
     if(AUTO_UNPARSED_ARGUMENTS OR NOT AUTO_ROOT OR NOT TARGET "${target}")

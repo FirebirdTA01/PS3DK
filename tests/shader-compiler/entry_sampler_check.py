@@ -85,7 +85,7 @@ for kind, intrinsic, coordinate in (
         REFUSALS.append(("unsupported_" + kind + "_" + label, "vp",
                          "float4 main(float4 p:POSITION," + qualifier + "sampler" +
                          kind + " s):POSITION{return " + intrinsic + "(s," + coordinate + ");}",
-                         "use of undeclared identifier '" + intrinsic + "'"))
+                         "bias or LOD from a sampler" + kind + " is not supported"))
 
 
 def require(condition, message):
@@ -176,6 +176,8 @@ def run_checks(compiler, work):
             rc, blob, log = compile_one(compiler, work, name, stage, text)
             require(rc == 1 and not blob and diagnostic in log,
                     "expected named refusal, got rc=%d bytes=%d: %s" % (rc, len(blob), log.strip()[-600:]))
+            if name == "inout_sampler":
+                require("implicit-output-binding" not in log, "a second refusal: " + log.strip()[-600:])
         except (OSError, ValueError, subprocess.TimeoutExpired) as error:
             failures.append(name + ": " + str(error))
     for failure in failures:

@@ -139,11 +139,13 @@ CASES = [{'name': 'initializer-control',
   'source': 'struct Typed{fixed2 a;fixed2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Typed s;s=Typed(fixed2(3,-3),fixed2(p.xy));return float4(s.a,s.b);}'},
  {'name': 'kind-bool',
-  'refusal': True,
+  'refusal': False,
+  'twin': 'float4 main(float4 p:TEXCOORD0,float4 q:TEXCOORD1):POSITION{bool2 b=bool2(p.xy);return float4(1,1,b);}',
   'source': 'struct Typed{bool2 a;bool2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Typed s;s=Typed(bool2(3,-3),bool2(p.xy));return float4(s.a,s.b);}'},
  {'name': 'kind-short',
-  'refusal': True,
+  'refusal': False,
+  'twin': 'float4 main(float4 p:TEXCOORD0,float4 q:TEXCOORD1):POSITION{int2 b=int2(p.xy);return float4(3,-3,b);}',
   'source': 'struct Typed{short2 a;short2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Typed s;s=Typed(short2(3,-3),short2(p.xy));return float4(s.a,s.b);}'},
  {'name': 'fixed-output-boundary',
@@ -153,13 +155,16 @@ CASES = [{'name': 'initializer-control',
   'source': 'struct Typed{fixed2 a:TEXCOORD2;fixed2 b:TEXCOORD3;};void main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1,out float4 pos:POSITION,out Typed '
             'o){o=Typed(fixed2(3,-3),fixed2(p.xy));pos=float4(o.a,o.b);}'},
- {'name': 'array-field-boundary',
-  'refusal': True,
+ {'name': 'array-field',
+  'refusal': False,
+  'twin': 'float4 main(float4 p:TEXCOORD0,float4 q:TEXCOORD1):POSITION{return float4(p.xy,q.xy);}',
   'source': 'struct ArrayPair{float a[2];float2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{float v[2]={p.x,p.y};ArrayPair s;s=ArrayPair(v,q.xy);return '
             'float4(s.a[0],s.a[1],s.b);}'},
- {'name': 'indexed-destination-boundary',
-  'refusal': True,
+ {'name': 'indexed-destination',
+  'refusal': False,
+  'twin': 'struct Pair{float2 a;float2 b;};float4 main(float4 p:TEXCOORD0,float4 '
+          'q:TEXCOORD1):POSITION{return float4(p.xy,q.zw);}',
   'source': 'struct Pair{float2 a;float2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Pair a[2];a[0]=Pair(p.xy,q.zw);return float4(a[0].a,a[0].b);}'},
  {'name': 'assignment-value-boundary',
@@ -170,8 +175,10 @@ CASES = [{'name': 'initializer-control',
   'refusal': True,
   'source': 'struct Pair{float2 a;float2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Pair a;Pair b;a=(b=Pair(p.xy,q.zw));return float4(a.a,b.b);}'},
- {'name': 'helper-inout-boundary',
-  'refusal': True,
+ {'name': 'helper-inout',
+  'refusal': False,
+  'twin': 'struct Pair{float2 a;float2 b;};float4 main(float4 p:TEXCOORD0,float4 '
+          'q:TEXCOORD1):POSITION{return float4(p.xy,q.zw);}',
   'source': 'struct Pair{float2 a;float2 b;};void fill(inout Pair s,float4 p,float4 '
             'q){s=Pair(p.xy,q.zw);}float4 main(float4 p:TEXCOORD0,float4 q:TEXCOORD1):POSITION{Pair '
             's=Pair(q.xy,p.zw);fill(s,p,q);return float4(s.a,s.b);}'}]
@@ -183,6 +190,7 @@ def require(condition, message):
 
 
 def expected(name, inputs):
+    if name=='array-field': return {0:inputs[0][:2]+inputs[1][:2]}
     p,q,ia,ib=inputs
     normal=p[:2]+q[2:]
     values={
@@ -200,7 +208,9 @@ def expected(name, inputs):
         'kind-fixed':[1.9990234375,-2.0]+p[:2],
         # half is a 32-bit float in a vertex program.
         'kind-half':[3.0,-3.0]+p[:2],
+        'kind-bool':[1.0,1.0]+[float(x!=0) for x in p[:2]],
         'kind-int':[3.0,-3.0]+[float(int(x)) for x in p[:2]],
+        'kind-short':[3.0,-3.0]+[float(int(x)) for x in p[:2]],
         'fixed-output-boundary':[1.9990234375,-2.0]+p[:2],
     }
     position=values.get(name,normal)

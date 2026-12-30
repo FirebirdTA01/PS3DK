@@ -46,6 +46,7 @@
 #include "nv40/nv40_emit.h"
 #include "array_uniforms.h"
 #include "implicit_attribute.h"
+#include "compact_parameter_tree.h"
 #include "fp_sampler_bindings.h"
 #include "uniform_bindings.h"
 
@@ -266,7 +267,10 @@ uint32_t vpInputResource(const std::string& semUpper, int semIndex)
 {
     // One table with the implicit-attribute pass (implicit_attribute.h).
     const int attr = rsx_cg::vpInputAttrIndex(semUpper, semIndex);
-    return attr < 0 ? 0u : kCgAttr0 + static_cast<uint32_t>(attr);
+    if (attr >= 0) return kCgAttr0 + static_cast<uint32_t>(attr);
+    const bool indexed = semUpper == "COLOR" || semUpper == "COL" || semUpper == "TEXCOORD" ||
+                         semUpper == "TEX" || semUpper == "ATTR";
+    return indexed ? kCgNoAttribute : 0u;   // past the last slot (measured)
 }
 
 // CG_TEXCOORD0..7 — VP output binding code emitted when the source
@@ -454,7 +458,7 @@ VpContainerResult emitVertexContainerImpl(
     const rsx_cg::FpSamplerLayout samplerLayout = vpSamplers
         ? rsx_cg::buildVpSamplerLayout(module, *entry)
         : rsx_cg::FpSamplerLayout{};
-    const auto samplerRecord = [&](const auto& decl, uint32_t paramno) {
+    const auto appendSampler = [&](const auto& decl, uint32_t paramno) {
         ParamDesc d;
         d.name      = decl.name;
         d.semantic  = rsx_cg::samplerRecordSemantic(decl);
@@ -469,14 +473,29 @@ VpContainerResult emitVertexContainerImpl(
         d.isReferenced = samplerLayout.used.count(decl.valueId) ? 1u : 0u;
         d.isShared  = rsx_cg::samplerRecordShared(decl, d.isReferenced != 0);
         d.isSampler = true;
-        return d;
+        if (!decl.type.isArray())
+        {
+            params.push_back(d);
+            return;
+        }
+        // One record per element, each with its own unit (measured).
+        for (int k = 0; k < decl.type.arraySize; ++k)
+        {
+            const int elementUnit = samplerLayout.arrayUnit(decl.valueId, static_cast<unsigned>(k));
+            d.name = rsx_cg::arrayElementName(decl.name, k, decl.type);
+            d.res  = elementUnit < 0 ? kCgUnassignedRes : kCgTexUnit0 + static_cast<uint32_t>(elementUnit);
+            d.isReferenced = samplerLayout.arrayElementUsed(decl.valueId, static_cast<unsigned>(k)) ? 1u : 0u;
+            d.isShared = rsx_cg::samplerRecordShared(decl, d.isReferenced != 0);
+            params.push_back(d);
+        }
     };
-    const auto appendArrayElements = [&](const std::string& name,
+    const auto appendArrayElements = [&](IRValueID valueId,
+                                         const std::string& name,
                                          const IRTypeInfo& type,
                                          uint32_t paramno,
                                          uint32_t isShared,
                                          const rsx_cg::ExplicitUniformBinding* binding) {
-        const auto useIt = arrayUses.find(name);
+        const auto useIt = arrayUses.find(valueId);
         const int count = type.arraySize;
         const auto use = useIt != arrayUses.end() ? useIt->second : rsx_cg::ArrayUniformUse{};
         const std::vector<int> regs = binding ? binding->registers : type.isMatrix()
@@ -487,7 +506,7 @@ VpContainerResult emitVertexContainerImpl(
             const int reg = regs[static_cast<size_t>(k)];
             const bool referenced = reg >= 0;
             ParamDesc e;
-            e.name      = rsx_cg::arrayElementName(name, k);
+            e.name      = rsx_cg::arrayElementName(name, k, type);
             e.semantic  = binding ? binding->semantic : "";
             e.type      = type.isMatrix()
                 ? cgMatrixType(type.matrixRows, type.matrixCols) : cgTypeForIRType(type);
@@ -535,24 +554,31 @@ VpContainerResult emitVertexContainerImpl(
                               semUpper == "DIFFUSE" || semUpper == "SPECULAR";
         for (int k = 0; k < p.type.arraySize; ++k)
         {
-            const std::string name = rsx_cg::arrayElementName(p.name, k);
+            const std::string name = rsx_cg::arrayElementName(p.name, k, p.type);
             bool loaded = false;
             for (const auto& blockPtr : entry->blocks)
             {
                 if (!blockPtr) continue;
                 for (const auto& instPtr : blockPtr->instructions)
                     if (instPtr && instPtr->op == IROp::LoadAttribute &&
-                        instPtr->structParamName.empty() && instPtr->fieldName == name)
+                        instPtr->structParamName.empty() &&
+                        instPtr->fieldName == rsx_cg::arrayElementName(p.name, k))
                         loaded = true;
             }
             ParamDesc e;
             e.name      = name;
-            e.semantic  = p.rawSemanticName.empty() ? p.semanticName : p.rawSemanticName;
+            e.semantic  = p.unnamed ? std::string{} : rsx_cg::writtenSemantic(p);
             e.type      = cgTypeForIRType(elementType);
             e.var       = kCgVarying;
             e.direction = kCgIn;
             e.paramno   = paramno;
             e.res       = vpInputResource(semUpper, p.semanticIndex + (repeated ? 0 : k));
+            if (p.inferredSemantic)
+            {
+                const int slot = k < static_cast<int>(p.elementSlots.size()) ? p.elementSlots[k] : -1;
+                e.semantic.clear();
+                e.res = slot < 0 ? kCgNoAttribute : vpInputResource(semUpper, slot);
+            }
             e.isReferenced = loaded ? 1u : 0u;
             params.push_back(e);
         }
@@ -662,7 +688,7 @@ VpContainerResult emitVertexContainerImpl(
                     ParamDesc d;
                     d.name      = (!in.structParamName.empty() ? in.structParamName + "." : std::string{})
                                 + in.fieldName;
-                    d.semantic  = in.rawSemanticName.empty() ? in.semanticName : in.rawSemanticName;
+                    d.semantic  = in.unnamed ? std::string{} : rsx_cg::writtenSemantic(in);
                     d.type      = cgTypeForIRType(in.resultType);
                     d.var       = kCgVarying;
                     d.direction = kCgIn;
@@ -718,7 +744,7 @@ VpContainerResult emitVertexContainerImpl(
                 ParamDesc d;
                 d.name      = name;
                 d.semantic  = m.inferredSemantic ? std::string{}
-                            : m.rawSemanticName.empty() ? m.semanticName : m.rawSemanticName;
+                            : rsx_cg::writtenSemantic(m);
                 d.type      = cgTypeForIRType(m.type);
                 d.var       = kCgVarying;
                 d.direction = kCgIn;
@@ -758,13 +784,13 @@ VpContainerResult emitVertexContainerImpl(
             if (vpSamplers && p.storage == StorageQualifier::Uniform &&
                 isSamplerIRType(p.type.baseType))
             {
-                params.push_back(samplerRecord(p, irParamOrdinal(entry->parameters[i], i)));
+                appendSampler(p, irParamOrdinal(entry->parameters[i], i));
                 continue;
             }
 
             ParamDesc d;
             d.name      = p.name;
-            d.semantic  = p.rawSemanticName.empty() ? p.semanticName : p.rawSemanticName;
+            d.semantic  = p.unnamed ? std::string{} : rsx_cg::writtenSemantic(p);
             d.type      = cgTypeForIRType(p.type);
             d.paramno   = irParamOrdinal(entry->parameters[i], i);
 
@@ -804,7 +830,7 @@ VpContainerResult emitVertexContainerImpl(
                 }
                 if (p.type.isArray())
                 {
-                    appendArrayElements(p.name, p.type,
+                    appendArrayElements(p.valueId, p.name, p.type,
                                         static_cast<uint32_t>(i), 0u, binding);
                     continue;
                 }
@@ -839,7 +865,7 @@ VpContainerResult emitVertexContainerImpl(
                 // An input the program never reads is declared unreferenced
                 // (measured: an unused `float2 t1 : TEXCOORD1` parameter is
                 // isReferenced 0).  It is read through its value id.
-                if (p.storage == StorageQualifier::In || p.storage == StorageQualifier::None)
+                if (p.storage != StorageQualifier::Out)
                     if (!p.type.isArray() && !vpRead.count(p.valueId)) d.isReferenced = 0;
             }
             params.push_back(d);
@@ -879,7 +905,7 @@ VpContainerResult emitVertexContainerImpl(
             if (isStructUniformParent(g)) continue;
             if (vpSamplers && isSamplerIRType(g.type.baseType))
             {
-                params.push_back(samplerRecord(g, kInvalidIndex));
+                appendSampler(g, kInvalidIndex);
                 continue;
             }
             const auto* binding = explicitBindings.find(g.valueId);
@@ -897,7 +923,7 @@ VpContainerResult emitVertexContainerImpl(
 
             if (g.type.isArray() && (binding || !hasExplicit))
             {
-                appendArrayElements(g.name, g.type, kInvalidIndex, 1u, binding);
+                appendArrayElements(g.valueId, g.name, g.type, kInvalidIndex, 1u, binding);
                 continue;
             }
 
@@ -994,7 +1020,7 @@ VpContainerResult emitVertexContainerImpl(
                     if (in.fieldName.empty()) continue;  // non-struct out; not in scope here
                     ParamDesc d;
                     d.name      = entry->name + "." + in.fieldName;   // the established compiler convention
-                    d.semantic  = in.inferredSemantic ? std::string{} : in.rawSemanticName.empty() ? in.semanticName : in.rawSemanticName;
+                    d.semantic  = in.inferredSemantic ? std::string{} : rsx_cg::writtenSemantic(in);
                     // The IR builder stashes the source-level field
                     // type on StoreOutput so narrowed struct outputs
                     // (`float2 texcoord : TEX0`) size their parameter
@@ -1025,7 +1051,7 @@ VpContainerResult emitVertexContainerImpl(
         if (vpSamplers && p.storage == StorageQualifier::Uniform &&
             isSamplerIRType(p.type.baseType))
         {
-            params.push_back(samplerRecord(p, irParamOrdinal(entry->parameters[i], i)));
+            appendSampler(p, irParamOrdinal(entry->parameters[i], i));
             continue;
         }
         if (isVaryingArrayInput(p))
@@ -1035,7 +1061,7 @@ VpContainerResult emitVertexContainerImpl(
         }
         ParamDesc d;
         d.name      = p.name;
-        d.semantic  = p.rawSemanticName.empty() ? p.semanticName : p.rawSemanticName;
+        d.semantic  = p.unnamed ? std::string{} : rsx_cg::writtenSemantic(p);
         d.type      = cgTypeForIRType(p.type);
         d.paramno   = irParamOrdinal(entry->parameters[i], i);
 
@@ -1077,7 +1103,7 @@ VpContainerResult emitVertexContainerImpl(
             }
             else if (p.type.isArray())
             {
-                appendArrayElements(p.name, p.type,
+                appendArrayElements(p.valueId, p.name, p.type,
                                     static_cast<uint32_t>(i), 0u, binding);
                 continue;
             }
@@ -1114,7 +1140,7 @@ VpContainerResult emitVertexContainerImpl(
             // An input the program never reads is declared unreferenced
             // (measured: an unused `float2 t1 : TEXCOORD1` parameter is
             // isReferenced 0).  It is read through its value id.
-            if (p.storage == StorageQualifier::In || p.storage == StorageQualifier::None)
+            if (p.storage != StorageQualifier::Out)
                 if (!p.type.isArray() && !vpRead.count(p.valueId)) d.isReferenced = 0;
         }
         params.push_back(d);
@@ -1150,7 +1176,7 @@ VpContainerResult emitVertexContainerImpl(
         if (isStructUniformParent(g)) continue;
         if (vpSamplers && isSamplerIRType(g.type.baseType))
         {
-            params.push_back(samplerRecord(g, kInvalidIndex));
+            appendSampler(g, kInvalidIndex);
             continue;
         }
         const auto* binding = explicitBindings.find(g.valueId);
@@ -1164,7 +1190,7 @@ VpContainerResult emitVertexContainerImpl(
 
         if (g.type.isArray() && (binding || !hasExplicit))
         {
-            appendArrayElements(g.name, g.type, kInvalidIndex, 0u, binding);
+            appendArrayElements(g.valueId, g.name, g.type, kInvalidIndex, 0u, binding);
             continue;
         }
 
@@ -1281,7 +1307,7 @@ VpContainerResult emitVertexContainerImpl(
             if (in.fieldName.empty()) continue;
             ParamDesc d;
             d.name      = entry->name + "." + in.fieldName;
-            d.semantic  = in.inferredSemantic ? std::string{} : in.rawSemanticName.empty() ? in.semanticName : in.rawSemanticName;
+            d.semantic  = in.inferredSemantic ? std::string{} : rsx_cg::writtenSemantic(in);
             // The IR builder stashes the source-level field type on
             // the StoreOutput's resultType so we can size the param
             // entry to match the source (`float2 texCoord` -> float2).
@@ -1349,8 +1375,7 @@ VpContainerResult emitVertexContainerImpl(
                 if (declared.name != path) continue;
                 ParamDesc d;
                 d.name      = name;
-                d.semantic  = declared.rawSemanticName.empty() ? declared.semanticName
-                                                               : declared.rawSemanticName;
+                d.semantic  = rsx_cg::writtenSemantic(declared);
                 d.type      = cgTypeForIRType(declared.type);
                 d.var       = kCgVarying;
                 d.direction = kCgOut;
@@ -1395,7 +1420,7 @@ VpContainerResult emitVertexContainerImpl(
                 [&](const ParamDesc& p) { return p.name == name; })) continue;
         ParamDesc d;
         d.name = name;
-        d.semantic = output.rawSemanticName.empty() ? output.semanticName : output.rawSemanticName;
+        d.semantic = rsx_cg::writtenSemantic(output);
         d.type = cgTypeForIRType(output.type);
         d.var = kCgVarying;
         d.direction = kCgOut;
@@ -1425,7 +1450,7 @@ VpContainerResult emitVertexContainerImpl(
             if (present) continue;
             ParamDesc d;
             d.name = entry->name;
-            d.semantic = in.rawSemanticName.empty() ? in.semanticName : in.rawSemanticName;
+            d.semantic = rsx_cg::writtenSemantic(in);
             d.type = cgTypeForIRType(entry->returnType);
             d.var = kCgVarying;
             d.direction = kCgOut;
@@ -1461,20 +1486,38 @@ VpContainerResult emitVertexContainerImpl(
     if (attrs.resolvedExplicitBindings) {
         // Names may be shadowed by entry parameters. The parameter number
         // distinguishes those records from the file-scope declaration.
-        std::map<std::pair<std::string, uint32_t>, std::pair<std::string, int>> recordBindings;
+        struct RecordBinding { std::string semantic; int reg; bool shared; bool nameOnly; };
+        std::map<std::pair<std::string, uint32_t>, RecordBinding> recordBindings;
         const auto addRecords = [&](const auto& uniform, uint32_t paramno) {
             const auto* binding = explicitBindings.find(uniform.valueId);
-            if (!binding) return;
+            const bool shared = rsx_cg::samplerRecordSharedName(uniform);
+            if (!binding) {
+                // No C register: the allocator's register stays, only the written name is recorded.
+                if (uniform.storage != StorageQualifier::Uniform || isSamplerIRType(uniform.type.baseType)) return;
+                const std::string written = rsx_cg::samplerRecordSemantic(uniform);
+                if (written.empty()) return;
+                const int count = uniform.type.isArray() ? uniform.type.arraySize : 1;
+                for (int element = 0; element < count; ++element) {
+                    const std::string name = uniform.type.isArray()
+                        ? rsx_cg::arrayElementName(uniform.name, element, uniform.type)
+                        : uniform.name;
+                    recordBindings[{name, paramno}] = {written, -1, shared, true};
+                    if (uniform.type.isMatrix())
+                        for (int row = 0; row < uniform.type.matrixRows; ++row)
+                            recordBindings[{name + "[" + std::to_string(row) + "]", paramno}] = {written, -1, shared, true};
+                }
+                return;
+            }
             for (size_t element = 0; element < binding->registers.size(); ++element) {
                 const int base = binding->registers[element];
                 const std::string name = uniform.type.isArray()
-                    ? rsx_cg::arrayElementName(uniform.name, static_cast<int>(element))
+                    ? rsx_cg::arrayElementName(uniform.name, static_cast<int>(element), uniform.type)
                     : uniform.name;
-                recordBindings[{name, paramno}] = {binding->semantic, base};
+                recordBindings[{name, paramno}] = {binding->semantic, base, shared, false};
                 if (uniform.type.isMatrix())
                     for (int row = 0; row < uniform.type.matrixRows; ++row)
                         recordBindings[{name + "[" + std::to_string(row) + "]", paramno}] =
-                            {binding->semantic, base >= 0 ? base + row : -1};
+                            {binding->semantic, base >= 0 ? base + row : -1, shared, false};
             }
         };
         for (size_t i = 0; i < entry->parameters.size(); ++i)
@@ -1488,11 +1531,17 @@ VpContainerResult emitVertexContainerImpl(
             param.isShared = 0;
             const auto it = recordBindings.find({param.name, param.paramno});
             if (it == recordBindings.end()) continue;
-            const int reg = it->second.second;
-            param.semantic = it->second.first;
+            if (it->second.nameOnly) {
+                param.semantic = it->second.semantic;
+                param.isShared = param.isReferenced && it->second.shared ? 1u : 0u;
+                continue;
+            }
+            const int reg = it->second.reg;
+            param.semantic = it->second.semantic;
             param.resIndex = reg >= 0 ? static_cast<uint32_t>(reg) : kInvalidIndex;
             param.res = reg >= 0 ? kCgConst : kCgUnassignedRes;
-            param.isReferenced = param.isShared = reg >= 0 ? 1u : 0u;
+            param.isReferenced = reg >= 0 ? 1u : 0u;
+            param.isShared = reg >= 0 && it->second.shared ? 1u : 0u;
         }
     }
 
@@ -1501,21 +1550,24 @@ VpContainerResult emitVertexContainerImpl(
     // runtime uploads these when it binds the program, so an unpatched
     // `uniform float4 L[2] = {...}` read zeros without them.
     // Ordinary scalar/matrix records already carry A2/A3's slices.
-    for (const auto& global : module.globals) {
-        if (!global.type.isArray() || global.storage != StorageQualifier::Uniform) continue;
+    const auto addArrayDefaults = [&params](const auto& global, uint32_t paramno) {
+        if (!global.type.isArray() || global.storage != StorageQualifier::Uniform) return;
         const size_t cols = static_cast<size_t>(global.type.isMatrix()
             ? global.type.matrixCols : global.type.componentCount());
         const int rows = global.type.isMatrix() ? global.type.matrixRows : 1;
         for (int element = 0; element < global.type.arraySize; ++element)
             for (int row = 0; row < rows; ++row) {
-                std::string name = rsx_cg::arrayElementName(global.name, element);
+                std::string name = rsx_cg::arrayElementName(global.name, element, global.type);
                 if (global.type.isMatrix()) name += "[" + std::to_string(row) + "]";
                 for (auto& param : params)
-                    if (param.name == name && param.paramno == kInvalidIndex)
+                    if (param.name == name && param.paramno == paramno)
                         param.defaultValue = uniformDefaultSlice(global,
                             (static_cast<size_t>(element) * rows + row) * cols, cols);
             }
-    }
+    };
+    for (size_t i = 0; i < entry->parameters.size(); ++i)
+        addArrayDefaults(entry->parameters[i], irParamOrdinal(entry->parameters[i], i));
+    for (const auto& global : module.globals) addArrayDefaults(global, kInvalidIndex);
 
     // An out struct parameter's member records sit at the parameter's place
     // in source order, before later parameters and the file-scope uniforms
@@ -1573,60 +1625,34 @@ VpContainerResult emitVertexContainerImpl(
         // Compact CGB mode is the runtime-facing `the established compiler -mcgb` container.
         // LevelA carries register indices, padded to 16 bytes, followed by
         // their float4 values. In particular PSIZE's implicit clamp needs it.
-        struct CompactEntry
+        std::vector<rsx_cg::CompactLeaf> leaves;
+        rsx_cg::CompactArraySizes arraySizes;
+        for (size_t i = 0; i < params.size(); ++i)
         {
-            std::string name;
-            uint16_t    resource = 0;
-        };
-
-        std::vector<CompactEntry> entries;
-        entries.reserve(params.size());
-        for (const auto& d : params)
+            const auto& d = params[i];
+            // A matrix is listed once, with its first register.
+            const int rows = rsx_cg::matrixRowRecords(params, i);
+            i += static_cast<size_t>(rows);
+            if (d.name.empty() || d.direction != kCgIn || d.isLiteralPool)
+                continue;
+            rsx_cg::countArrayElement(arraySizes, d.paramno, d.name);
+            uint32_t resource = 0;
+            if (d.var == kCgVarying && d.res >= kCgAttr0 && d.res < kCgAttr0 + 16u)
+                resource = d.res - kCgAttr0;
+            else if (d.isSampler && d.res >= kCgTexUnit0 && d.res < kCgTexUnit0 + 4u)
+                resource = d.res - kCgTexUnit0;      // hm on TEXUNIT2 -> 2
+            else if (d.var == kCgUniform && !d.isSampler && d.res == kCgConst && d.resIndex < 0xFFFFu)
+                resource = d.resIndex;
+            else
+                continue;
+            if (d.isReferenced)
+                leaves.push_back({d.paramno, d.name, static_cast<uint16_t>(resource), rows ? rows : 1});
+        }
+        const auto entries = rsx_cg::buildCompactTree(leaves, arraySizes, true);
+        if (entries.empty() && !leaves.empty())
         {
-            if (d.name.empty() || d.direction != kCgIn)
-                continue;
-
-            if (d.var == kCgVarying)
-            {
-                if (d.res >= kCgAttr0 && d.res < kCgAttr0 + 16u)
-                {
-                    CompactEntry e;
-                    e.name = d.name;
-                    e.resource = static_cast<uint16_t>(d.res - kCgAttr0);
-                    entries.push_back(e);
-                }
-                continue;
-            }
-
-            // A referenced sampler is listed with its UNIT as the resource
-            // (measured: hm on TEXUNIT2 -> 2); an unused one is not listed.
-            if (d.isSampler)
-            {
-                if (d.isReferenced && d.res >= kCgTexUnit0 &&
-                    d.res < kCgTexUnit0 + 4u)
-                {
-                    CompactEntry e;
-                    e.name = d.name;
-                    e.resource = static_cast<uint16_t>(d.res - kCgTexUnit0);
-                    entries.push_back(e);
-                }
-                continue;
-            }
-
-            if (d.var == kCgUniform && d.res == kCgConst && !d.isLiteralPool)
-            {
-                // Matrix rows are raw-CgBinary child params.  Compact CGB LevelB
-                // stores the user-visible parent once, with the first c[] index.
-                if (d.name.find('[') != std::string::npos)
-                    continue;
-                if (d.resIndex <= 0xFFFFu)
-                {
-                    CompactEntry e;
-                    e.name = d.name;
-                    e.resource = static_cast<uint16_t>(d.resIndex);
-                    entries.push_back(e);
-                }
-            }
+            result.diagnostics.push_back("cg-container-vp: compact CGB LevelB too large");
+            return result;
         }
 
         std::vector<uint8_t> strings;
@@ -1701,7 +1727,7 @@ VpContainerResult emitVertexContainerImpl(
         for (size_t i = 0; i < entries.size(); ++i)
         {
             put32(out, nameOffsets[i]);
-            put16(out, 0xFFFFu);                         // no parent
+            put16(out, entries[i].parent);
             put16(out, entries[i].resource);
         }
         out.insert(out.end(), strings.begin(), strings.end());

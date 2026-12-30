@@ -152,6 +152,9 @@ MATRIX_ACCEPTED = [
     ('matrix_member_read_explicit', 'struct S{float4x4 m:ATTR0;float4 x:ATTR4;}; float4 main(S s):POSITION{return s.m[1]+s.x;}',
      [('s.m', 0, 1), ('s.m[0]', 0, 1), ('s.m[1]', 1, 1), ('s.m[2]', 2, 1), ('s.m[3]', 3, 1), ('s.x', 4, 1)],
      lambda v: [v[1][j] + v[4][j] for j in range(4)]),
+    ('matrix_bare_array_neighbor', 'float4 main(float4x4 m:ATTR0,float4 x[2]):POSITION{return x[0];}',
+     [('m', 0, 0), ('m[0]', 0, 0), ('m[1]', 1, 0), ('m[2]', 2, 0), ('m[3]', 3, 0), ('x[0]', 4, 1), ('x[1]', None, 0)],
+     lambda v: v[4]),
 ]
 for name, src, want_recs, want_fn in MATRIX_ACCEPTED:
     s, o = work / (name + '.cg'), work / (name + '.vpo')
@@ -177,10 +180,10 @@ for name, src, want_recs, want_fn in MATRIX_ACCEPTED:
         fails.append('%s: expected accept; rc=%d err=%s' % (name, p.returncode, (p.stderr or p.stdout).strip()))
     print('  %-28s %s' % (name, 'ok' if ok else 'FAIL'))
 
-# Unmodelled matrix shapes (implicit bare array neighbour, or matrix inside
+# Unmodelled matrix shapes (an implicit array of matrices, or a matrix inside
 # an array of structs beside an implicit input) must continue to refuse cleanly.
 MATRIX_REFUSALS = {
-    'matrix_bare_array_neighbor': 'float4 main(float4x4 m:ATTR0,float4 x[2]):POSITION{return x[0];}',
+    'matrix_array_implicit': 'float4 main(float2x2 m[2],float4 x):POSITION{return x;}',
     # A matrix inside an array of structs (a parameter array, or a member array) is still a
     # declared varying matrix: unread, beside an implicit input, it must refuse too (review 1fb7e1f9).
     'matrix_struct_array_unread': 'struct S{float4x4 m:ATTR0;}; float4 main(S s[2],float4 x):POSITION{return x;}',

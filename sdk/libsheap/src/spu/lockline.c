@@ -61,10 +61,14 @@ void __sheap_publish(uint64_t ea, sheap_header *line)
     SHEAP_DMA_BARRIER();
 }
 
+/* The tag mask belongs to the caller's program: put it back after the wait. */
 void __sheap_dma_wait(unsigned tag)
 {
+    const unsigned saved = mfc_read_tag_mask();
+
     mfc_write_tag_mask(1u << tag);
     mfc_read_tag_status_all();
+    mfc_write_tag_mask(saved);
     SHEAP_DMA_BARRIER();
 }
 

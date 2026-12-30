@@ -28,7 +28,12 @@
 //! A VAG file holds one channel.  A stereo WAV is written as two files,
 //! OUT_L.vag and OUT_R.vag.
 
+pub mod encoding;
+mod pcm;
+
 use thiserror::Error;
+
+pub use pcm::{nearest_loop_ranges, parse_aiff, parse_sound, parse_wav_sound};
 
 #[derive(Debug, Error)]
 pub enum VagError {
@@ -56,8 +61,60 @@ pub enum VagError {
     LoopNotBlockAligned(u64, u64),
     #[error("invalid sample rate: {0}")]
     InvalidRate(u32),
+    #[error("not a supported sound file: expected WAV (RIFF/WAVE) or AIFF/AIFF-C (FORM/AIFF or FORM/AIFC)")]
+    NotSound,
+    #[error("not an AIFF file: expected FORM/AIFF or FORM/AIFC")]
+    NotAiff,
+    #[error("AIFF file truncated: a chunk or sample is incomplete")]
+    AiffTruncated,
+    #[error("unsupported AIFF sample size: only 16-bit PCM is supported, found {0}-bit")]
+    UnsupportedAiffSampleSize(u16),
+    #[error("unsupported AIFF-C compression type: {0}")]
+    UnsupportedCompression(String),
+    #[error("invalid AIFF sample rate: {0}")]
+    InvalidAiffRate(String),
+    #[error("AIFF frame count mismatch: COMM declares {comm_frames} frames ({expected_bytes} bytes), SSND holds {ssnd_bytes} bytes after offset")]
+    AiffFrameMismatch {
+        comm_frames: u32,
+        expected_bytes: u64,
+        ssnd_bytes: u64,
+    },
+    #[error("duplicate AIFF {0} chunk")]
+    DuplicateAiffChunk(&'static str),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// The container format of a parsed PCM sound file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoundFormat {
+    Wav,
+    Aiff,
+    AiffC,
+}
+
+/// A loop stored inside a WAV (`smpl`) or AIFF (`INST` + `MARK`) file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoredLoop {
+    /// Forward loop `[start, end)` in samples per channel (`start < end <= frames`).
+    /// `limited_repeats` is `Some(n)` when a WAV `smpl` loop has `play_count = n != 0`.
+    Forward {
+        start: u64,
+        end: u64,
+        limited_repeats: Option<u32>,
+    },
+    /// A stored loop (or damaged loop metadata chunk) that cannot be used silently.
+    Unsupported(String),
+}
+
+/// A parsed PCM 16-bit sound file (WAV, AIFF or AIFF-C) together with any stored loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PcmSound {
+    pub format: SoundFormat,
+    pub samples: Vec<i16>,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub stored_loop: Option<StoredLoop>,
 }
 
 /// The published SPU/VAG ADPCM prediction filter table (numerator over 64),
@@ -183,80 +240,8 @@ pub fn encode_block(samples: &[i16], hist: &mut [i32; 2], header: &mut u8, flags
 /// sample rate and channel count.  Refuses a data chunk whose size is larger
 /// than the file, and a chunk header that runs past the end.
 pub fn parse_wav(data: &[u8]) -> Result<(Vec<i16>, u32, u16), VagError> {
-    if data.len() < 12 {
-        return Err(VagError::NotWav);
-    }
-    if &data[0..4] != b"RIFF" || &data[8..12] != b"WAVE" {
-        return Err(VagError::NotWav);
-    }
-    let mut pos = 12;
-    let mut format: Option<u16> = None;
-    let mut channels: Option<u16> = None;
-    let mut sample_rate: Option<u32> = None;
-    let mut bits: Option<u16> = None;
-    let mut data_off: Option<usize> = None;
-    let mut data_size: Option<usize> = None;
-    while pos + 8 <= data.len() {
-        let id = &data[pos..pos + 4];
-        let size = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        match id {
-            b"fmt " => {
-                if size < 16 {
-                    return Err(VagError::Truncated);
-                }
-                if pos + 8 + size > data.len() {
-                    return Err(VagError::Truncated);
-                }
-                format = Some(u16::from_le_bytes(data[pos + 8..pos + 10].try_into().unwrap()));
-                channels = Some(u16::from_le_bytes(data[pos + 10..pos + 12].try_into().unwrap()));
-                sample_rate = Some(u32::from_le_bytes(data[pos + 12..pos + 16].try_into().unwrap()));
-                if size >= 16 {
-                    bits = Some(u16::from_le_bytes(data[pos + 22..pos + 24].try_into().unwrap()));
-                }
-            }
-            b"data" => {
-                data_off = Some(pos + 8);
-                data_size = Some(size);
-                break;
-            }
-            _ => {
-                if pos + 8 + size > data.len() {
-                    return Err(VagError::Truncated);
-                }
-            }
-        }
-        pos += 8 + size + (size & 1);
-    }
-    let format = format.ok_or(VagError::NotWav)?;
-    let channels = channels.ok_or(VagError::NotWav)?;
-    let sample_rate = sample_rate.ok_or(VagError::NotWav)?;
-    let bits = bits.unwrap_or(16);
-    let data_off = data_off.ok_or(VagError::Truncated)?;
-    let data_size = data_size.ok_or(VagError::Truncated)?;
-    if data_off + data_size > data.len() {
-        return Err(VagError::WavDataTooLarge(data_size as u64, data.len() as u64));
-    }
-    if format != 1 {
-        return Err(VagError::UnsupportedFormat(format));
-    }
-    if bits != 16 {
-        return Err(VagError::UnsupportedFormat(bits));
-    }
-    if channels != 1 && channels != 2 {
-        return Err(VagError::UnsupportedChannels(channels));
-    }
-    // The data size must be a multiple of 2 * channels (whole samples).
-    let unit = 2u64 * channels as u64;
-    if data_size as u64 % unit != 0 {
-        return Err(VagError::IncompleteData(data_size as u64, unit));
-    }
-    let mut samples = Vec::with_capacity(data_size / 2);
-    let mut i = 0;
-    while i + 2 <= data_size {
-        samples.push(i16::from_le_bytes(data[data_off + i..data_off + i + 2].try_into().unwrap()));
-        i += 2;
-    }
-    Ok((samples, sample_rate, channels))
+    let sound = parse_wav_sound(data)?;
+    Ok((sound.samples, sound.sample_rate, sound.channels))
 }
 
 /// Split interleaved stereo samples into left and right channels.
@@ -405,12 +390,13 @@ pub fn encode_vag(samples: &[i16], channels: u16, sample_rate: u32, name: &str, 
     }
 }
 
-/// Decode a VAG file to samples and its sample rate.  The size field at 0x0C
-/// is the file length minus 48 (the header).  A field larger than that is an
-/// error.  The version at 0x04 is not checked (real files have 3, 4 and 0x20).
-/// Bytes 0x14..0x1F are ignored.  Stops after the block whose end flag (bit 0)
-/// is set, decoding that block first.
-pub fn decode_vag(data: &[u8]) -> Result<(Vec<i16>, u32), VagError> {
+/// The sound blocks of a VAG file, up to and with the one whose end flag
+/// (bit 0) is set, and the sample rate.
+///
+/// The size field at 0x0C is the file length minus 48 (the header).  A field
+/// larger than that is an error.  The version at 0x04 is not checked (real
+/// files have 3, 4 and 0x20).  Bytes 0x14..0x1F are ignored.
+fn sound_blocks(data: &[u8]) -> Result<(&[[u8; VAG_BLOCK_SIZE]], u32), VagError> {
     if data.len() < VAG_HEADER_SIZE {
         return Err(VagError::VagTruncated);
     }
@@ -428,32 +414,107 @@ pub fn decode_vag(data: &[u8]) -> Result<(Vec<i16>, u32), VagError> {
     if size_field == 0 || size_field % 16 != 0 {
         return Err(VagError::IncompleteData(size_field as u64, 16));
     }
-    // The size field is the file length minus 48.  If it is larger, the file
-    // claims more sound than it holds.
-    let expected_size = data.len().saturating_sub(VAG_HEADER_SIZE);
-    if size_field > expected_size {
+    // If the size field is larger than the rest, the file claims more sound
+    // than it holds.
+    if size_field > data.len() - VAG_HEADER_SIZE {
         return Err(VagError::VagDataTooLarge(size_field as u64, data.len() as u64));
     }
-    // The sound data starts after the 48-byte header.  Block 0 is the first
-    // 16 bytes after the header (all zero in our encoder); it is not sound,
-    // so we skip it.  The sound blocks start at header + 16.
-    let sound_start = VAG_HEADER_SIZE + 16;
-    let end = sound_start + size_field.saturating_sub(16);
-    let mut hist: [i32; 2] = [0; 2];
-    let mut samples = Vec::new();
-    let mut pos = sound_start;
-    while pos + 16 <= end {
-        let header = data[pos];
-        let flags = data[pos + 1];
-        let data_bytes: [u8; 14] = data[pos + 2..pos + 16].try_into().unwrap();
-        let decoded = decode_block(header, flags, &data_bytes, &mut hist, FILTER_F0[((header >> 4) & 0x07).min(4) as usize], FILTER_F1[((header >> 4) & 0x07).min(4) as usize]);
-        samples.extend_from_slice(&decoded);
-        pos += 16;
-        // Stop after the block whose end flag (bit 0) is set.
-        if flags & 0x01 != 0 {
-            break;
-        }
+    // Block 0 is the first 16 bytes after the header (all zero in our
+    // encoder); it is not sound, so it is skipped.
+    let sound = &data[VAG_HEADER_SIZE + VAG_BLOCK_SIZE..VAG_HEADER_SIZE + size_field];
+    let blocks = sound.as_chunks::<VAG_BLOCK_SIZE>().0;
+    let count = blocks.iter().position(|b| b[1] & 0x01 != 0).map_or(blocks.len(), |last| last + 1);
+    Ok((&blocks[..count], sample_rate))
+}
+
+/// The block that the player goes on with after the last one: `None` when the
+/// sound ends there.  The end flag with the repeat flag (bit 1) jumps back to
+/// the last block with the loop start flag (bit 2), or to the first block when
+/// there is none, as in `sdk/libsnd3/com.c`.
+fn loop_start_block(blocks: &[[u8; VAG_BLOCK_SIZE]]) -> Option<usize> {
+    let last = blocks.last()?;
+    (last[1] & 0x03 == 0x03).then(|| blocks.iter().rposition(|b| b[1] & 0x04 != 0).unwrap_or(0))
+}
+
+/// What a VAG file says about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VagInfo {
+    pub version: u32,
+    pub sample_rate: u32,
+    pub name: String,
+    /// The samples of one pass, the same count that [`decode_vag`] yields.
+    pub samples: usize,
+    /// The loop, (start, end) in samples, as the block flags give it.
+    pub loop_range: Option<(u64, u64)>,
+}
+
+/// Read the header and the block flags of a VAG file.
+pub fn vag_info(data: &[u8]) -> Result<VagInfo, VagError> {
+    let (blocks, sample_rate) = sound_blocks(data)?;
+    let name = &data[0x20..0x30];
+    let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(name.len())];
+    let samples = blocks.len() * VAG_SAMPLES_PER_BLOCK;
+    Ok(VagInfo {
+        version: u32::from_be_bytes(data[0x04..0x08].try_into().unwrap()),
+        sample_rate,
+        name: String::from_utf8_lossy(name).into_owned(),
+        samples,
+        loop_range: loop_start_block(blocks).map(|b| ((b * VAG_SAMPLES_PER_BLOCK) as u64, samples as u64)),
+    })
+}
+
+/// Decodes a VAG file block by block in the order a player does.  A sound with
+/// a loop never ends.
+///
+/// The two samples that the prediction uses are kept at the jump back to the
+/// loop start, as `sdk/libsnd3/com.c` does.  The first samples of the second
+/// pass can therefore differ from those of the first pass.
+#[derive(Debug, Clone)]
+pub struct VagPlayer {
+    blocks: Vec<[u8; VAG_BLOCK_SIZE]>,
+    loop_start: Option<usize>,
+    next: usize,
+    hist: [i32; 2],
+}
+
+impl VagPlayer {
+    pub fn new(data: &[u8]) -> Result<Self, VagError> {
+        let (blocks, _) = sound_blocks(data)?;
+        Ok(VagPlayer { blocks: blocks.to_vec(), loop_start: loop_start_block(blocks), next: 0, hist: [0; 2] })
     }
+
+    /// The first sample of the block that comes next.  At the end of a pass it
+    /// is the length of the sound.
+    pub fn next_sample(&self) -> usize {
+        self.next * VAG_SAMPLES_PER_BLOCK
+    }
+}
+
+impl Iterator for VagPlayer {
+    type Item = [i16; VAG_SAMPLES_PER_BLOCK];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.next == self.blocks.len() {
+            self.next = self.loop_start?;
+        }
+        let block = &self.blocks[self.next];
+        self.next += 1;
+        Some(decode_sound_block(block, &mut self.hist))
+    }
+}
+
+fn decode_sound_block(block: &[u8; VAG_BLOCK_SIZE], hist: &mut [i32; 2]) -> [i16; VAG_SAMPLES_PER_BLOCK] {
+    let filter = ((block[0] >> 4) & 0x07).min(4) as usize;
+    let data: &[u8; 14] = block[2..].try_into().unwrap();
+    decode_block(block[0], block[1], data, hist, FILTER_F0[filter], FILTER_F1[filter])
+}
+
+/// Decode a VAG file to samples and its sample rate: one pass, up to and with
+/// the block whose end flag (bit 0) is set.
+pub fn decode_vag(data: &[u8]) -> Result<(Vec<i16>, u32), VagError> {
+    let (blocks, sample_rate) = sound_blocks(data)?;
+    let mut hist = [0; 2];
+    let samples = blocks.iter().flat_map(|b| decode_sound_block(b, &mut hist)).collect();
     Ok((samples, sample_rate))
 }
 
@@ -1015,6 +1076,8 @@ mod tests {
         let (samples, _) = decode_vag(&file).unwrap();
         // 5 blocks * 28 samples = 140 samples.
         assert_eq!(samples.len(), 112); // 4 sound blocks (the zero block is skipped)
+        // Sound sample 0 is in file block 1, so file block 2 starts at 28.
+        assert_eq!(vag_info(&file).unwrap().loop_range, Some((28, 112)));
     }
 
     /// Fixture 4: the no-loop pattern: all flags 0, the last sound block 1,

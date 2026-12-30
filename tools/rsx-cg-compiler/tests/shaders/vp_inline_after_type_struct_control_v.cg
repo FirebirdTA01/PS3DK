@@ -1,0 +1,3 @@
+struct S { float x; };
+S g(float v) { S s; s.x = v; return s; }
+float4 main(float4 p : POSITION) : POSITION { return float4(g(p.x).x, p.yzw); }

@@ -420,15 +420,15 @@ static int vertexInputIndex(const std::string& semanticUpper, int semanticIndex)
     if (semanticUpper == "POSITION") return NVFX_VP_INST_IN_POS;
     if (semanticUpper == "NORMAL")   return NVFX_VP_INST_IN_NORMAL;
     if (semanticUpper == "COLOR" || semanticUpper == "COL")
-        return semanticIndex == 1 ? NVFX_VP_INST_IN_COL1
-                                  : NVFX_VP_INST_IN_COL0;
+        return semanticIndex == 0 ? NVFX_VP_INST_IN_COL0
+             : semanticIndex == 1 ? NVFX_VP_INST_IN_COL1 : -1;
     // DIFFUSE/SPECULAR are index-less aliases of COLOR0/COLOR1; an
     // indexed DIFFUSE1 is not a thing and must stay unsupported (-1)
     // rather than silently landing on COL0.
     if (semanticUpper == "DIFFUSE"  && semanticIndex == 0) return NVFX_VP_INST_IN_COL0;
     if (semanticUpper == "SPECULAR" && semanticIndex == 0) return NVFX_VP_INST_IN_COL1;
     if (semanticUpper == "TEXCOORD" || semanticUpper == "TEX")
-        return NVFX_VP_INST_IN_TC(semanticIndex);
+        return semanticIndex >= 0 && semanticIndex < 8 ? NVFX_VP_INST_IN_TC(semanticIndex) : -1;
     if (semanticUpper == "FOG" || semanticUpper == "FOGC")
         return NVFX_VP_INST_IN_FOGC;
     if (semanticUpper == "BLENDWEIGHT" && semanticIndex == 0)
@@ -492,12 +492,12 @@ static int fragmentInputSrc(const std::string& semanticUpper, int semanticIndex)
     if (semanticUpper == "POSITION" || semanticUpper == "WPOS")
         return NVFX_FP_OP_INPUT_SRC_POSITION;
     if (semanticUpper == "COLOR" || semanticUpper == "COL")
-        return semanticIndex == 1 ? NVFX_FP_OP_INPUT_SRC_COL1
-                                  : NVFX_FP_OP_INPUT_SRC_COL0;
+        return semanticIndex == 0 ? NVFX_FP_OP_INPUT_SRC_COL0
+             : semanticIndex == 1 ? NVFX_FP_OP_INPUT_SRC_COL1 : -1;
     if (semanticUpper == "DIFFUSE"  && semanticIndex == 0) return NVFX_FP_OP_INPUT_SRC_COL0;
     if (semanticUpper == "SPECULAR" && semanticIndex == 0) return NVFX_FP_OP_INPUT_SRC_COL1;
-    if (semanticUpper == "TEXCOORD" || semanticUpper == "TEX")
-        return NVFX_FP_OP_INPUT_SRC_TC(semanticIndex);
+    if (semanticUpper == "TEXCOORD" || semanticUpper == "TEX")   // selector 14 is the facing
+        return semanticIndex >= 0 && semanticIndex < 10 ? NVFX_FP_OP_INPUT_SRC_TC(semanticIndex) : -1;
     if (semanticUpper == "FOG" || semanticUpper == "FOGC")
         return NVFX_FP_OP_INPUT_SRC_FOGC;
     // FOGFRAC is the fog input register's Y lane (measured on the
@@ -1015,10 +1015,35 @@ private:
                 isZeroConstant(inst.operands[1]));
     }
 
-    bool valueDependsOnUnsafeSqrt(IRValueID id,
-                                  std::unordered_set<IRValueID>& seen) const
+    // Each search has its own visit number. Keep sparse and global IDs out
+    // of the array, whose size depends only on the number of definitions.
+    class RootVisits {
+        std::vector<uint32_t> marks_;
+        std::unordered_set<IRValueID> sparse_;
+        uint32_t visit_ = 0;
+    public:
+        void begin(size_t definitions)
+        {
+            if (marks_.empty()) marks_.resize(2 * definitions + 1);
+            if (!sparse_.empty()) sparse_.clear();
+            if (++visit_ == 0) {
+                std::fill(marks_.begin(), marks_.end(), 0);
+                visit_ = 1;
+            }
+        }
+
+        bool first(IRValueID id)
+        {
+            if (id >= marks_.size()) return sparse_.insert(id).second;
+            if (marks_[id] == visit_) return false;
+            marks_[id] = visit_;
+            return true;
+        }
+    };
+
+    bool valueDependsOnUnsafeSqrt(IRValueID id, RootVisits& seen) const
     {
-        if (id == InvalidIRValue || !seen.insert(id).second)
+        if (id == InvalidIRValue || !seen.first(id))
             return false;
         auto it = defMap_.find(id);
         if (it == defMap_.end() || !it->second)
@@ -1109,6 +1134,8 @@ private:
         const std::vector<const IRBasicBlock*>& blocks)
     {
         comparisonTreeMemo_.clear();
+        // The pending walk must keep its marks while a nested search runs.
+        RootVisits seen, dependent;
         for (const IRBasicBlock* b : blocks) {
             for (const auto& instPtr : b->instructions) {
                 if (!instPtr ||
@@ -1116,7 +1143,7 @@ private:
                      instPtr->op != IROp::LogicalOr) ||
                     instPtr->operands.size() < 2)
                     continue;
-                std::unordered_set<IRValueID> seen;
+                seen.begin(defMap_.size());
                 if (!valueDependsOnUnsafeSqrt(instPtr->operands[1], seen))
                     continue;
                 // The measured eager shape combines COMPARISONS, never a
@@ -1126,15 +1153,15 @@ private:
                     !isComparisonTree(instPtr->operands[1]))
                     return true;
                 std::vector<IRValueID> pending{instPtr->operands[1]};
-                seen.clear();
+                seen.begin(defMap_.size());
                 while (!pending.empty()) {
                     const IRValueID value = pending.back();
                     pending.pop_back();
-                    if (!seen.insert(value).second) continue;
+                    if (!seen.first(value)) continue;
                     const auto it = defMap_.find(value);
                     if (it == defMap_.end() || !it->second) continue;
                     const IRInstruction& def = *it->second;
-                    std::unordered_set<IRValueID> dependent;
+                    dependent.begin(defMap_.size());
                     // The top comparison may be shared: every consumer gets
                     // its already-normalized boolean, never the raw root.
                     // A value shared only among short-circuit RHS users is
@@ -2752,12 +2779,11 @@ private:
                 program_.diagnostics.push_back(
                     std::string("nv40-general: array ") + where + " '" + name +
                     "' has an element type this lowering does not lay out "
-                    "(only float scalar and vector elements are; matrix, "
-                    "half and nested elements are not yet); refusing");
+                    "(only scalar and vector elements are); refusing");
                 program_.loweringFailed = true;
                 return;
             }
-            const auto useIt = arrayUses.find(name);
+            const auto useIt = arrayUses.find(owner);
             const rsx_cg::ArrayUniformUse use =
                 useIt != arrayUses.end() ? useIt->second : rsx_cg::ArrayUniformUse{};
             if (use.dynamic && profile_ == GeneralProfile::Fragment) {
@@ -2793,6 +2819,18 @@ private:
                         uniformSrc(static_cast<int>(fpSlotBase + k), true);
             }
         };
+        // An initialised array carries one default per element (measured on
+        // the established compiler: float4(1,2,3,4) and float4(5,6,7,8) on
+        // their own records).
+        const auto addArrayDefaults = [&](const auto& array, unsigned base) {
+            const unsigned count = rsx_cg::fpUniformSlotCount(array.type);
+            const unsigned cols = static_cast<unsigned>(array.type.componentCount());
+            for (unsigned k = 0; k < count && array.initialValue.size() >= (k + 1) * cols; ++k)
+                program_.fpUniformDefaults[base + k] = {
+                    std::vector<float>(array.initialValue.begin() + k * cols,
+                                       array.initialValue.begin() + (k + 1) * cols),
+                    cols};
+        };
         std::unordered_set<std::string> seenUniformNames;
         const auto globalIsRead = [&](IRValueID id) {
             for (const auto& block : entry_.blocks) {
@@ -2820,19 +2858,28 @@ private:
             if (binding && !p.type.isArray() && binding->registers[0] < 0)
                 continue;
             if (p.storage == StorageQualifier::Uniform && p.type.isArray()) {
-                if (isSamplerIRType(p.type.baseType)) {
-                    if (profile_ == GeneralProfile::Vertex) {
-                        program_.loweringFailed = true;
-                        program_.diagnostics.push_back("nv40-general: vertex sampler arrays are not lowered; refusing");
-                    }
-                    continue;
-                }
+                if (isSamplerIRType(p.type.baseType)) continue;   // units, from samplerLayout.arrayLoads
+                if (profile_ == GeneralProfile::Fragment) addArrayDefaults(p, fpParamSlotBases[pi]);
                 layoutArrayUniform(p.valueId, p.name, p.type, fpParamSlotBases[pi], true,
                                    binding);
                 continue;
             }
+            // An `inout` parameter starts as the input of its semantic; what
+            // the program stores in it goes out through StoreOutput.
+            const bool inOut = p.storage == StorageQualifier::InOut &&
+                               !p.type.isArray() && !p.type.isMatrix() &&
+                               !isSamplerIRType(p.type.baseType);
+            if (inOut && p.inferredSemantic && valueUsedInEntry(p.valueId)) {
+                // The semantic here is that of the output.  The input is a
+                // TEXCOORD of its own.
+                program_.diagnostics.push_back(
+                    "nv40-general: 'inout' parameter '" + p.name + "' has no semantic and its input is read; "
+                    "the implicit input binding is not implemented (implicit-output-binding); refusing");
+                program_.loweringFailed = true;
+                continue;
+            }
             if (profile_ == GeneralProfile::Vertex &&
-                (p.storage == StorageQualifier::In ||
+                (p.storage == StorageQualifier::In || inOut ||
                  p.storage == StorageQualifier::None)) {
                 if (p.type.isMatrix()) {
                     if (valueUsedInEntry(p.valueId)) {
@@ -2851,7 +2898,7 @@ private:
                 if (idx >= 0)
                     program_.valueToSource[p.valueId] = inputSrc(idx);
             } else if (profile_ == GeneralProfile::Fragment &&
-                       (p.storage == StorageQualifier::In ||
+                       (p.storage == StorageQualifier::In || inOut ||
                         p.storage == StorageQualifier::None)) {
                 if (p.type.isMatrix()) {
                     if (valueUsedInEntry(p.valueId)) {
@@ -2953,6 +3000,10 @@ private:
         }
 
         for (const auto& g : module_.globals) {
+            // A member of a file-scope struct is read by its bare id, like a
+            // parameter: float2(s.x, s.x) needs its width.
+            if (g.valueId != InvalidIRValue && !g.type.isMatrix() && !g.type.isArray())
+                valueWidth_[g.valueId] = g.type.componentCount();
             if (g.storage != StorageQualifier::Uniform)
                 continue;
             const auto shape = structShapes.find(g.valueId);
@@ -3017,32 +3068,14 @@ private:
                 continue;
             }
             if (g.type.isArray()) {
-                if (isSamplerIRType(g.type.baseType)) {
-                    if (profile_ == GeneralProfile::Vertex) {
-                        program_.loweringFailed = true;
-                        program_.diagnostics.push_back("nv40-general: vertex sampler arrays are not lowered; refusing");
-                    }
-                    continue;
-                }
+                if (isSamplerIRType(g.type.baseType)) continue;   // units, from samplerLayout.arrayLoads
                 unsigned base = 0;
                 if (profile_ == GeneralProfile::Fragment) {
                     base = nextFpGlobalSlot;
                     const unsigned count = rsx_cg::fpUniformSlotCount(g.type);
-                    const unsigned cols =
-                        static_cast<unsigned>(g.type.componentCount());
-                    for (unsigned k = 0; k < count; ++k) {
+                    for (unsigned k = 0; k < count; ++k)
                         program_.fpGlobalUniformSlots.push_back(base + k);
-                        // An initialised array carries one default per
-                        // element (measured on the established compiler: float4(1,2,3,4)
-                        // and float4(5,6,7,8) on their own records).
-                        if (g.initialValue.size() >= (k + 1) * cols) {
-                            program_.fpUniformDefaults[base + k] = {
-                                std::vector<float>(
-                                    g.initialValue.begin() + k * cols,
-                                    g.initialValue.begin() + (k + 1) * cols),
-                                cols};
-                        }
-                    }
+                    addArrayDefaults(g, base);
                     nextFpGlobalSlot += count;
                 }
                 layoutArrayUniform(g.valueId, g.name, g.type, base, false, binding);
@@ -3121,7 +3154,7 @@ private:
         }
         for (auto it = pendingMatrices.begin(); it != pendingMatrices.end(); ++it) {
             if (it->arraySize > 0) {
-                const auto use = arrayUses.find(it->name);
+                const auto use = arrayUses.find(it->valueId);
                 const auto regs = rsx_cg::vpMatrixArrayElementRegisters(
                     use == arrayUses.end() ? rsx_cg::ArrayUniformUse{} : use->second,
                     it->arraySize, it->rows, nextVpMatrixConst);
@@ -3746,7 +3779,7 @@ private:
         case IROp::Nop:
             return;
         case IROp::Bitcast:
-            // Only a fragment bool source is lowered; every other bitcast
+            // Only a bool source is lowered; every other bitcast
             // keeps the named refusal below (signedness, uint casts).
             if (lowerBoolBitcast(inst)) return;
             [[fallthrough]];
@@ -3930,7 +3963,7 @@ private:
                                       inputName, inst.rawSemanticName);
             return;
         }
-        if (!inst.structParamName.empty() && inst.fieldName.find('[') != std::string::npos)
+        if (inst.fieldName.find('[') != std::string::npos)
         {
             // Array element validity is a LIVE-input rule. An unused tail
             // outside the semantic range must not reject a valid first read.
@@ -3938,8 +3971,9 @@ private:
             int limit = 0;
             if (sem == "TEXCOORD") limit = vertex ? 8 : 10;
             else if (sem == "COLOR") limit = 2;
-            else if (vertex && sem == "ATTR") limit = 16;
-            else if (!(vertex && (sem == "POSITION" || sem == "NORMAL" ||
+            else if (vertex && (sem == "ATTR" || sem.empty())) limit = 16;   // empty: a member without a semantic
+            else if (!inst.structParamName.empty() &&
+                     !(vertex && (sem == "POSITION" || sem == "NORMAL" ||
                        sem == "TANGENT" || sem == "BINORMAL" ||
                        sem == "DIFFUSE" || sem == "SPECULAR")) &&
                      !(!vertex && (sem == "FOG" || sem == "FOGC")))
@@ -4157,9 +4191,7 @@ private:
 
         const auto isOutputParam = [&](IRValueID id) {
             for (const auto& p : entry_.parameters) {
-                if (p.valueId == id &&
-                    (p.storage == StorageQualifier::Out ||
-                     p.storage == StorageQualifier::InOut))
+                if (p.valueId == id && p.storage == StorageQualifier::Out)
                     return true;
             }
             return false;
@@ -5561,8 +5593,8 @@ private:
         }
     }
 
-    // int(b) of a comparison result: a fragment boolean is already 0 or 1,
-    // so the conversion is a move (lcd-pass-0's `int(fmod(y, h) > t)` was
+    // int(b) of a comparison result: a boolean is already 0 or 1 in both
+    // stages, so the conversion is a move (lcd-pass-0's `int(fmod(y, h) > t)` was
     // refused on the unresolved bitcast).  Returns false for any other
     // bitcast, which falls through to the default named refusal.
     bool lowerBoolBitcast(const IRInstruction& inst)
@@ -5574,9 +5606,12 @@ private:
             from = &it->second->resultType;
         else if (source)
             from = &source->type;
+        else
+            for (const auto& parameter : entry_.parameters)
+                if (parameter.valueId == inst.operands[0]) from = &parameter.type;
         const IRType element = !from ? IRType::Void
             : (from->isVector() ? from->elementType : from->baseType);
-        if (profile_ != GeneralProfile::Fragment || element != IRType::Bool) return false;
+        if (element != IRType::Bool) return false;
         VInstr mov;
         mov.op = VOp::Mov;
         mov.dst.index = define(inst.result);
@@ -6234,7 +6269,7 @@ private:
     {
         if (inst.result == InvalidIRValue)
             return;
-        if (profile_ == GeneralProfile::Fragment && samplerUnit_.count(inst.result))
+        if (samplerUnit_.count(inst.result))
             return; // A sampler element names a unit, never a numeric source.
         if (inst.uniformStructRead) {
             const auto& read = *inst.uniformStructRead;
@@ -10181,15 +10216,21 @@ private:
             // The second source is the bias or the LOD, read from its x lane:
             // the established compiler passes the coordinate again swizzled
             // .w (TXLR R0, f[TEX0], f[TEX0].w).  Without it the instruction
-            // reads R0.x.  Only a sampler2D with a float4 coordinate is
-            // measured.
-            if (operandWidth(inst.operands[1]) != 4 ||
-                (samplerType_[inst.operands[0]] != IRType::Sampler2D &&
-                 samplerType_[inst.operands[0]] != IRType::SamplerGeneric)) {
+            // reads R0.x.  Measured with every sampler type and a float4 or
+            // a repeated scalar coordinate.  For a swizzled varying or a
+            // scalar the established compiler reads the w of the register
+            // itself; here it is the w of the coordinate as written.
+            const int coordWidth = operandWidth(inst.operands[1]);
+            const IRType st = samplerType_[inst.operands[0]];
+            const bool supportedSampler =
+                st == IRType::Sampler1D || st == IRType::Sampler2D || st == IRType::SamplerGeneric ||
+                st == IRType::Sampler3D || st == IRType::SamplerCube ||
+                st == IRType::SamplerRect;
+            if ((coordWidth != 4 && coordWidth != 1) || !supportedSampler) {
                 program_.diagnostics.push_back(
                     std::string("nv40-general: fragment ") +
-                    (op == VOp::TexBias ? "tex2Dbias" : "tex2Dlod") +
-                    " needs a sampler2D and a float4 coordinate; refusing");
+                    (op == VOp::TexBias ? "bias" : "lod") +
+                    " fetch needs a float4 coordinate; refusing");
                 program_.loweringFailed = true;
                 return;
             }
@@ -10200,14 +10241,27 @@ private:
                 vi.srcs[1].swizzle[lane] = vi.srcs[0].swizzle[3];
         }
         if (op == VOp::Txp && operandWidth(inst.operands[1]) == 3) {
-            // TXP divides by source W.  A float3 coordinate in a temp or a
-            // constant has no w of its own (the temp's w is unwritten, the
-            // literal block pads it with zero), so the established compiler reads it
-            // as .xyzz - the divisor is the logical z (review,
-            // build/review-txp-probes).  A varying's resolve() already
-            // arrives with its last lane smeared; this makes every width-3
-            // source read the same way.
-            vi.srcs[0].swizzle[3] = vi.srcs[0].swizzle[2];
+            if (samplerType_[inst.operands[0]] == IRType::Sampler1D) {
+                // Measured on the established compiler: 1D projective fetch
+                // with a float3 coordinate reads .xyyz (x coord, y depth ref,
+                // z divisor in w).
+                const uint8_t x = vi.srcs[0].swizzle[0];
+                const uint8_t y = vi.srcs[0].swizzle[1];
+                const uint8_t z = vi.srcs[0].swizzle[2];
+                vi.srcs[0].swizzle[0] = x;
+                vi.srcs[0].swizzle[1] = y;
+                vi.srcs[0].swizzle[2] = y;
+                vi.srcs[0].swizzle[3] = z;
+            } else {
+                // TXP divides by source W.  A float3 coordinate in a temp or a
+                // constant has no w of its own (the temp's w is unwritten, the
+                // literal block pads it with zero), so the established compiler reads it
+                // as .xyzz - the divisor is the logical z (review,
+                // build/review-txp-probes).  A varying's resolve() already
+                // arrives with its last lane smeared; this makes every width-3
+                // source read the same way.
+                vi.srcs[0].swizzle[3] = vi.srcs[0].swizzle[2];
+            }
         }
         const auto unitIt = samplerUnit_.find(inst.operands[0]);
         if (unitIt == samplerUnit_.end()) {
@@ -10229,7 +10283,8 @@ private:
             return;
         }
         if (samplerType_[inst.operands[0]] == IRType::Sampler1D &&
-            valueWidthOf(inst.operands[1]) > 1) {
+            valueWidthOf(inst.operands[1]) > 1 && op != VOp::TexBias && op != VOp::TexLod &&
+            !(op == VOp::Txp && valueWidthOf(inst.operands[1]) == 3)) {
             // tex1D's two logical coordinates occupy hardware xx and yy:
             // the established compiler emits xxyy, including for float3/4 overloads.
             // Compose with the resolved source (e.g. wz becomes wwzz),
@@ -10241,15 +10296,14 @@ private:
             vi.srcs[0].swizzle[2] = y;
             vi.srcs[0].swizzle[3] = y;
         }
-        // A fetch is prec=0 whatever its result type: the established compiler emits
-        // `TEXR H0` for a half-typed fetch (fp16 DESTINATION, fp32 fetch) -
-        // measured by two reviewers on h4tex2D under float4 and half4
-        // outputs.  Pinned as an explicit override so a pass that stamps
-        // half-typed results with FLOAT16 (half-temporary-allocation) leaves the fetch
-        // alone, exactly as the pack/unpack family does.  The H destination
-        // is a separate, unmodelled rule (typed-texture follow-up).
+        // A float or half fetch is prec=0 (the established compiler emits
+        // `TEXR H0` for a half-typed fetch: fp16 destination, fp32 fetch),
+        // while a fixed-typed fetch (x1..x4tex*) carries prec=2 (FX12).
+        // Pinned as an explicit override so the half-temporary pass leaves
+        // the fetch precision alone.
         if (profile_ == GeneralProfile::Fragment)
-            vi.fpPrecisionOverride = NVFX_FP_PRECISION_FP32;
+            vi.fpPrecisionOverride = inst.texFixedResult
+                ? NVFX_FP_PRECISION_FX12 : NVFX_FP_PRECISION_FP32;
         program_.instrs.push_back(vi);
     }
 
@@ -10330,7 +10384,12 @@ private:
         };
         if (inst.operands.size() < 2 || inst.result == InvalidIRValue) return;
         if (op == VOp::Txp) {
-            refuse("vertex texture fetch tex2Dproj is not supported");
+            const auto stIt = samplerType_.find(inst.operands[0]);
+            const IRType st = stIt == samplerType_.end() ? IRType::Sampler2D : stIt->second;
+            refuse(std::string("vertex texture fetch ") +
+                   (st == IRType::Sampler1D ? "tex1Dproj" : st == IRType::Sampler3D ? "tex3Dproj" :
+                    st == IRType::SamplerCube ? "texCUBEproj" : st == IRType::SamplerRect ? "texRECTproj" : "tex2Dproj") +
+                   " is not supported");
             return;
         }
         const IRValueID sampler = inst.operands[0];
@@ -10379,7 +10438,12 @@ private:
                    std::to_string(lanes) + "-lane sampler) is not supported");
             return;
         }
-        if (explicitLod ? (lanes != 2 || coordWidth != 4) : coordWidth != lanes) {
+        if (explicitLod && lanes != 2) {
+            refuse(std::string("vertex texture fetch with a bias or LOD from a ") +
+                   (lanes == 1 ? "sampler1D" : "samplerCUBE") + " is not supported");
+            return;
+        }
+        if (coordWidth != (explicitLod ? 4 : lanes)) {
             refuse("vertex texture fetch coordinate has " +
                    std::to_string(coordWidth) + " lanes where " +
                    std::to_string(explicitLod ? 4 : lanes) + " are expected");
@@ -11779,6 +11843,39 @@ private:
         return op == VOp::Tex || op == VOp::Txp || op == VOp::TexGrad;
     }
 
+    // Removing D = MOV S changes reads of D to reads of S and deletes a
+    // writer of D. An earlier MOV can become eligible only if it mentions
+    // one of those temps. The erased MOV is no barrier, reader masks stay
+    // fixed and replacing a different temp in a reader can only add an
+    // input or literal conflict. A narrower read can unblock an earlier MOV.
+    static size_t modifierRestart(const std::vector<VInstr>& code, size_t i)
+    {
+        const auto& copy = code[i];
+        const auto& src = copy.srcs[0];
+        // The reader scan counts all three slots, even on a unary MOV.
+        if (copy.srcs[1].kind == VSrcKind::Temp || copy.srcs[2].kind == VSrcKind::Temp)
+            return 0;
+        const auto overlaps = [](const auto& a, const auto& b) {
+            // Match virtual IDs regardless of precision. Conservatively
+            // include both halves H[2n] and H[2n+1] of a full R[n] too.
+            return a.index == b.index || (a.fp16 != b.fp16 &&
+                (a.fp16 ? a.index / 2 == b.index : b.index / 2 == a.index));
+        };
+        const auto touched = [&](const auto& r) {
+            return overlaps(r, copy.dst) || (src.kind == VSrcKind::Temp && overlaps(r, src));
+        };
+        for (size_t k = 0; k < i; ++k) {
+            const auto& prior = code[k];
+            if (!plainFragmentMov(prior) || prior.dst.none || prior.dst.output ||
+                prior.dst.outputPin || prior.dst.preferredPhys >= 0)
+                continue;
+            if (touched(prior.dst) ||
+                (prior.srcs[0].kind == VSrcKind::Temp && touched(prior.srcs[0])))
+                return k;
+        }
+        return i;
+    }
+
     // FP: abs() and negation are source modifiers.  `MOV R2.x, |R1.x|;
     // MUL R0, R3, R2.xxxx` is `MUL R0, R3, |R1.xxxx|` (the established compiler reads
     // |r0.w| in the consumer), and the copy is dropped.  Only a temp copied
@@ -11798,10 +11895,17 @@ private:
             return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
                    vi.op == VOp::Kil;
         };
+        size_t restart = 0;
         bool changed = true;
         while (changed) {
             changed = false;
-            for (size_t i = 0; i < code.size() && !changed; ++i) {
+            size_t first = restart;
+#ifdef RSX_FP_CHECK_FOLD_RESTART
+            // Scan the prefix as well. The two searches have the same
+            // suffix, so they differ exactly when the prefix has a fold.
+            first = 0;
+#endif
+            for (size_t i = first; i < code.size() && !changed; ++i) {
                 const VInstr& mov = code[i];
                 if (!plainFragmentMov(mov) || mov.dst.none || mov.dst.output ||
                     mov.dst.outputPin || mov.dst.preferredPhys >= 0)
@@ -11889,6 +11993,16 @@ private:
                     for (size_t m = i + 1; m < k && ok; ++m)
                         if (barrier(code[m]) || (!fixedSource && writesTemp(code[m], s.index))) ok = false;
                 if (!ok) continue;
+#ifdef RSX_FP_CHECK_FOLD_RESTART
+#ifdef RSX_FP_RECORD_FOLD
+                RSX_FP_RECORD_FOLD(i);
+#endif
+                if (i < restart) {
+                    std::fprintf(stderr, "modifier restart at %zu skips fold at %zu\n", restart, i);
+                    std::abort();
+                }
+#endif
+                restart = modifierRestart(code, i);
                 for (const auto& [k, n] : uses) {
                     VSrc& r = code[k].srcs[n];
                     const auto swz = r.swizzle;
@@ -11913,6 +12027,7 @@ private:
     // the temp's one writer, the temp's one reader is the multiply, and
     // nothing in between touches the multiply's destination; the multiply's
     // saturate moves to the producer (scale is applied before saturation).
+    // The two have one precision: h * h * 2 is one MULH_x2 as well.
     static float scaleFactorOf(int code)
     {
         switch (code) {
@@ -11948,7 +12063,8 @@ private:
         for (size_t mi = 0; mi < code.size(); ++mi) {
             VInstr& m = code[mi];
             if (m.op != VOp::Mul || m.predicate != 0 || m.ccUpdate || m.fpScale != 0 ||
-                m.fpPrecisionOverride != -1 || m.dst.none || m.dst.address)
+                (m.fpPrecisionOverride != -1 && m.fpPrecisionOverride != NVFX_FP_PRECISION_FP16) ||
+                m.dst.none || m.dst.address)
                 continue;
             for (int n = 0; n < 2; ++n) {
                 const VSrc& t = m.srcs[static_cast<size_t>(n)];
@@ -12014,7 +12130,7 @@ private:
                     ? std::optional<int>(p.fpScale)
                     : scaleCodeFor(scaleFactorOf(p.fpScale) * *v);
                 if (!arith || !scale || p.sat || p.predicate != 0 || p.ccUpdate ||
-                    p.fpPrecisionOverride != -1 || p.dst.fp16 != m.dst.fp16 ||
+                    p.fpPrecisionOverride != m.fpPrecisionOverride || p.dst.fp16 != m.dst.fp16 ||
                     p.dst.outputPin || p.dst.preferredPhys >= 0 || p.preservePartialOutputMask ||
                     p.scalarSourceDemandMask != 0)
                     continue;
@@ -12101,8 +12217,9 @@ private:
             case VOp::Dp2: case VOp::Dp3: case VOp::Dp4: case VOp::Rcp:
             case VOp::Rsq: case VOp::Sin: case VOp::Cos: case VOp::Lg2:
             case VOp::Ex2: case VOp::DivR: case VOp::DivSqrt:
-            // one lane of a float-to-int: its condition-register use is its own
-            case VOp::Ftoi:
+            // one lane of a float-to-int and a select: the condition-register
+            // use is their own
+            case VOp::Ftoi: case VOp::SelPred:
                 return true;
             default:
                 return laneWise(op);
@@ -12160,9 +12277,10 @@ private:
     }
 
     // FP: `MUL R1.xyz, a, b; MOV o0, R1.xyzz` is `MUL o0, a.xyzz, b.xyzz`
-    // when R1 has that one writer and that one reader, the MUL comes right
-    // before the store, and the two agree on precision: the established compiler
-    // writes the colour from the instruction that computes it.  A
+    // when R1 has that one writer and that one reader and the MUL comes right
+    // before the store: the established compiler writes the colour from the
+    // instruction that computes it.  A half result keeps its precision, the
+    // copy of it changed nothing.  A
     // componentwise producer has its source swizzles moved with the store's
     // lanes; a broadcast producer fills any lanes as it is.
     void writeFragmentOutputsDirectly()
@@ -12197,7 +12315,7 @@ private:
                 p.dst.outputPin || p.dst.preferredPhys >= 0 || p.dst.fp16 != m.dst.fp16 ||
                 p.predicate != 0 || p.ccUpdate || p.preservePartialOutputMask ||
                 p.scalarSourceDemandMask != 0 ||
-                (p.fpPrecisionOverride != -1 && !fetch))
+                (p.fpPrecisionOverride != -1 && p.fpPrecisionOverride != NVFX_FP_PRECISION_FP16 && !fetch))
                 continue;
             const bool bcast = broadcastOp(p.op) || p.op == VOp::Sin || p.op == VOp::Cos;
             // A fetch cannot move its result lanes: it writes the colour only
@@ -12246,9 +12364,9 @@ private:
     // FP: `ADD R2.x, a, b; MOV R1.z, R2.x` is `ADD R1.z, a, b` when R2 has
     // that one writer and that one reader: the instruction that computes a
     // value writes the lanes it is copied to (the established compiler
-    // emits `c.r += 0.1` as one ADD on the colour's register).  The two
-    // agree on precision, the producer carries no predicate, condition
-    // code, pin or precision stamp, and nothing between them reads or
+    // emits `c.r += 0.1` as one ADD on the colour's register).  The
+    // producer keeps its precision and carries no predicate, condition
+    // code or pin, and nothing between them reads or
     // writes the copied lanes, so writing them earlier changes no read.  A
     // componentwise producer has its source swizzles moved with the lanes;
     // a broadcast producer fills any lanes as it is.
@@ -12311,10 +12429,11 @@ private:
             const bool bcast = broadcastOp(p.op);
             if ((!bcast && !fetch && !componentwiseOp(p.op)) || p.predicate != 0 || p.ccUpdate ||
                 p.dst.outputPin || p.dst.preferredPhys >= 0 || p.dst.fp16 != m.dst.fp16 ||
-                (p.fpPrecisionOverride != -1 && !fetch) || p.preservePartialOutputMask ||
+                (p.fpPrecisionOverride != -1 && p.fpPrecisionOverride != NVFX_FP_PRECISION_FP16 && !fetch) ||
+                p.preservePartialOutputMask ||
                 p.scalarSourceDemandMask != 0 || p.stubCoIssuePartner)
                 continue;
-            if (m.fpPrecisionOverride != -1 && !fetch) continue;
+            if (m.fpPrecisionOverride != -1 && m.fpPrecisionOverride != p.fpPrecisionOverride && !fetch) continue;
             // The lane each written lane takes from the producer's result.
             std::array<uint8_t, 4> lanes = t.swizzle;
             for (size_t g : group)
@@ -12547,6 +12666,47 @@ private:
         }
     }
 
+    // Fragment: the two literals of an instruction share its one constant block.
+    static bool mergeLiterals(VInstr& vi)
+    {
+        std::vector<VSrc*> lits;
+        for (VSrc& s : vi.srcs)
+            if (s.kind == VSrcKind::Literal) lits.push_back(&s);
+        if (lits.size() != 2) return false;
+        // The established compiler stores -2.5 in the block, not 2.5
+        // under a negate: modifiers go into the values.
+        for (VSrc* l : lits) {
+            for (float& v : l->literal) {
+                if (l->abs) v = std::fabs(v);
+                if (l->neg) v = -v;
+            }
+            l->abs = false;
+            l->neg = false;
+        }
+        std::vector<float> vals;
+        const auto slot = [&](float v) -> int {
+            for (size_t q = 0; q < vals.size(); ++q)
+                if (std::memcmp(&vals[q], &v, sizeof v) == 0) return static_cast<int>(q);
+            vals.push_back(v);
+            return static_cast<int>(vals.size()) - 1;
+        };
+        std::array<std::array<int, 4>, 2> sw{};
+        for (int n = 0; n < 2; ++n)
+            for (int l = 0; l < 4; ++l)
+                sw[n][l] = (vi.dst.writemask & (1 << l)) ? slot(lits[n]->literal[lits[n]->swizzle[l] & 3]) : -1;
+        if (vals.size() > 4) return false;
+        std::array<float, 4> block = {0.0f, 0.0f, 0.0f, 0.0f};
+        for (size_t q = 0; q < vals.size(); ++q) block[q] = vals[q];
+        for (int n = 0; n < 2; ++n) {
+            int first = 0;
+            for (int l = 0; l < 4; ++l) if (sw[n][l] >= 0) { first = sw[n][l]; break; }
+            lits[n]->literal = block;
+            for (int l = 0; l < 4; ++l)
+                lits[n]->swizzle[l] = static_cast<uint8_t>(sw[n][l] >= 0 ? sw[n][l] : first);
+        }
+        return true;
+    }
+
     // VP: a single-use product feeding an add is one MAD (measured: the
     // established compiler computes `a + b*2 + c*3 + ...` as MUL, ADD, then a MAD per
     // term; we emitted a MUL per term and an ADD per term).  Only when the
@@ -12562,8 +12722,9 @@ private:
     // block ({1.5, -2.5}.x / .y).  A fragment MAD may read one input register
     // and one constant block: one uniform or literal operand, or two literal
     // operands whose values fit one block (merged here).  The product is not
-    // saturated, scaled or precision-overridden, so the MAD rounds it before
-    // the add exactly as the MUL did.
+    // saturated or scaled and has the precision of the add, so the MAD rounds
+    // it before the add exactly as the MUL did.  Two halves fuse in the
+    // established compiler as well: `h * 0.1 + 0.3` is one MADH.
     void fuseVertexMulAdd()
     {
         const bool fragment = profile_ == GeneralProfile::Fragment;
@@ -12573,6 +12734,10 @@ private:
             return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
                    vi.op == VOp::Kil;
         };
+        // Those that tryFuseAddWithMul made.
+        if (fragment)
+            for (VInstr& vi : code)
+                if (vi.op == VOp::Mad) mergeLiterals(vi);
         bool changed = true;
         while (changed) {
             changed = false;
@@ -12612,8 +12777,8 @@ private:
                     if (mul.op != VOp::Mul || mul.sat || mul.predicate != 0 || mul.ccUpdate ||
                         (mul.dst.writemask & productLanes) != productLanes)
                         continue;
-                    if (fragment && (mul.fpScale != 0 || mul.fpPrecisionOverride != -1 ||
-                                     add.fpPrecisionOverride != -1 || add.predicate != 0 ||
+                    if (fragment && (mul.fpScale != 0 ||
+                                     mul.fpPrecisionOverride != add.fpPrecisionOverride || add.predicate != 0 ||
                                      add.ccUpdate || mul.dst.fp16 != add.dst.fp16 ||
                                      mul.scalarSourceDemandMask != 0))
                         continue;
@@ -12657,41 +12822,7 @@ private:
                     if (constants > 1) {
                         // Fragment only: two literals share the one block.
                         if (!fragment || constants != 2) continue;
-                        std::vector<VSrc*> lits;
-                        for (VSrc& s : mad.srcs)
-                            if (s.kind == VSrcKind::Literal) lits.push_back(&s);
-                        if (lits.size() != 2) continue;
-                        // The established compiler stores -2.5 in the block, not 2.5
-                        // under a negate: modifiers go into the values.
-                        for (VSrc* l : lits) {
-                            for (float& v : l->literal) {
-                                if (l->abs) v = std::fabs(v);
-                                if (l->neg) v = -v;
-                            }
-                            l->abs = false;
-                            l->neg = false;
-                        }
-                        std::vector<float> vals;
-                        const auto slot = [&](float v) -> int {
-                            for (size_t q = 0; q < vals.size(); ++q)
-                                if (std::memcmp(&vals[q], &v, sizeof v) == 0) return static_cast<int>(q);
-                            vals.push_back(v);
-                            return static_cast<int>(vals.size()) - 1;
-                        };
-                        std::array<std::array<int, 4>, 2> sw{};
-                        for (int n = 0; n < 2; ++n)
-                            for (int l = 0; l < 4; ++l)
-                                sw[n][l] = (mask & (1 << l)) ? slot(lits[n]->literal[lits[n]->swizzle[l] & 3]) : -1;
-                        if (vals.size() > 4) continue;
-                        std::array<float, 4> block = {0.0f, 0.0f, 0.0f, 0.0f};
-                        for (size_t q = 0; q < vals.size(); ++q) block[q] = vals[q];
-                        for (int n = 0; n < 2; ++n) {
-                            int first = 0;
-                            for (int l = 0; l < 4; ++l) if (sw[n][l] >= 0) { first = sw[n][l]; break; }
-                            lits[n]->literal = block;
-                            for (int l = 0; l < 4; ++l)
-                                lits[n]->swizzle[l] = static_cast<uint8_t>(sw[n][l] >= 0 ? sw[n][l] : first);
-                        }
+                        if (!mergeLiterals(mad)) continue;
                     }
                     add = mad;
                     code.erase(code.begin() + static_cast<std::ptrdiff_t>(j));
@@ -13048,12 +13179,13 @@ private:
     // in the result register (measured: 230 of the 9194 instructions of the
     // fragment bucket).  It is dropped only as a full-precision R-to-R copy:
     // an H register, a precision or scale stamp, or a fence makes the MOV
-    // more than a copy.
+    // more than a copy.  When the MOV made its lanes the colour, the
+    // instructions that wrote them before do that now.
     void dropSelfMoves()
     {
         const bool fragment = profile_ == GeneralProfile::Fragment;
         auto& code = program_.instrs;
-        code.erase(std::remove_if(code.begin(), code.end(), [fragment](const VInstr& vi) {
+        const auto selfMove = [fragment](const VInstr& vi) {
             if (vi.op != VOp::Mov || vi.dst.none || vi.dst.output || vi.dst.address ||
                 vi.sat || vi.ccUpdate || vi.predicate != 0 || vi.stubCoIssuePartner ||
                 vi.stubFenceBefore || vi.stubFenceBrBefore)
@@ -13068,7 +13200,21 @@ private:
             for (int l = 0; l < 4; ++l)
                 if ((vi.dst.writemask & (1 << l)) && s.swizzle[l] != l) return false;
             return true;
-        }), code.end());
+        };
+        for (size_t i = 0; fragment && i < code.size(); ++i) {
+            if (!code[i].dst.outputPin || !selfMove(code[i])) continue;
+            int lanes = code[i].dst.writemask;
+            for (size_t k = i; k-- > 0 && lanes != 0;) {
+                VInstr& w = code[k];
+                if (w.dst.none || w.dst.output || w.dst.address || w.dst.fp16 ||
+                    w.dst.phys != code[i].dst.phys || (w.dst.writemask & lanes) == 0)
+                    continue;
+                w.dst.outputPin = true;
+                w.dst.preferredPhys = code[i].dst.preferredPhys;
+                if (w.predicate == 0) lanes &= ~w.dst.writemask;
+            }
+        }
+        code.erase(std::remove_if(code.begin(), code.end(), selfMove), code.end());
     }
 
     // FP: two adjacent MOVs that write different lanes of one register from
@@ -13098,6 +13244,19 @@ private:
                    a.addrReg == b.addrReg && a.addrLane == b.addrLane;
         };
         auto& code = program_.instrs;
+        const auto oneWriter = [&](size_t at, const VInstr& a, const VInstr& b) {
+            int read = 0;
+            for (const VInstr* copy : {&a, &b})
+                for (int l = 0; l < 4; ++l)
+                    if (copy->dst.writemask & (1 << l)) read |= 1 << copy->srcs[0].swizzle[l];
+            while (at-- > 0) {
+                const VDst& d = code[at].dst;
+                if (!d.none && !d.address && !d.output && d.fp16 == b.srcs[0].fp16 &&
+                    d.phys == b.srcs[0].phys && (d.writemask & read))
+                    return (d.writemask & read) == read;
+            }
+            return false;
+        };
         for (size_t i = 0; i + 1 < code.size();) {
             VInstr& a = code[i];
             const VInstr& b = code[i + 1];
@@ -13113,11 +13272,14 @@ private:
                 sameButSwizzle(a.srcs[0], b.srcs[0]);
             if (merge && b.srcs[0].kind == VSrcKind::Temp) {
                 const VSrc& s = b.srcs[0];
-                const int dstReg = a.dst.output ? a.dst.index : a.dst.phys;
-                // H registers share hardware slots with R registers: a
-                // mixed pair is left alone rather than reasoned about.
+                const int dstReg = !a.dst.output ? a.dst.phys : a.dst.fp16 ? a.dst.index * 2 : a.dst.index;
+                // H(2n) and H(2n+1) are the halves of R(n).  A copy between the
+                // two kinds is joined when they do not share a register and one
+                // instruction wrote what is read.  Two instructions can each
+                // write to the target, and then no copy is left.
                 if (s.fp16 != a.dst.fp16)
-                    merge = false;
+                    merge = (s.fp16 ? s.phys >> 1 : s.phys) != (a.dst.fp16 ? dstReg >> 1 : dstReg) &&
+                            oneWriter(i, a, b);
                 else if (s.phys == dstReg)
                     for (int l = 0; l < 4; ++l)
                         if ((b.dst.writemask & (1 << l)) &&
@@ -13128,6 +13290,10 @@ private:
             for (int l = 0; l < 4; ++l)
                 if (b.dst.writemask & (1 << l)) a.srcs[0].swizzle[l] = b.srcs[0].swizzle[l];
             a.dst.writemask |= b.dst.writemask;
+            if (b.dst.outputPin) {           // the colour stays marked as such
+                a.dst.outputPin = true;
+                a.dst.preferredPhys = b.dst.preferredPhys;
+            }
             code.erase(code.begin() + static_cast<std::ptrdiff_t>(i) + 1);
         }
     }
@@ -13728,6 +13894,7 @@ private:
     {
         std::unordered_map<int, size_t> lastUse;
         std::unordered_map<int, size_t> firstDef;
+        std::unordered_map<int, size_t> lastDef;
         std::set<int> defs;
         const bool dumpOrder = std::getenv("RSX_DUMP_ORDER") != nullptr;
         for (size_t i = 0; i < program_.instrs.size(); ++i) {
@@ -13736,6 +13903,7 @@ private:
                 defs.insert(vi.dst.index);
                 if (!firstDef.count(vi.dst.index))
                     firstDef[vi.dst.index] = i;
+                lastDef[vi.dst.index] = i;
             }
             for (const VSrc& src : vi.srcs) {
                 if (src.kind == VSrcKind::Temp)
@@ -13766,6 +13934,24 @@ private:
                 regionEndFrees[i].assign(extended.begin(), extended.end());
                 begin = program_.instrs.size();
             }
+        }
+        // A write after the last read still needs the register: packed scalars
+        // share one, and the last of them can be a value nothing reads.  Its
+        // write went into a register that already held another live value.
+        for (const int v : defs) {
+            const auto l = lastUse.find(v);
+            if (l == lastUse.end()) {
+                // Nothing reads it at all, but it is written more than once.
+                if (firstDef[v] == lastDef[v]) continue;
+                lastUse[v] = lastDef[v];
+                regionEndFrees[lastDef[v]].push_back(v);
+                continue;
+            }
+            if (l->second >= lastDef[v]) continue;
+            for (auto& [end, frees] : regionEndFrees)
+                frees.erase(std::remove(frees.begin(), frees.end(), v), frees.end());
+            l->second = lastDef[v];
+            regionEndFrees[l->second].push_back(v);
         }
 
         // PEAK LIVE COUNT - how many virtual temps are in flight at once.
@@ -14866,8 +15052,8 @@ static void populateReferencedParams(const IRFunction& entry, FpAttributes& attr
 
     for (size_t i = 0; i < entry.parameters.size(); ++i) {
         const auto& p = entry.parameters[i];
-        const bool isOut = (p.storage == StorageQualifier::Out ||
-                            p.storage == StorageQualifier::InOut);
+        // The record of an `inout` parameter is that of its input.
+        const bool isOut = p.storage == StorageQualifier::Out;
         if (isOut || usedValueIds.count(p.valueId))
             attrs.referencedParamIndices.insert(static_cast<unsigned>(i));
     }
@@ -15719,6 +15905,13 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
     const bool noEffectProgram = asm_.empty() && fpEntryHasNoEffect(entry);
     if (noEffectProgram)
         asm_.emitNop();
+    if (asm_.sourceRefused()) {
+        out.diagnostics.push_back(
+            "nv40-general-fp: a source operand has a register type the "
+            "encoder does not model; refusing");
+        out.ok = false;
+        return out;
+    }
     if (asm_.empty()) {
         out.diagnostics.push_back("nv40-general-fp: no instructions emitted");
         return out;
@@ -16084,6 +16277,13 @@ static UcodeOutput emitVertexVirtual(VirtualProgram& program,
             return out;
         }
     asm_.markLast();
+    if (asm_.sourceRefused()) {
+        out.diagnostics.push_back(
+            "nv40-general-vp: a source operand has a register type the "
+            "encoder does not model; refusing");
+        out.ok = false;
+        return out;
+    }
     if (asm_.inputConflict()) {
         out.diagnostics.push_back(
             "nv40-general: a vertex instruction addresses two distinct "
@@ -16381,9 +16581,10 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false));
         // First with every step.  The shortest program can miss the rule above
         // when one with fewer steps meets it: 8 instructions with one read stay
-        // as they were, 9 do not.  Then the one with fewer steps is taken.
+        // as they were, 9 do not.  Then the one with fewer steps is taken, with
+        // the copies alone as the last choice.
         Candidate taken;
-        for (const int steps : {kFpAllSteps, kFpCopySteps}) {
+        for (const int steps : {kFpAllSteps, kFpCopySteps, kFpPlainCopies}) {
             if (second.empty()) break;
             std::vector<Candidate> built = second;
             const bool many = registerTime(built.front().attrs.registerCount) > 1000;

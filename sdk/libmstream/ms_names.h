@@ -5,6 +5,10 @@
 #ifndef MS_NAMES_H
 #define MS_NAMES_H
 
+#define ms_adpcm_batch             __ps3dk_ms_adpcm_batch
+#define ms_adpcm_consume           __ps3dk_ms_adpcm_consume
+#define ms_adpcm_decode            __ps3dk_ms_adpcm_decode
+#define ms_adpcm_reset             __ps3dk_ms_adpcm_reset
 #define ms_bus_paths               __ps3dk_ms_bus_paths
 #define ms_stream_next_eq          __ps3dk_ms_stream_next_eq
 #define ms_dsp_find                __ps3dk_ms_dsp_find
@@ -19,6 +23,12 @@
 #define ms_jobrec                  __ps3dk_ms_jobrec
 #define ms_mix_period              __ps3dk_ms_mix_period
 #define ms_needed_size             __ps3dk_ms_needed_size
+#define ms_adpcm_left              __ps3dk_ms_adpcm_left
+#define ms_old_at                  __ps3dk_ms_old_at
+#define ms_old_free                __ps3dk_ms_old_free
+#define ms_old_give                __ps3dk_ms_old_give
+#define ms_old_planned             __ps3dk_ms_old_planned
+#define ms_old_take                __ps3dk_ms_old_take
 #define ms_plan_period             __ps3dk_ms_plan_period
 #define ms_port                    __ps3dk_ms_port
 #define ms_port_period_blocks      __ps3dk_ms_port_period_blocks
@@ -37,6 +47,7 @@
 #define ms_stream_counts           __ps3dk_ms_stream_counts
 #define ms_stream_effective        __ps3dk_ms_stream_effective
 #define ms_stream_finish           __ps3dk_ms_stream_finish
+#define ms_stream_keep             __ps3dk_ms_stream_keep
 #define ms_stream_mixed            __ps3dk_ms_stream_mixed
 #define ms_stream_open             __ps3dk_ms_stream_open
 #define ms_stream_play             __ps3dk_ms_stream_play

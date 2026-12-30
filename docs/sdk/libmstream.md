@@ -16,8 +16,8 @@ Four static PPU archives, built for both ILP32 and LP64:
 
 Each archive defines the other 52 calls and only its own initializer; calling
 the other one is a link error.  **The AT3 and MP3 names currently hold the same
-archive and play PCM streams only**: the ATRAC3 and MP3 decoders come with a
-later batch, and the names exist now so link lines need no change then.
+archive and play PCM and VAG streams**: the ATRAC3 and MP3 decoders come
+with later batches, and the names exist now so link lines need no change then.
 
 **When to use which:**
 
@@ -52,7 +52,12 @@ initializer, as for any SPU work.
    512 frames (two `cellAudio` blocks) into the next pair of ring blocks
    (blocks 0 and 1, then 2 and 3, and so on, always in that order) and returns
    its address; it waits while that pair is being played, so start the port
-   first.  Without a bound port it renders into an internal buffer and returns that.  Then call
+   first.  The address points into the port's ring itself: read or change the period at
+   once, before that pair is played.  After that it holds silence, and later another
+   period.  Without a bound port it renders into an internal buffer and returns that,
+   and the next call uses it again.  Call early enough that at least one pair is still
+   waiting to be played: a call that starts one block before its pair and is held up
+   comes too late, and the port plays silence for that block.  Then call
    `cellMSSystemGenerateCallbacks` on the thread that should run the stream
    callbacks.
 5. `cellMSSystemClose` stops the worker and returns the system memory.
@@ -74,14 +79,14 @@ for it have already advanced and their callbacks are raised.
 A call that succeeds clears the last error, as on the platform, so read
 `cellMSSystemGetLastError` right after the call that failed.  That holds across
 threads too: a `SignalSPU` on its own thread also clears it.  When they succeed,
-`cellMSCoreGetVolume1`, `cellMSStreamSetPriorityBankMaxLimit` and the
-`cellMSSulpha*` calls leave it as it was.
+`cellMSCoreGetVolume1`, `cellMSStreamSetPriorityBankMaxLimit`, `cellMSFXEQInit`
+and the `cellMSSulpha*` calls leave it as it was.
 
 ## Streams
 
 `cellMSStreamOpen` returns the lowest free stream number.  Set its format with
 `cellMSStreamSetInfo` (input type 16-bit PCM big- or little-endian, or 32-bit
-float; 1 to 8 channels; a pitch in Hz), give it a buffer with
+float, with 1 to 8 channels, or [VAG](#vag-streams) with 1 or 2; a pitch in Hz), give it a buffer with
 `cellMSStreamSetFirstRead` and, for gapless playback, the next one with
 `cellMSStreamSetSecondRead`, then `cellMSStreamPlay`.
 `cellMSStreamSetInfo` works once for each opened stream: a second call fails with
@@ -100,8 +105,7 @@ float; 1 to 8 channels; a pitch in Hz), give it a buffer with
   `CELL_MS_STREAM_AUTOCLOSE`, raises `CELL_MS_CALLBACK_CLOSESTREAM` and closes.
   `cellMSCoreStop` ends a stream the same way.  Both callbacks carry the buffer
   that was queued and its size (0 without one).  `cellMSStreamPlay` after the
-  end starts the same buffer again.  (After a stop the platform's library keeps
-  the stream silent until it is closed; here `Play` goes on.)  Callbacks run from
+  end or after a stop starts the same buffer again.  Callbacks run from
   `cellMSSystemGenerateCallbacks`, never from `SignalSPU`.  A stream has one
   pending callback, the newest: call `GenerateCallbacks` after every period, or
   a `MOREDATA` can be replaced by the next one (the end of a stream is never
@@ -110,7 +114,92 @@ float; 1 to 8 channels; a pitch in Hz), give it a buffer with
   what was pending.
 - **Pitch:** a stream reads `pitch / 48000` input frames per output frame;
   the position below one frame carries from period to period (a 44.1 kHz
-  stream reads 470 frames, then 940 in total, then 1411).
+  stream reads 470 frames, then 940 in total, then 1411).  The step is rounded down to 1/65536 frame
+  and is the same in every period.  In RPCS3 the platform's library falls about 2 frames in 100000
+  behind that at some pitches (36000, 192000); this is not copied, and not checked on a PS3.
+
+### `Play` and `SetFirstRead` while a stream plays
+
+**Threads:** calls that change a stream (open, close, `SetInfo`, `Play`, `SetFirstRead`, `SetSecondRead`)
+must not run while `cellMSSystemSignalSPU` runs in another thread.  Between two such calls they may come
+from any thread, one at a time for each stream.
+
+Both calls take effect in the next period, in which the old sound crosses over into the new one:
+
+- **`cellMSStreamPlay`** starts the buffer that is playing again, the first or the second one.
+- **`cellMSStreamSetFirstRead`** puts the new buffer in the place of the one that is playing and goes
+  on **at the same byte**, not at its beginning.  To hear it from the beginning call
+  `cellMSStreamPlay` after it.
+- **A new buffer that ends before that byte** is over at once: the stream raises
+  `CELL_MS_CALLBACK_MOREDATA` for it and goes on with the second buffer.  Without a second one the old
+  sound fades out and the stream ends.
+
+The old buffer is yours again when `cellMSStreamSetFirstRead` returns: the library has copied what it
+still needs.  It has room for 31 such sounds of one channel with 16 bits at 48000 Hz in one period, or
+fewer that are longer; when there is no room, the old sound is cut off and only the new one fades in.
+Until the period has come, further calls keep the first old sound and the last new buffer.
+
+**`initialOffset`** of `CellMSInfo` is a delay, not a place in the buffer: after each
+`cellMSStreamPlay` the sound comes that many output samples late (0 to 511; at 48000 Hz, whatever
+the pitch), and the position stays at the start of the buffer until then.  At another pitch than 48000
+the curve that leads up to the first sample can begin one or two input samples before it.  It is for
+starting several streams a few samples apart.  A PCM stream with another value ends in its first
+period, silent, with the callback of a normal end (`CELL_MS_CALLBACK_FINISHSTREAM`, or
+`CELL_MS_CALLBACK_CLOSESTREAM` with `CELL_MS_STREAM_AUTOCLOSE`).  To start inside a buffer, pass a
+later address and a smaller size.
+
+`cellMSStreamPlay` also ends a pause: the stream sounds from the beginning of its buffer in the next
+period.  It starts the [envelope](#envelopes) from its beginning and ends a release.  And it takes back
+a `cellMSCoreStop` with `CELL_MS_STOP` that no period has carried out yet.
+
+These rules were measured on the platform's library in RPCS3, not yet on a PS3.  Four differences, also
+measured in RPCS3 and not on a PS3:
+
+- After `Play` on a paused stream the status reads `CELL_MS_STREAM_ON` here; on the platform it keeps
+  the pause bit although the stream sounds.
+- `Play` after a stop that has been carried out starts the stream again here; on the platform the stream
+  ends at once, with a second `CELL_MS_CALLBACK_FINISHSTREAM` and without a sound.
+- `Play` alone starts the envelope again here.  On the platform call `cellMSEnvSetup` before that
+  `Play`: without it the sound drops to almost nothing and rises again only very slowly.
+- The delay of `initialOffset` is exact here, also with two channels and for VAG; on the platform it is
+  up to one sample off, two channels go on in the middle of a frame, and VAG plays noise.
+
+### VAG streams
+
+A stream with the input type `CELL_MS_ADPCM` plays the 16-byte blocks of a VAG file (28 samples
+each, about 3.5 times smaller than 16-bit PCM).  The SPU decodes them.  Pitch, volumes, fades,
+envelopes, the equaliser, loaded effects and the callbacks work as for PCM.
+
+- **Use it for** many or long sounds, where memory counts.  **Use PCM** when the samples must
+  stay exactly as they are, because VAG loses quality.
+- **Skip the header.**  A VAG file begins with 48 bytes that are no sound.  Give the stream the
+  address behind them and the size without them; otherwise they play as a short noise.
+- **Loops** are made with the buffers, not with the flags in the blocks, which do nothing here (as
+  on the platform).  Give the same buffer as the second one too, and it repeats without a gap:
+  `cellMSStreamSetSecondRead(s, data, size)`.
+- **Two channels** are one block for the left and one for the right in turn.  `cellMSStreamSetInfo`
+  refuses more than two with `CELL_MS_ERROR_INVAL`.
+- **Pitch** works up to 96000.  From there to 192000 the stream moves as at 96000.
+- **A loop that starts later in the sound:** give that part as the second buffer, and again in each
+  `CELL_MS_CALLBACK_MOREDATA`.  Otherwise the whole sound follows the first loop, because the buffers
+  take turns.  Sample: `samples/audio/hello-mstream-vag`.
+- **Position:** `cellMSStreamGetCurrentPlayPos` gives the start of the block that is playing (of the
+  pair of blocks with two channels).
+- **`initialOffset`** is the [delay](#play-and-setfirstread-while-a-stream-plays) that PCM has.  A value
+  outside 0 to 511 is refused with `CELL_MS_ERROR_INVAL`.
+- **Each block needs the samples before it.**  They are kept from one buffer to the next and over a
+  pause.  A stream that starts begins without them.
+- **[`Play` and `SetFirstRead` while it plays](#play-and-setfirstread-while-a-stream-plays)** move by
+  whole blocks: the place inside the block stays, and the first block follows the samples that came
+  before the block that was playing.  So a new sound begins up to 27 samples in, and not quite clean.
+  For a clean start stop the stream first, or play the new sound on a stream of its own.
+- **Size:** if the last block is cut off, the samples that are there play.  Nothing behind the given size
+  is read.  A buffer below 16 bytes has no sound.
+
+The samples are not always those of `vagconv decode`, which rounds to whole numbers after each
+step.  This library follows the platform, which keeps fractions.  In a test with noise, 1903 of 3080 samples
+differed, by 1.4 of 32768 steps on average and 15 at most; very loud sounds that reach the limits can
+differ by thousands of steps.
 
 ## Core: volumes, pause, routing, masks
 
@@ -202,16 +291,23 @@ the last value used (1 without an envelope).  Setup is refused with
 range-checked.
 
 `cellMSCoreStop(stream, CELL_MS_KEYOFF)` on a stream whose envelope has a
-`ReleaseRate` starts the release: from its current value the envelope falls
-by full scale every `ReleaseRate` milliseconds, and the stream stops (with its
-`CELL_MS_CALLBACK_FINISHSTREAM`) when it reaches 0.  Without a release,
+`ReleaseRate` starts the release: the envelope goes on, multiplied by a factor that falls from 1 to 0
+in `ReleaseRate` milliseconds, and then the stream stops (with its
+`CELL_MS_CALLBACK_FINISHSTREAM`).  So a note fades out in the same time whatever its level is.
+`cellMSEnvSetup` during a release starts both again.  Without a release,
 `KEYOFF` stops the stream like `CELL_MS_STOP`.
 
 Every stream fades in over its first 512 frames after `cellMSStreamPlay` and
 after a pause ends (a raised cosine from 0.04 to 0.96), which avoids a click.
+Changes of volume cross over in the same way.  The exception is what plays into a bus with an effect
+that works on samples: such an effect gets the sound without these fades, at a start, a pause, a stop
+and a change of volume, so an echo repeats the hard edge.  Let the sound itself begin and end softly
+there.  The platform does the same (measured in RPCS3, not on a PS3).
 Pausing a stream sounds one more period fading out, with its position held;
 `cellMSCoreStop` with `CELL_MS_STOP` sounds one more period fading out and
 advancing, then raises `CELL_MS_CALLBACK_FINISHSTREAM` and reads OFF.
+The [effects](#effects) of a stream that is stopped are called once more, with silence, and what they
+make then is heard in full; it fades out in the period after, when the stream already reads OFF.
 
 ## Priority banks
 
@@ -332,13 +428,22 @@ To write an effect, include `<cell/mstream_effect.h>` in an SPU program; the
 header has the link command and the rules.  Use effects for echoes, filters and
 delays.  For a plain tone control the equaliser costs less.
 
+**Stack:** the functions of an effect, with everything they call, have about 15 KiB of stack in
+the SPURS worker and 25 KiB in the SPU thread.  Stay well below 15 KiB.  Put large buffers into
+the work memory that each call gets (`CELL_MS_EFFECT_WORK_BYTES`, 40960 bytes), never into local
+arrays: four local arrays of 1024 floats are already too much.  Nothing checks this while the
+program runs.
+
+**DMA:** an effect that keeps data in main memory uses tag 2 (`CELL_MS_EFFECT_DMA_TAG`) and waits
+for all its transfers before it returns.  Tag 1 is the library's.
+
 **Cost:** each chain of effects takes two transforms per channel when it works on
 frequencies, plus the effects themselves.  Up to 16 streams with effects are
 rendered in one batch; more take further batches.
 
 ### Ready-made effects
 
-Six effects come with the library.  Each is in
+Thirteen effects come with the library.  Each is in
 `$PS3DK/ppu/lib/pic/multistream` as an object to link, `mstream_dsp_<name>.ppu.o`
 (with the symbols `_binary_mstream_dsp_<name>_pic_start`, `_end` and `_size`), and
 as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects from
@@ -350,32 +455,65 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
 | `softclip` | `cellMSFXSoftClipInit` | rounds the peaks off |
 | `ringmod` | `cellMSFXRingModInit` | the sound times a sine |
 | `filter` | `cellMSFXFilterInit` | one of 12 filters for each channel |
+| `para_eq` | `cellMSFXParaEQInit` | four such filters in a row for each channel, or a steep low-pass for a bass speaker |
+| `eq` | `cellMSFXEQInit` | a gain for each of the 512 bands |
+| `meter` | `cellMSFXMeterInit` | measures the peak and the RMS level, the sound passes unchanged |
 | `delay` | `cellMSFXDelayInit` | four echoes of up to 1 s, each with a filter and feedback |
+| `reverb` | `cellMSFXReverbInit` | a room: seven early reflections, then a dense tail of 0.75 to 12.7 s |
 | `compressor` | `cellMSFXCompressorInitCalc`, `InitApply` | turns a range of bands down while they are loud |
+| `multi_compressor` | `cellMSFXMultiCompressorInitCalc`, `InitApply` | the same for the channels of a bus, each with its own settings and gain |
+| `multi_compressor_TD` | the same calls | the same on samples, without a range of bands |
+| `aux_send` | `cellMSFXAuxSendInit`, `Set`, `SetVolumes` | passes the sound and sends a part of it to auxiliary returns |
+| `aux_return` | `cellMSFXAuxReturnInit`, `SetThruMix` | adds what was sent to the sound of its bus |
 
-- All but the compressor work on samples: name the bus in `cellMSCoreRoutingInit`.
+- All but `compressor`, `multi_compressor` and `eq` work on samples: name the bus in `cellMSCoreRoutingInit`.
 - The compressor works on frequencies and takes two slots with one record
   (`CellMSFXCompressorInfo`, 16-byte aligned): the first measures (`InitCalc`), the
   second changes the sound (`InitApply`).  Put them on different streams or buses
   to let one sound turn down another.  `ratio` is the rise that is left of 1 dB above
   `threshold`: 0.25 is the usual "4 to 1".  On a bus all calls share the record, so
   `attack` and `release` pass once for each call.
+- The two `multi_compressor` effects take two slots as well, with an array of one record for each
+  channel.  After `InitApply`, tell each channel what it listens to with
+  `cellMSFXMultiCompressorApplyAddInput(params, channel, measured channel)`; until then only
+  `makeupGain` works.  For a stereo bus whose sides must keep their balance, add both measured
+  channels to both sides and set `CELL_MSFX_COMPRESSOR_CHAN_VOLUMES_MAX` in `flags` of both
+  records.  `multi_compressor_TD` measures the RMS level of the samples, or the highest
+  sample with `CELL_MSFX_COMPRESSOR_PEAK_MODE`; a full level of 1.0 is 0 dB there.
+  `InitApply` does not touch `CompressorCur`: if it is 0, the sound fades in with `release`.
+- `aux_send` and `aux_return` let many sounds share one effect, such as a delay: put `aux_return`
+  into a slot of a bus and the shared effect into the next slot, and `aux_send` on the streams or
+  buses that use it.  Sends to the same channel of a return add up.  A send keeps adding while
+  its return does not run, so turn the sends off (volume 0) before you take the return away.
+  Both memories must be 16-byte aligned and stay valid while the effects play.
 - Call `Init` with the slot's parameters (`cellMSCoreGetDSPParamAddr`) while the
   slot is off, then turn it on.  The `Set` calls may change it while it plays, for
-  one channel or, with -1, for all.  A stream's effect uses channel 0.
-- The filter and the delay need memory from the application, 16-byte aligned, of
-  the size `GetNeededMemorySize` gives (384 bytes; 192,960 bytes for each channel).
+  one channel or, with -1, for all (the parametric equaliser takes no -1).  A stream's effect uses channel 0.
+- The filter, the parametric equaliser, the delay and the reverb need memory from the application,
+  16-byte aligned, of the size `GetNeededMemorySize` gives (384 bytes; 384 bytes for each
+  two channels; 192,960 bytes for each channel; 108,160 bytes for each channel).
   It must stay until the slot is empty and a period has passed.
+- `cellMSFXParaEQSetLFE` replaces the four filters of a channel by a low-pass with a fixed
+  corner.  The one with six poles is flat and falls 4 dB at 120 Hz and 31 dB at 200 Hz; the
+  one with eight is level to 0.1 dB up to 120 Hz and falls 45 dB at 160 Hz.
+- The gains of `eq` (512 floats, 16-byte aligned) belong to the application and are read for
+  every block.  `cellMSEQGet512Points` can write them from a curve.
+- `meter` writes one `CellMSFXMeter` for each channel (16-byte aligned) every 512 samples.
+  The largest values stay until the application sets them back to 0.
 - A delay time is rounded down to a multiple of 4 samples.  Every one of the four
   needs a time of at least 5.4 ms, also one whose volume is 0.
-- The delay always asks to go on, so a stream with it that was opened with
-  `CELL_MS_STREAM_AUTOCLOSE` stays open after its data.  Take the delay out of the
+- The reverb is this library's own design.  Its level, decay and swelling follow measurements of the
+  established one to about 1 dB with the usual settings and to about 3 dB with full damping or
+  diffusion; the single echoes are others.  `fDryVolume` 0 is right behind an `aux_return`.
+- The delay and the reverb always ask to go on, so a stream with one of them that was opened
+  with `CELL_MS_STREAM_AUTOCLOSE` stays open after its data.  Take the effect out of the
   slot when the echoes have faded.
 - The loudness of a distortion jumps at the limit in the lower half of the wave: a
   level that reaches `fLimit` there gives silence.
 
 Differences from the platform's effects: a channel that does not exist is refused
-where theirs writes outside the memory, delays under 10.7 ms are exact, and a
+or left alone where theirs writes outside the memory, delays under 10.7 ms are exact, the
+first two bands of each 16 in `eq` get their own gain and not that of another band, and a
 resonance of 0 or less is taken as a very small one.
 
 A filter close to 0 Hz or to 24000 Hz (about 11 Hz for the kinds with two poles
@@ -383,7 +521,9 @@ and an ordinary resonance), or with an almost endless resonance, becomes the
 plain gain that it tends to, so that a change while it plays cannot leave a sound
 that rings on or grows.  The gain of a filter is limited to 200 dB up or down.
 
-Sample: `samples/audio/hello-mstream-ready-effects`.
+Samples: `samples/audio/hello-mstream-ready-effects`, and for the equalisers, the meter,
+the `multi_compressor` effects, the send and return and the reverb
+`samples/audio/hello-mstream-bus-effects`.
 
 ## What is not rendered yet
 
@@ -394,7 +534,8 @@ Catmull-Rom cubic above it, as the platform does.  The
 following are accepted, validated and stored, but not yet part of the sound;
 they arrive with later batches:
 
-- compressed input (ATRAC3, MP3).
+- compressed input: ATRAC3 and MP3.  `cellMSStreamSetInfo` returns success and the stream reads as
+  playing, but it is silent and its position does not move.  Decode such a sound to PCM first.
 
 ## Limits and costs
 
@@ -421,5 +562,8 @@ they arrive with later batches:
   and sub-frame position, and the SPU job record's layout);
   `tests/sdk/libmstream-core-mutants.sh` proves each named check catches a
   broken line.
+- `tests/sdk/libmstream-adpcm-test.sh` checks the VAG decoder against the measured rule in exact
+  arithmetic, the SPU's half against the PPU's, and whole streams against the same sound as PCM,
+  also through both SPU workers with transfers that happen as late as they may.
 - `tests/sdk/libmstream-eq-test.sh` (curves) and `tests/sdk/libmstream-eqmix-test.sh`
   (the filter and equalised streams) compare with measured values, with controls.

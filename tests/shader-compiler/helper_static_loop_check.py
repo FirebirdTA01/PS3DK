@@ -74,8 +74,8 @@ def main():
                 compile_one(name,row['source'],row['profile'],row['refusal']);refusals+=1
     # break and continue in a helper's expanded loop are no longer gaps:
     # static-loop-early-exit-test.sh judges them by value.
-    assert (twins,refusals,accepts)==(32,4,6),(twins,refusals,accepts)
-    print(f'PASS ({twins} strict twins, {accepts} hardware-loop rows by value, {refusals} named helper-loop gaps)')
+    assert (twins,refusals,accepts)==(32,2,8),(twins,refusals,accepts)
+    print(f'PASS ({twins} strict twins, {accepts} loop rows by value, {refusals} named helper-loop gaps)')
 
 if __name__=='__main__':
     try:main()

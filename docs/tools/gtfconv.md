@@ -28,7 +28,14 @@ cargo build --release --manifest-path tools/Cargo.toml -p gtfconv
 gtfconv dds2gtf [--linear] [--texture N] IN.dds... OUT.gtf
 gtfconv gtf2dds [--texture N] IN.gtf OUT.dds
 gtfconv info [--texture N] IN.gtf
+gtfconv --version
 ```
+
+| Option | Meaning |
+|---|---|
+| `-h`, `--help` | Print the version line and usage, exit 0. |
+| `-v`, `--version` | Print `gtfconv: version <v> (PS3 Custom Toolchain)`, exit 0. |
+| `version` | The bare word `version` also prints the version line, exit 0. |
 
 ```cmd
 :: convert a DDS to a GTF file

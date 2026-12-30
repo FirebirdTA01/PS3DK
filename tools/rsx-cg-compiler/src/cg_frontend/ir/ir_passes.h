@@ -147,12 +147,21 @@ public:
     // unconditionally, in block order (the fragment general path), so a
     // value defined in an EARLIER block is available to a later one even
     // when that block does not dominate it.
-    explicit CommonSubexprElimination(bool straightLine = false) : m_straightLine(straightLine) {}
+    // mergeTextureReads: a texture read equal to an earlier one (same kind,
+    // sampler, coordinate and further operands, same result type) takes the
+    // earlier result.  Only from a block that dominates it and never in or
+    // out of a loop region, so the first read is made whenever the second
+    // would be.
+    explicit CommonSubexprElimination(bool straightLine = false, bool mergeTextureReads = false)
+        : m_straightLine(straightLine), m_mergeTextureReads(mergeTextureReads) {}
+    size_t textureReadsMerged() const { return m_textureReadsMerged; }
     const char* getName() const override { return "CommonSubexprElimination"; }
     bool runOnFunction(IRFunction& func) override;
 
 private:
     bool m_straightLine = false;
+    bool m_mergeTextureReads = false;
+    size_t m_textureReadsMerged = 0;
     // Hash an instruction for comparison
     struct InstrHash
     {

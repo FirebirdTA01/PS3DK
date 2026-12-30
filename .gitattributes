@@ -27,6 +27,8 @@ patches/** -text
 *.self binary
 *.sprx binary
 *.pkg binary
+*.h264 binary
+*.wav binary
 *.bin binary
 *.png binary
 *.jpg binary

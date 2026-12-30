@@ -120,6 +120,8 @@ def main():
     assert 'cellGcmFinish(' not in src, 'unbounded finish'
     assert 'cellGcmSetFlip(' not in src and 'cellGcmBindZcull(' not in src
     assert 'free(' not in src, 'mapped buffer freed'
+    assert src.count("if (init_shaders() < 0)") == 1, "init_shaders check missing or wrong"
+    assert src.count("if (init_geometry() < 0)") == 1, "init_geometry check missing or wrong"
     assert 'rrp_plan(claim, negative)' in src, 'tested command plan not used'
     assert src.index('snapshot(immediate, arena+DEST0, bytes)') < src.index('await_final(final, ref)'), 'late B2 snapshot'
     recovery = src[src.index('static void recovery_required(const char *where) {'):src.index('static uint32_t next_serial')]

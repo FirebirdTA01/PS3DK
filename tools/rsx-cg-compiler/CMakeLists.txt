@@ -50,6 +50,51 @@ set(_version_sh ${_repo_root}/scripts/version.sh)
 # Find a bash interpreter explicitly.  On Linux execute_process can launch
 # a .sh via its shebang, but on Windows CreateProcess refuses .sh outright
 # even inside MSYS2 — we have to invoke bash by name.
+# On a Windows host the first bash on PATH can be the WSL launcher
+# (WindowsApps or System32), which cannot open the C:/ path it is given.
+# Take the bash of Git for Windows when it is installed; PATH comes second,
+# without those folders.  -D_bash_exe=<path> still overrides both.
+set(_wsl_bash_dir "(^|/)(windowsapps|system32|sysnative)/*$")
+if(CMAKE_HOST_WIN32 AND _bash_exe)
+    # A build folder from an earlier configure can have the launcher cached.
+    file(TO_CMAKE_PATH "${_bash_exe}" _dir)
+    get_filename_component(_dir "${_dir}" DIRECTORY)
+    string(TOLOWER "${_dir}" _dir)
+    if(_dir MATCHES "${_wsl_bash_dir}")
+        message(STATUS "Not using the WSL launcher ${_bash_exe}")
+        unset(_bash_exe CACHE)
+        unset(_bash_exe)
+    endif()
+endif()
+if(CMAKE_HOST_WIN32 AND NOT _bash_exe)
+    set(_git_bash_dirs)
+    find_program(_git_exe NAMES git)
+    if(_git_exe)
+        # git.exe is in <Git>/cmd, <Git>/bin or <Git>/mingw64/bin
+        get_filename_component(_git_dir "${_git_exe}" DIRECTORY)
+        list(APPEND _git_bash_dirs "${_git_dir}/../bin" "${_git_dir}/../../bin")
+    endif()
+    foreach(_dir IN ITEMS "$ENV{ProgramFiles}" "$ENV{LOCALAPPDATA}/Programs")
+        list(APPEND _git_bash_dirs "${_dir}/Git/bin")
+    endforeach()
+    find_program(_bash_exe NAMES bash PATHS ${_git_bash_dirs} NO_DEFAULT_PATH)
+    if(NOT _bash_exe)
+        file(TO_CMAKE_PATH "$ENV{PATH}" _path)
+        set(_path_dirs)
+        foreach(_dir IN LISTS _path)
+            string(TOLOWER "${_dir}" _lower)
+            if(NOT _lower MATCHES "${_wsl_bash_dir}")
+                list(APPEND _path_dirs "${_dir}")
+            endif()
+        endforeach()
+        find_program(_bash_exe NAMES bash PATHS ${_path_dirs} NO_DEFAULT_PATH)
+    endif()
+    if(NOT _bash_exe)
+        message(FATAL_ERROR "No usable bash found. Install Git for Windows, "
+            "or pass -D_bash_exe=<path to bash.exe>. The WSL bash cannot run "
+            "scripts/version.sh from a Windows path.")
+    endif()
+endif()
 find_program(_bash_exe NAMES bash REQUIRED)
 
 # Run the generator in --format=cmake mode and include the result, which
@@ -101,6 +146,8 @@ set(SRC_CG_FRONTEND
     ${CG_FRONTEND_DIR}/frontend/lexer.cpp
     ${CG_FRONTEND_DIR}/frontend/parser.cpp
     ${CG_FRONTEND_DIR}/frontend/semantic.cpp
+    ${CG_FRONTEND_DIR}/frontend/nested_arrays.cpp
+    ${CG_FRONTEND_DIR}/frontend/struct_returns.cpp
     ${CG_FRONTEND_DIR}/frontend/symbol_table.cpp
     ${CG_FRONTEND_DIR}/frontend/types.cpp
     ${CG_FRONTEND_DIR}/builtin_shader_header.cpp
@@ -139,6 +186,7 @@ set(SRC_CONTAINER
 set(SRC_MAIN
     ${SRC_DIR}/extensions.cpp
     ${SRC_DIR}/main.cpp
+    ${SRC_DIR}/native_path.cpp
 )
 
 # --psgl-ffp-library: the fixed-function state mask -> Cg generator is
@@ -201,6 +249,21 @@ add_custom_target(cgnv2elf ALL
 
 add_executable(fp-register-remap-test EXCLUDE_FROM_ALL tests/fp_register_remap_test.cpp)
 target_include_directories(fp-register-remap-test PRIVATE ${SRC_DIR})
+
+add_executable(source-encoder-refusal-test EXCLUDE_FROM_ALL
+    tests/source_encoder_refusal_test.cpp
+    ${NV40_DIR}/nv40_vp_assembler.cpp
+    ${NV40_DIR}/nv40_fp_assembler.cpp
+)
+target_include_directories(source-encoder-refusal-test PRIVATE ${SRC_DIR})
+
+# The join round of the fragment copy step on loops made by hand.
+add_executable(fp-loop-join-unit-test EXCLUDE_FROM_ALL
+    tests/fp_loop_join_unit_test.cpp
+    ${NV40_DIR}/nv40_fp_reassign.cpp
+)
+target_include_directories(fp-loop-join-unit-test PRIVATE
+    ${NV40_DIR} $<TARGET_PROPERTY:rsx-cg-compiler,INCLUDE_DIRECTORIES>)
 
 target_include_directories(rsxcg2elf PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}    # generated version.h

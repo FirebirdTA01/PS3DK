@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 #include <memory>
@@ -15,6 +17,19 @@ struct DeclNode;
 struct TypeNode;
 
 // Source location for error reporting
+// A message with the names as in the source: Parser::moveStructDefinitions
+// calls the struct V of a block V$1.
+inline std::string withSourceNames(std::string message)
+{
+    for (size_t at = message.find('$'); at != std::string::npos; at = message.find('$', at + 1))
+    {
+        size_t end = at + 1;
+        while (end < message.size() && message[end] >= '0' && message[end] <= '9') ++end;
+        if (at > 0 && end > at + 1 && message[at - 1] != '\'') message.erase(at, end - at);
+    }
+    return message;
+}
+
 struct SourceLocation
 {
     std::string filename;
@@ -45,6 +60,7 @@ struct Semantic
 {
     std::string name;      // e.g., "POSITION", "TEXCOORD", "COLOR" — digit suffix stripped
     std::string rawName;   // original source spelling, e.g., "TEXCOORD0" — preserved for byte-exact .vpo/.fpo emit
+    std::string bracket;   // the number of TEXCOORD[010] as written, "010"; for messages only
     int index = 0;         // e.g., 0 for TEXCOORD0, 1 for TEXCOORD1
     // True when assigned by the front-end's default-binding pass for an
     // entry-point parameter the user left unbound. The established compiler
@@ -145,6 +161,9 @@ struct TypeNode
 
     // For array types
     std::shared_ptr<TypeNode> elementType;
+    // A flattened array of arrays (nested_arrays.h): the sizes of all
+    // dimensions but the first; arraySize counts all elements.
+    std::vector<int> innerSizes;
 
     // Utility methods
     bool isScalar() const { return vectorSize == 1 && matrixRows == 0 && arraySize == 0; }
@@ -211,7 +230,7 @@ struct LiteralExpr : ExprNode
     enum class LiteralKind { Int, Float, Bool };
     LiteralKind literalKind;
     std::variant<int64_t, double, bool> value;
-    std::string suffix;  // "f", "h" for half, etc.
+    std::string suffix;  // "f", "h" for half, "u" for an unsigned int, "x" for fixed
 
     LiteralExpr(SourceLocation loc, int64_t v)
         : ExprNode(ExprKind::Literal, loc), literalKind(LiteralKind::Int), value(v) {}
@@ -240,6 +259,7 @@ enum class BinaryOp
     BitwiseAnd, BitwiseOr, BitwiseXor,
     ShiftLeft, ShiftRight,
     Assign, AddAssign, SubAssign, MulAssign, DivAssign, ModAssign,
+    AndAssign, OrAssign, XorAssign, ShiftLeftAssign, ShiftRightAssign,
     Comma
 };
 
@@ -252,6 +272,112 @@ struct BinaryExpr : ExprNode
     BinaryExpr(SourceLocation loc, BinaryOp o, std::unique_ptr<ExprNode> l, std::unique_ptr<ExprNode> r)
         : ExprNode(ExprKind::Binary, loc), op(o), left(std::move(l)), right(std::move(r)) {}
 };
+
+// A number as a constant of type fixed: taken as a float, clamped to
+// [-2, 2 - 1/1024] and rounded to steps of 1/1024, halves upward (measured).
+inline double fixedValue(double value)
+{
+    const double largest = 2.0 - 1.0 / 1024.0;
+    value = static_cast<float>(value);
+    value = value > largest ? largest : value < -2.0 ? -2.0 : value;
+    return std::floor(value * 1024.0 + 0.5) / 1024.0;
+}
+
+// Round float to 16-bit half precision (ties round toward +infinity to match Cg hardware target semantics;
+// NV40 half supports normal exponent range up to 2^16, overflowing to infinity at 2^17 / exp >= 32)
+inline float halfValue(float f)
+{
+    if (std::isnan(f) || std::isinf(f)) return f;
+
+    uint32_t u;
+    std::memcpy(&u, &f, sizeof(u));
+    uint32_t sign = u & 0x80000000u;
+    int32_t exp = static_cast<int32_t>((u >> 23) & 0xFFu) - 127 + 15;
+    uint32_t mant = u & 0x7FFFFFu;
+
+    uint32_t u_out;
+    if (exp >= 32)
+    {
+        u_out = sign | 0x7F800000u;
+    }
+    else if (exp <= 0)
+    {
+        u_out = 0;
+    }
+    else
+    {
+        uint32_t rem = mant & 0x1FFFu;
+        // Round ties toward +infinity:
+        // For positive (sign == 0), tie rounds to larger magnitude (roundUp = true).
+        // For negative (sign != 0), tie rounds toward zero / +infinity (roundUp = false).
+        bool roundUp = (rem > 0x1000u) || (rem == 0x1000u && sign == 0);
+        if (roundUp)
+        {
+            mant += 0x2000u - rem;
+            if (mant & 0x800000u)
+            {
+                mant = 0;
+                exp++;
+            }
+        }
+        if (exp >= 32)
+        {
+            u_out = sign | 0x7F800000u;
+        }
+        else
+        {
+            uint32_t h_mant = (mant >> 13) & 0x3FFu;
+            u_out = sign | ((static_cast<uint32_t>(exp) + 127 - 15) << 23) | (h_mant << 13);
+        }
+    }
+
+    float res;
+    std::memcpy(&res, &u_out, sizeof(res));
+    return res;
+}
+
+// The value of an int or unsigned int after it wraps at 32 bits.
+inline int64_t wrapInteger(int64_t value, bool isUnsigned)
+{
+    const auto bits = static_cast<uint32_t>(static_cast<uint64_t>(value));
+    return isUnsigned ? static_cast<int64_t>(bits) : static_cast<int64_t>(static_cast<int32_t>(bits));
+}
+
+// + - * / % of two constants, both converted to the type of the result.
+// Nothing for another operator or a division by zero.
+inline std::optional<int64_t> foldIntegers(BinaryOp op, int64_t left, int64_t right, bool isUnsigned)
+{
+    left = wrapInteger(left, isUnsigned);
+    right = wrapInteger(right, isUnsigned);
+    switch (op)
+    {
+    case BinaryOp::Add: return wrapInteger(left + right, isUnsigned);
+    case BinaryOp::Sub: return wrapInteger(left - right, isUnsigned);
+    case BinaryOp::Mul:
+        return wrapInteger(static_cast<int64_t>(static_cast<uint64_t>(left) * static_cast<uint64_t>(right)), isUnsigned);
+    case BinaryOp::Div: if (right == 0) return std::nullopt; return wrapInteger(left / right, isUnsigned);
+    case BinaryOp::Mod: if (right == 0) return std::nullopt; return left % right;
+    default: return std::nullopt;
+    }
+}
+
+// & | ^ << >> of two constants.  A shift has the type of its left side and uses
+// the low five bits of the count (measured: 5 << 33 is 10, -8 >> 1u is -4).
+inline std::optional<int64_t> foldBits(BinaryOp op, int64_t left, int64_t right, bool isUnsigned)
+{
+    left = wrapInteger(left, isUnsigned);
+    right = wrapInteger(right, isUnsigned);
+    switch (op)
+    {
+    case BinaryOp::BitwiseAnd: return left & right;
+    case BinaryOp::BitwiseOr:  return left | right;
+    case BinaryOp::BitwiseXor: return left ^ right;
+    case BinaryOp::ShiftLeft:
+        return wrapInteger(static_cast<int64_t>(static_cast<uint64_t>(left) << (right & 31)), isUnsigned);
+    case BinaryOp::ShiftRight: return left >> (right & 31);
+    default: return std::nullopt;
+    }
+}
 
 // Unary operations
 enum class UnaryOp
@@ -322,6 +448,9 @@ struct TernaryExpr : ExprNode
     std::unique_ptr<ExprNode> condition;
     std::unique_ptr<ExprNode> thenExpr;
     std::unique_ptr<ExprNode> elseExpr;
+    // Beside a fixed in a division or in another ?:, where a vertex program
+    // limits the numbers of a whole (d ? 3 : 1) inside this one too.
+    bool limitsWholeArms = false;
 
     TernaryExpr(SourceLocation loc, std::unique_ptr<ExprNode> cond,
                 std::unique_ptr<ExprNode> then_, std::unique_ptr<ExprNode> else_)
@@ -334,6 +463,9 @@ struct CastExpr : ExprNode
 {
     std::shared_ptr<TypeNode> targetType;
     std::unique_ptr<ExprNode> operand;
+    // Set by nested_arrays.h on an index of an array of arrays: the size of
+    // its dimension, checked where the value is known.  0: no limit.
+    int indexBound = 0;
 
     CastExpr(SourceLocation loc, std::shared_ptr<TypeNode> type, std::unique_ptr<ExprNode> op)
         : ExprNode(ExprKind::Cast, loc), targetType(type), operand(std::move(op)) {}
@@ -600,6 +732,7 @@ struct ParamDecl : DeclNode
 {
     std::shared_ptr<TypeNode> type;
     StorageQualifier storage = StorageQualifier::In;  // default is 'in'
+    bool isConst = false;  // `const`; the storage stays In or Uniform
     Semantic semantic;
     std::unique_ptr<ExprNode> defaultValue;  // nullable
 

@@ -503,6 +503,11 @@ bool TypeOperations::isAssignmentOp(BinaryOp op)
     case BinaryOp::MulAssign:
     case BinaryOp::DivAssign:
     case BinaryOp::ModAssign:
+    case BinaryOp::AndAssign:
+    case BinaryOp::OrAssign:
+    case BinaryOp::XorAssign:
+    case BinaryOp::ShiftLeftAssign:
+    case BinaryOp::ShiftRightAssign:
         return true;
     default:
         return false;
@@ -520,8 +525,8 @@ ScalarKind TypeOperations::promoteScalars(ScalarKind a, ScalarKind b)
     // If one is unsigned and one is signed, prefer unsigned if same rank
     if (rankA == rankB)
     {
-        // Prefer the first one, or unsigned if applicable
-        return a;
+        // int + unsigned int is an unsigned int in either order.
+        return b == ScalarKind::UInt || b == ScalarKind::UShort || b == ScalarKind::UChar ? b : a;
     }
 
     return (rankA > rankB) ? a : b;
@@ -632,6 +637,12 @@ CgType TypeOperations::binaryOpResultType(BinaryOp op, const CgType& left, const
         return right;
     }
 
+    // A shift has the type of its left side: -8 >> 1u is -4, and a short stays
+    // a short, so 65535 << 16 of an unsigned short is 0 (measured).
+    if (op == BinaryOp::ShiftLeft || op == BinaryOp::ShiftRight)
+        return right.isVector() && right.vectorSize() > left.vectorSize()
+            ? CgType::Vec(left.scalarKind(), right.vectorSize()) : left;
+
     // Arithmetic and bitwise operators: promote types
     return promoteTypes(left, right);
 }
@@ -652,6 +663,15 @@ CgType TypeOperations::unaryOpResultType(UnaryOp op, const CgType& operand)
         return CgType::Bool();
 
     case UnaryOp::Negate:
+        // -b is an int, although b + b is a bool (measured through overloads):
+        // bool s = -b; stores 1 for a true b.
+        if (operand.scalarKind() == ScalarKind::Bool && !operand.isArray())
+        {
+            if (operand.isVector()) return CgType::Vec(ScalarKind::Int, operand.vectorSize());
+            if (operand.isScalar()) return CgType::Int();
+        }
+        return operand;
+
     case UnaryOp::BitwiseNot:
     case UnaryOp::PreIncrement:
     case UnaryOp::PreDecrement:
@@ -725,7 +745,11 @@ bool TypeOperations::isBinaryOpValid(BinaryOp op, const CgType& left, const CgTy
     // Bitwise operations require integral types
     if (isBitwiseOp(op))
     {
-        return left.isIntegral() && right.isIntegral() &&
+        // A bool is 0 or 1 here, but nothing shifts a bool.  1.9 as the count
+        // of a shift is 1 (measured).
+        const auto whole = [](const CgType& type) { return type.isIntegral() || type.scalarKind() == ScalarKind::Bool; };
+        const bool shift = op == BinaryOp::ShiftLeft || op == BinaryOp::ShiftRight;
+        return (shift ? left.isIntegral() : whole(left)) && (whole(right) || (shift && right.isNumeric())) &&
                areComponentWiseCompatible(left, right);
     }
 
@@ -763,8 +787,9 @@ bool TypeOperations::isUnaryOpValid(UnaryOp op, const CgType& operand)
     case UnaryOp::PreDecrement:
     case UnaryOp::PostIncrement:
     case UnaryOp::PostDecrement:
-        // Increment/decrement require numeric lvalue
-        return operand.isNumeric();
+        // Increment/decrement require numeric lvalue; a bool is none here
+        // (C1022), although b += 1 is accepted.
+        return operand.isNumeric() && operand.scalarKind() != ScalarKind::Bool;
 
     default:
         return false;
@@ -803,8 +828,8 @@ int scalarRank(ScalarKind kind)
     case ScalarKind::UShort: return 3;
     case ScalarKind::Int:    return 4;
     case ScalarKind::UInt:   return 4;
-    case ScalarKind::Half:   return 5;
-    case ScalarKind::Fixed:  return 6;
+    case ScalarKind::Fixed:  return 5;   // fixed + half is a half (measured)
+    case ScalarKind::Half:   return 6;
     case ScalarKind::Float:  return 7;
     default:                 return 0;
     }

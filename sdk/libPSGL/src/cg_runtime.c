@@ -173,6 +173,16 @@ static void cg_init_parameter(PSGLcgProgram *program, uint32_t index,
             uint16_t cg_var;
             uint16_t cg_dir;
 
+            /* The parent of array elements or struct members has no
+             * resource.  It keeps its place, so that an index here is an
+             * index of the program's map, but has no name: nothing can be
+             * set through it, and `a` finds `a[0]` as in a raw container. */
+            if (cellCgbMapGetValue(&program->cgb_program, index) == 0xffffu) {
+                parameter->resource = CG_UNDEFINED;
+                parameter->resource_index = -1;
+                return;
+            }
+
             cellCgbMapGetName(&program->cgb_program, index,
                               parameter->name, &name_len);
 
@@ -700,7 +710,7 @@ CG_API CGparameter CGENTRY cgGetNamedParameter(CGprogram prog,
                                                const char *name)
 {
     PSGLcgProgram *program = psgl_cg_program(prog);
-    if (!program || !name) return NULL;
+    if (!program || !name || !name[0]) return NULL;
     for (uint32_t i = 0; i < program->parameter_count; i++) {
         if (cg_streq(program->parameters[i].name, name))
             return (CGparameter)&program->parameters[i];
@@ -716,22 +726,31 @@ CG_API CGparameter CGENTRY cgGetNamedProgramParameter(CGprogram prog,
     CGenum name_space, const char *name)
 { (void)name_space; return cgGetNamedParameter(prog, name); }
 
+/* The first parameter from `index` on that is not a parent (see
+ * cg_init_parameter). */
+static CGparameter cg_parameter_from(PSGLcgProgram *program, uint32_t index)
+{
+    for (; program && index < program->parameter_count; index++) {
+        if (program->parameters[index].resource != CG_UNDEFINED ||
+            program->parameters[index].name[0])
+            return (CGparameter)&program->parameters[index];
+    }
+    return NULL;
+}
+
 CG_API CGparameter CGENTRY cgGetFirstParameter(CGprogram prog,
                                                CGenum name_space)
 {
     PSGLcgProgram *program = psgl_cg_program(prog);
     (void)name_space;
-    return (program && program->parameter_count) ?
-        (CGparameter)&program->parameters[0] : NULL;
+    return cg_parameter_from(program, 0u);
 }
 
 CG_API CGparameter CGENTRY cgGetNextParameter(CGparameter current)
 {
     PSGLcgParameter *parameter = psgl_cg_parameter(current);
     PSGLcgProgram *program = parameter ? parameter->program : NULL;
-    if (!program || parameter->index + 1u >= program->parameter_count)
-        return NULL;
-    return (CGparameter)&program->parameters[parameter->index + 1u];
+    return program ? cg_parameter_from(program, parameter->index + 1u) : NULL;
 }
 
 CG_API CGparameter CGENTRY cgGetFirstLeafParameter(CGprogram prog,

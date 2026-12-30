@@ -175,44 +175,19 @@ bool DeadCodeElimination::runOnFunction(IRFunction& func)
     // Step 1: Find all values that are actually used
     computeUsedValues(func);
 
-    // Step 2: Remove instructions whose results are never used
+    // Compact each block once, keeping the surviving instructions in order.
     for (auto& block : func.blocks)
     {
-        auto it = block->instructions.begin();
-        while (it != block->instructions.end())
-        {
-            IRInstruction* inst = it->get();
-
-            // Keep instructions with no result (side effects) or with used results
-            bool keep = true;
-            if (inst->result != InvalidIRValue)
-            {
-                // Has a result - only keep if used
-                if (m_usedValues.find(inst->result) == m_usedValues.end())
-                {
-                    // Result not used - check for side effects or potential outputs
-                    if (!hasSideEffects(inst) && !mightBeShaderOutput(inst))
-                    {
-                        keep = false;
-                    }
-                }
-            }
-            else
-            {
-                // No result - always keep (terminators, stores, etc.)
-            }
-
-            if (!keep)
-            {
-                it = block->instructions.erase(it);
-                m_stats.instructionsRemoved++;
-                changed = true;
-            }
-            else
-            {
-                ++it;
-            }
-        }
+        auto& code = block->instructions;
+        const auto end = std::remove_if(code.begin(), code.end(), [this](const auto& inst) {
+            return inst->result != InvalidIRValue &&
+                   m_usedValues.find(inst->result) == m_usedValues.end() &&
+                   !hasSideEffects(inst.get()) && !mightBeShaderOutput(inst.get());
+        });
+        if (end == code.end()) continue;
+        m_stats.instructionsRemoved += static_cast<int>(code.end() - end);
+        code.erase(end, code.end());
+        changed = true;
     }
 
     return changed;
@@ -222,11 +197,16 @@ void DeadCodeElimination::computeUsedValues(IRFunction& func)
 {
     // Start with outputs and work backwards
     std::vector<IRValueID> worklist;
+    std::unordered_map<IRValueID, const IRInstruction*> definitions;
 
     for (auto& block : func.blocks)
     {
         for (auto& inst : block->instructions)
         {
+            // Like getDefinition, keep the first instruction for each result ID.
+            if (inst->result != InvalidIRValue)
+                definitions.emplace(inst->result, inst.get());
+
             // All operands of side-effecting instructions are used
             if (hasSideEffects(inst.get()) || inst->result == InvalidIRValue)
             {
@@ -248,11 +228,10 @@ void DeadCodeElimination::computeUsedValues(IRFunction& func)
         IRValueID id = worklist.back();
         worklist.pop_back();
 
-        // Find the instruction that defines this value
-        IRInstruction* def = IRPassUtils::getDefinition(func, id);
-        if (def)
+        const auto def = definitions.find(id);
+        if (def != definitions.end())
         {
-            for (IRValueID op : def->operands)
+            for (IRValueID op : def->second->operands)
             {
                 if (op != InvalidIRValue && m_usedValues.find(op) == m_usedValues.end())
                 {
@@ -426,9 +405,10 @@ IRConstant* ConstantFolding::foldBinaryOp(IRFunction& func, IROp op,
     const bool rhsUInt = std::holds_alternative<uint32_t>(rhs->value);
     if ((lhsInt || lhsUInt) && (rhsInt || rhsUInt))
     {
-        const bool isUnsigned = lhsUInt || rhsUInt ||
-                                lhs->type.baseType == IRType::UInt32 ||
-                                rhs->type.baseType == IRType::UInt32;
+        // A shift has the type of its left side: -8 >> 1u is -4.
+        const bool shift = op == IROp::Shl || op == IROp::Shr;
+        const bool isUnsigned = lhsUInt || lhs->type.baseType == IRType::UInt32 ||
+                                (!shift && (rhsUInt || rhs->type.baseType == IRType::UInt32));
         if (isUnsigned)
         {
             const uint32_t a = lhsUInt ? std::get<uint32_t>(lhs->value)
@@ -466,7 +446,8 @@ IRConstant* ConstantFolding::foldBinaryOp(IRFunction& func, IROp op,
         else
         {
             const int32_t a = std::get<int32_t>(lhs->value);
-            const int32_t b = std::get<int32_t>(rhs->value);
+            const int32_t b = rhsUInt ? static_cast<int32_t>(std::get<uint32_t>(rhs->value))
+                                      : std::get<int32_t>(rhs->value);
             int32_t result = 0;
             switch (op)
             {
@@ -706,6 +687,8 @@ size_t CommonSubexprElimination::InstrHash::operator()(const IRInstruction* inst
                              inst->resultType.matrixRows * 5 + inst->resultType.matrixCols) +
             0x9e3779b9 + (hash << 6) + (hash >> 2);
     hash ^= std::hash<int>()(inst->componentIndex) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+    hash ^= std::hash<bool>()(inst->halfArgument) + (hash << 1);
+    hash ^= std::hash<bool>()(inst->texFixedResult) + (hash << 2);
     hash ^= std::hash<IRValueID>()(inst->uniformSource) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
     hash ^= std::hash<int>()(static_cast<int>(inst->arrayIndexKind));
     if (inst->uniformStructRead) {
@@ -741,6 +724,7 @@ bool CommonSubexprElimination::InstrEqual::operator()(const IRInstruction* a,
         a->resultType.arraySize != b->resultType.arraySize) return false;
     if (a->componentIndex != b->componentIndex) return false;
     if (a->halfArgument != b->halfArgument) return false;
+    if (a->texFixedResult != b->texFixedResult) return false;
     // A helper may read the global hidden by an entry parameter of the
     // same name. Equal element indices do not make those loads equal.
     if (a->uniformSource != b->uniformSource) return false;
@@ -915,22 +899,35 @@ bool CommonSubexprElimination::runOnFunction(IRFunction& func)
                 }
                 regionCandidates.clear();
             }
-            // Only consider pure operations
-            if (!IRPassUtils::isPure(inst->op) || inst->result == InvalidIRValue)
+            // Only consider pure operations, and texture reads when asked.
+            // A read is not "pure" for the other passes (it is never moved),
+            // but two equal reads give the same value.
+            const bool textureRead = m_mergeTextureReads &&
+                (inst->op == IROp::TexSample || inst->op == IROp::TexSampleLod ||
+                 inst->op == IROp::TexSampleGrad || inst->op == IROp::TexSampleProj ||
+                 inst->op == IROp::TexSampleBias);
+            if ((!IRPassUtils::isPure(inst->op) && !textureRead) || inst->result == InvalidIRValue)
             {
                 continue;
             }
+            // Not inside a loop region, neither as the first nor as the second.
+            if (textureRead && regionDepth > 0)
+                continue;
 
-            // Reuse an equivalent expression only from a dominating block
+            // Reuse an equivalent expression only from a dominating block.  A
+            // texture read takes real dominance only, not the straight-line
+            // order: the earlier read must be made on every path to this one.
             auto& candidates = m_exprMap[inst.get()];
             IRValueID reuse = InvalidIRValue;
             for (const auto& c : candidates)
-                if (dom[bi][c.second] || (rpo[c.second] < n && rpo[bi] < n && rpo[c.second] < rpo[bi]))
+                if (dom[bi][c.second] ||
+                    (!textureRead && rpo[c.second] < n && rpo[bi] < n && rpo[c.second] < rpo[bi]))
                 { reuse = c.first; break; }
             if (reuse != InvalidIRValue)
             {
                 replacements[inst->result] = reuse;
                 m_stats.instructionsRemoved++;
+                if (textureRead) ++m_textureReadsMerged;
                 // The survivor keeps the short-circuit RHS tag even when a merged
                 // copy is eager: the lowering then refuses an RHS sqrt shared with
                 // an ordinary use (short-root-comparison), and the fragment
