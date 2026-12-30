@@ -749,7 +749,7 @@ fn command_round_trip() {
     let args = ["create", "--video", "v.h264", "--lpcm", "a.pcm", "--fps", "24000/1001", "--mux-rate", "60000", "o.pam"];
     let (code, _, err) = tool(&dir, &args);
     assert_eq!(code, 0, "{err}");
-    // The library function gives the same bytes.
+    // The library function gives the same bytes; pamf-gui is compared with that one.
     let options = CreateOptions { frame_rate: FrameRate::from_name("23.976"), mux_rate: 60_000 };
     assert!(std::fs::read(dir.join("o.pam")).unwrap() == create_pamf(&video, Some(&lpcm(50)), &options).unwrap());
     let (code, info, _) = tool(&dir, &["info", "o.pam"]);

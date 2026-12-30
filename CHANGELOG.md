@@ -15,13 +15,21 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`pamf-gui`: create, inspect, extract and rebuild PAMF files in a window.**  Opens H.264 video
+  and optional WAV/LPCM sound to create a PAMF, inspects and extracts chosen streams from a PAMF,
+  and rebuilds a PAMF from a template and replacement streams, using the libraries of `pamftool`
+  and `project-file`.  Making and writing run in the background with the window locked; asks before
+  replacing existing files (naming every file that would be replaced, checking each file's identity
+  again before writing), restores old files if a multi-stream write fails partway, refuses to
+  overwrite any input (including through links) or non-regular file, and keeps write errors visible
+  until dismissed or a new write is tried.  See `docs/tools/pamf-gui.md`.
+
 - **`vag-gui` opens and saves VAG projects.** Open a WAV, AIFF or AIFF-C
   sound, set the loop and output, and save a `.vagproj` for `vagconv build`.
   The editor shows the source and playback rates when a project overrides
   the rate. It asks before discarding settings and refuses to save a project
   when edits or a changed source would give a different sound. See
   [the project guide](docs/tools/vag-gui.md#save-a-vag-project).
-
 - **`pamftool build`: a PAMF from a project file.**  A `.pamfproj` file beside the sources names the
   video, the sound, the settings and the output of one `create`, with paths that work on Windows and
   Linux.  The sound may be a WAV file (48 kHz, 16 bit, stereo).  An unknown, doubled or wrong entry is

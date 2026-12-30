@@ -27,9 +27,5 @@ same-file = "1.0"
 sound-edit = { path = "../sound-edit" }
 vagconv = { path = "../vagconv" }
 
-# The number of a file on its disk; same-file uses it for the same purpose.
-[target.'cfg(windows)'.dependencies]
-winapi-util = "0.1"
-
 [dev-dependencies]
 tempfile = "3"
