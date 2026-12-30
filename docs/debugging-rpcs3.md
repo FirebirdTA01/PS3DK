@@ -138,8 +138,9 @@ GDB can find the Windows-built application's source. Keep the release-wait
 assignment and breakpoint commands in that copy. A Windows path is not a
 Linux filesystem path.
 
-The acceptance run used a locally built Linux GDB 14.2. It does not validate the
-released Linux GDB package or a Windows-hosted GDB executable. Compact PS3 `.opd`
+The acceptance run used a locally built Linux GDB 14.2. The Windows GDB of a trial
+release build passed the same steps on both ABIs. The packaged Linux GDB was not
+part of these runs. Compact PS3 `.opd`
 descriptor handling remains separate toolchain work; do not infer general
 function-call or descriptor support from this source-breakpoint sample.
 
@@ -196,18 +197,10 @@ machine that built it either; a GDB built with Python works the same for the
 command files in this guide.
 
 The Windows-hosted `powerpc64-ps3-elf-gdb.exe` needs a real iconv, not GDB's
-stand-in for it.  Without one, GDB cannot convert a symbol name from the host
-encoding (CP1252 on Windows) to UTF-32, so every name lookup (`break main`,
-`info address`) fails with `could not convert ... to UTF-32` and
-`set host-charset UTF-8` is refused.  The mingw-w64 cross-build has no packaged
-iconv, so `scripts/build-ppu-toolchain.sh` builds GNU libiconv 1.19.1 static
-for the host triple (pinned like GMP and MPFR) and gives it to GDB with
-`--with-libiconv-prefix`; `scripts/package-windows-release.sh` then checks the
-shipped `.exe` carries the `libiconv_open` / `_libiconv_version` symbols
-(`tests/host/gdb-iconv-check-test.sh` covers that check).  The Linux GDB does
-not need this: it picks up the system iconv, and the RPCS3 GDB stub sends no
-XML target description, so the Windows build's missing expat costs nothing
-against RPCS3.
+stand-in: without one, GDB cannot convert a symbol name from the host encoding
+to UTF-32, so every name lookup (`break main`, `info address`) fails.  The
+toolchain build therefore links GNU libiconv static for the Windows host triple,
+pinned like GMP and MPFR.
 The two configure quirks below cost time if forgotten: GDB's
 configure re-runs the sub-project configure steps and refuses when
 `CPPFLAGS`/`LDFLAGS` differ between runs (delete `config.cache` and re-run

@@ -15,6 +15,7 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **The Windows SDK contains GDB for PPU programs**, `ppu/bin/powerpc64-ps3-elf-gdb.exe`.  It needs no other DLLs and works with the RPCS3 workflow in [the debugging guide](docs/debugging-rpcs3.md).
 - **`vagconv encode --exact-loop` fits a loop to whole VAG blocks.** It adjusts
   the sample rate and reports any silence added before the sound. See the
   [loop guide](docs/tools/vagconv.md#fit-a-loop-to-whole-blocks).
@@ -299,14 +300,7 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
-- **Windows GDB: a real iconv, so name lookups work.**  The mingw-w64 cross-build
-  had no iconv, so GDB used its stand-in and could not convert a symbol name from
-  the host encoding (CP1252) to UTF-32: every `break main` / `info address` failed
-  with `could not convert ... to UTF-32` and `set host-charset UTF-8` was refused.
-  `scripts/build-ppu-toolchain.sh` now builds GNU libiconv 1.19.1 static for the
-  Windows host triple (pinned like GMP and MPFR) and gives it to GDB with
-  `--with-libiconv-prefix`; `scripts/package-windows-release.sh` checks the shipped
-  `.exe` carries the libiconv symbols.  The Linux GDB is unaffected (system iconv).
+- **The Linux GDB no longer needs the Python library of the machine that built it.**  The packaged one did not start without `libpython3.14`.
 - **`libmstream`: `cellMSStreamPlay` and `cellMSStreamSetFirstRead` on a stream that is playing** work as on
   the platform.  `Play` had no effect but a fade-in; now it starts the buffer again.  `SetFirstRead` started
   the new buffer at its beginning with a hard cut, which could be heard as a click; now it goes on at the

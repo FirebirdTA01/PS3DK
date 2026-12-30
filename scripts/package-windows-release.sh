@@ -100,7 +100,7 @@ check_gdb_imports() {
         dll="${dll,,}"
         case "$dll" in
             kernel32.dll) has_kernel32=1 ;;
-            kernel32.dll|msvcrt.dll|user32.dll|advapi32.dll|shell32.dll|ws2_32.dll| \
+            msvcrt.dll|user32.dll|advapi32.dll|shell32.dll|ws2_32.dll| \
             bcrypt.dll|ncrypt.dll|gdi32.dll|ole32.dll|version.dll|winmm.dll| \
             iphlpapi.dll|psapi.dll|setupapi.dll|dbghelp.dll|uxtheme.dll| \
             dwmapi.dll|shlwapi.dll|oleaut32.dll|wininet.dll|crypt32.dll|secur32.dll| \
