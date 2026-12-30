@@ -1,0 +1,103 @@
+# TRIAL BRANCH ONLY, never in a PR: do the PS3 files of the toolchains depend on
+# the system that builds them?  One commit, no cache of any kind.
+# a and b: 26.04 twice, what differs there does not come from the system.
+# c: 24.04, compared with a.
+name: Trial - target files of 24.04 and 26.04
+on:
+  push:
+    branches: [trial/linux-host-abi]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.target }} ${{ matrix.side }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ppu, spu]
+        side: [a, b, c]
+        include:
+          - { side: a, os: ubuntu-26.04 }
+          - { side: b, os: ubuntu-26.04 }
+          - { side: c, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+              build-essential gcc-12 g++-12 cmake ninja-build texinfo \
+              bison flex libgmp-dev libmpfr-dev libmpc-dev libisl-dev \
+              zlib1g-dev libreadline-dev libncurses-dev libexpat1-dev \
+              libssl-dev libelf-dev python3 python3-dev git wget patch \
+              autoconf automake libtool zip unzip
+
+      - name: Versions of this system
+        run: |
+          lsb_release -ds; git rev-parse HEAD
+          for t in gcc ld autoconf automake libtoolize makeinfo bison flex m4 perl; do echo "$t: $($t --version | head -1)"; done
+
+      - name: Bootstrap upstream sources
+        run: |
+          source scripts/env.sh
+          ./scripts/bootstrap.sh
+
+      - name: Build
+        run: |
+          source scripts/env.sh
+          ./scripts/build-${{ matrix.target }}-toolchain.sh
+
+      - name: The host programs, for 24.04
+        if: matrix.side == 'c'
+        run: |
+          source scripts/env.sh
+          python3 -I scripts/check-linux-host-abi.py "$PS3DEV/${{ matrix.target }}"
+          docker run --rm -v "$PS3DEV/${{ matrix.target }}:/package:ro" -v "$PWD/scripts:/scripts:ro" \
+              ubuntu:24.04 bash /scripts/linux-clean-start.sh --install /package
+
+      - name: Pack
+        if: always()
+        run: |
+          source scripts/env.sh
+          tar -C "$PS3DEV" -cJf /tmp/tree.tar.xz ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: tree-${{ matrix.target }}-${{ matrix.side }}
+          path: /tmp/tree.tar.xz
+          retention-days: 3
+
+  compare:
+    name: compare ${{ matrix.target }}
+    needs: build
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ppu, spu]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash trial/compare-test.sh
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: tree-${{ matrix.target }}-*
+          path: trees
+      - name: Compare
+        run: |
+          for s in a b c; do mkdir -p t/$s; tar -C t/$s -xf trees/tree-${{ matrix.target }}-$s/tree.tar.xz; done
+          mkdir lists; rc=0
+          echo "== 26.04 and 26.04"; python3 -I trial/compare-target-files.py t/a t/b lists/26-26.txt || rc=1
+          echo "== 26.04 and 24.04"; python3 -I trial/compare-target-files.py t/a t/c lists/26-24.txt || rc=1
+          exit $rc
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: lists-${{ matrix.target }}
+          path: lists
