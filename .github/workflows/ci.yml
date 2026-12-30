@@ -541,6 +541,33 @@ jobs:
           python3 tests/host/ps3dk-prof-runtime/auto-ring-test.py --out "$RUNNER_TEMP/auto-ring-core-address" --sanitize address
           python3 tests/host/ps3dk-prof-runtime/auto-ring-test.py --out "$RUNNER_TEMP/auto-ring-core-thread" --sanitize thread --case core
 
+      # ps3dk-prof clockmap: an independent exact (Fraction vertex/ray) cross-check of the solver on fixed cases
+      # plus a fixed-seed random corpus, with the checker's own self-tests and runner controls (crash, truncation,
+      # stderr with exit 0, wrong count, hang).  The larger multi-seed run is local evidence.
+      - name: ps3dk-prof clockmap exact cross-check
+        run: python3 -B tools/ps3dk-prof/tests/clockmap_check.py tools/target/debug/examples/clockmap_cases --seed 1 --cases 1000 --timeout 300 --self-test --runner-controls
+
+      # The release workflow runs every shipped tool with --version and fails
+      # the release on one that rejects it; check the same list here.
+      - name: Every shipped Rust tool answers --version
+        run: |
+          bins="$(./scripts/list-rust-bins.sh)"
+          [ -n "$bins" ] || { echo "::error::list-rust-bins.sh listed no binaries"; exit 1; }
+          for bin in $bins; do
+            "tools/target/debug/$bin" --version
+          done
+
+  # Each runtime suite reads captures with the reader from its own checkout.
+  prof-ring-runtime:
+    name: Profiler report ring runtime
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the profiler reader
+        working-directory: tools
+        run: cargo build --locked -p ps3dk-prof --bin ps3dk-prof
+
       - name: Report ring attach and native pre-wrap tail (runtime, not enabled)
         run: |
           for case in ring ringwrap ringrun ringmeta ringshort ringstop ringlabel ringflip ringsegment; do
@@ -577,6 +604,16 @@ jobs:
             python3 tests/host/ps3dk-prof-runtime/auto-runtime-test.py --case "$case" --out "$RUNNER_TEMP/auto-runtime-$case"
             python3 tests/host/ps3dk-prof-runtime/auto-runtime-test.py --case "$case" --sanitize address --out "$RUNNER_TEMP/auto-runtime-$case-address"
           done
+
+  prof-auto-rsx:
+    name: Profiler automatic RSX controls
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the profiler reader
+        working-directory: tools
+        run: cargo build --locked -p ps3dk-prof --bin ps3dk-prof
 
       - name: Automatic RSX initialization, wire and queue controls
         run: |
@@ -733,22 +770,6 @@ jobs:
           done
           bash tests/host/ps3dk-prof-runtime/run-queued-parallel.sh "$auto_runtime_list" 193
           python3 tests/host/ps3dk-prof-runtime/auto-lease-mutants.py --baseline "$RUNNER_TEMP/auto-runtime-lease" --out "$RUNNER_TEMP/auto-lease-mutants"
-
-      # ps3dk-prof clockmap: an independent exact (Fraction vertex/ray) cross-check of the solver on fixed cases
-      # plus a fixed-seed random corpus, with the checker's own self-tests and runner controls (crash, truncation,
-      # stderr with exit 0, wrong count, hang).  The larger multi-seed run is local evidence.
-      - name: ps3dk-prof clockmap exact cross-check
-        run: python3 -B tools/ps3dk-prof/tests/clockmap_check.py tools/target/debug/examples/clockmap_cases --seed 1 --cases 1000 --timeout 300 --self-test --runner-controls
-
-      # The release workflow runs every shipped tool with --version and fails
-      # the release on one that rejects it; check the same list here.
-      - name: Every shipped Rust tool answers --version
-        run: |
-          bins="$(./scripts/list-rust-bins.sh)"
-          [ -n "$bins" ] || { echo "::error::list-rust-bins.sh listed no binaries"; exit 1; }
-          for bin in $bins; do
-            "tools/target/debug/$bin" --version
-          done
 
   host-tools-cxx:
     name: C/C++ host tools build (linux)
@@ -925,11 +946,6 @@ jobs:
 
       - name: Test shader-compiler suite runner self-check
         run: bash tests/shader-compiler/suite-runner-test.sh
-
-      - name: Test the shader predication mutation sweep (guards over mutated real outputs)
-        env:
-          RSX_CG_COMPILER: ${{ github.workspace }}/tools/rsx-cg-compiler/build/rsx-cg-compiler
-        run: python3 tests/shader-compiler/mutation-sweep.py all
 
       - name: Test the shader predication mutation sweep self-controls
         env:
@@ -3336,12 +3352,6 @@ jobs:
       - name: Test -DNAME / -DNAME=VALUE macro definition and identifier refusal
         run: bash tests/shader-compiler/def-option-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
-      # LAST of the shader-compiler steps on purpose: it runs every sibling
-      # script against a compiler that CRASHES instead of refusing, so it is
-      # only meaningful once those scripts have been seen green normally.
-      - name: No guard may read a crash as a refusal
-        run: bash tests/shader-compiler/refusal-status-adversary-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
-
       - name: Test shader corpus fetch metadata and destination guards
         run: bash tests/shader-corpus/fetch-shader-corpus-test.sh
 
@@ -3358,6 +3368,58 @@ jobs:
         env:
           CC: cc
         run: bash tests/regression/shader-differential/f32-gate-test.sh
+
+  # Build from this checkout in each job. The refusal suite also needs
+  # rsxcg2elf and cgnv2elf beside the compiler for its sibling scripts.
+  shader-mutation-sweep:
+    name: Shader predication mutation sweep
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+              libelf-dev cmake ninja-build python3 \
+              libgmp-dev libssl-dev zlib1g-dev
+
+      - name: Build rsx-cg-compiler
+        run: |
+          cmake -S tools/rsx-cg-compiler -B tools/rsx-cg-compiler/build \
+              -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build tools/rsx-cg-compiler/build --target rsx-cg-compiler rsxcg2elf cgnv2elf
+
+      - name: Test the shader predication mutation sweep (guards over mutated real outputs)
+        env:
+          RSX_CG_COMPILER: ${{ github.workspace }}/tools/rsx-cg-compiler/build/rsx-cg-compiler
+        run: python3 tests/shader-compiler/mutation-sweep.py all
+
+  # A passing adversary run is meaningful only alongside passing ordinary
+  # guards. Both this job and host-tools-cxx must pass on the same commit.
+  shader-refusal-status:
+    name: Shader refusal status checks
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+              libelf-dev cmake ninja-build python3 \
+              libgmp-dev libssl-dev zlib1g-dev
+
+      - name: Build rsx-cg-compiler
+        run: |
+          cmake -S tools/rsx-cg-compiler -B tools/rsx-cg-compiler/build \
+              -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build tools/rsx-cg-compiler/build --target rsx-cg-compiler rsxcg2elf cgnv2elf
+
+      - name: No guard may read a crash as a refusal
+        env:
+          PS3TC_ADVERSARY_VERBOSE: "1"
+        run: bash tests/shader-compiler/refusal-status-adversary-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
   host-tools-windows:
     name: Host tools build (windows mingw64)
