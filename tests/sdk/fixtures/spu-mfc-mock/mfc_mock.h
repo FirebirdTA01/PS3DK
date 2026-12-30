@@ -44,7 +44,9 @@ extern unsigned long mfc_mock_putllc_lost;
  * 0xee bytes and main memory does not have the data of a put.  A put whose
  * local buffer changed before its wait stops the test, and so does a new
  * transfer on the buffer of an unfinished get, or a get into any buffer
- * that is still in use. */
+ * that is still in use.  A list get reads its list as late as its data: the
+ * list must stay as it is until the wait.  A wait for any tag finishes only
+ * one of them, the least the hardware promises. */
 
 /* The tag mask channel, and one bit for each tag with a get or put that no
  * wait has covered yet.  A library function runs in its caller's program:
@@ -56,6 +58,11 @@ extern uint32_t mfc_mock_unwaited;
 /* Tags the caller has transfers on: a library wait that covers one of them
  * waits for more than its own transfer and stops the test. */
 extern uint32_t mfc_mock_caller_tags;
+
+/* When set: a wait finishes its transfers newest first, as the hardware may
+ * without a fence, and calls this after each one.  A test looks at main memory
+ * here as the other processor. */
+extern void (*mfc_mock_on_landed)(void);
 
 /* A ready-made on_putllc hook: loses every other attempt, no change. */
 int mfc_mock_lose_alternate(uint64_t line_ea);

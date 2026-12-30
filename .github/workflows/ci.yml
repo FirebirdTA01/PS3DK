@@ -421,6 +421,19 @@ jobs:
           PS3DK_TEST_PROGRAM_DIR: ${{ github.workspace }}/tools/target/debug
         run: cargo test --locked -p vag-gui --test project_build
 
+      # The VAG playback sample on the host: its decoder against vagconv by
+      # value and through the loop, damaged files, the join, and mutants.
+      - name: Test the VAG playback sample's sound and decoder
+        run: bash tests/sdk/hello-ppu-vag-test.sh
+
+      # The SPU mixer sample on the host: its SPU program on the DMA mock and
+      # its PPU control code, by bytes against a model; failures and mutants.
+      - name: Test the SPU VAG mixer sample
+        run: bash tests/sdk/hello-spu-vag-test.sh
+
+      - name: Test ps3_add_vag builds and rebuilds VAG files
+        run: bash tests/sdk/cmake-add-vag-test.sh
+
       # The binary arc writer (sdk/libps3dkprof core) on the host, plain and ASan+UBSan, checked by its oracle
       # and by the reader built above (check-arcs, arcs-json).
       - name: ps3dk-prof arcs writer host test

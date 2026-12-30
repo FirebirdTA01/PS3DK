@@ -942,6 +942,194 @@ function(ps3_make_sdata output input)
 endfunction()
 
 # -----------------------------------------------------------------------------
+# ps3_add_vag(<project.vagproj> [STEREO] [OUT_DIR <dir>] [OUTPUT_VARIABLE <var>])
+# -----------------------------------------------------------------------------
+# Adds a build rule that makes the VAG file of a vagconv project file
+# (docs/tools/vagconv.md, "Project files") with `vagconv build`.  It runs again
+# when the project file, the sound it names, or vagconv changes.
+#
+# The output lands below OUT_DIR (default: the binary dir) under the name that
+# the project gives.  A stereo sound makes two files, <name>_L.vag and
+# <name>_R.vag, and needs STEREO.  OUTPUT_VARIABLE receives the full paths.
+# Relative paths: the project against the source dir, OUT_DIR against the
+# binary dir.  The sound must exist when CMake configures.
+# Something must depend on the files, for example a custom target:
+#
+#     ps3_add_vag(assets/tune.vagproj OUTPUT_VARIABLE _vag)
+#     add_custom_target(my_sounds ALL DEPENDS ${_vag})
+if(NOT _PS3_VAG_TOOL_PROBED)
+    set(_PS3_VAG_TOOL_PROBED TRUE)
+    set(_ps3_vag_exe "")
+    if(CMAKE_HOST_WIN32)
+        set(_ps3_vag_exe ".exe")
+    endif()
+    find_program(PS3_TOOL_vagconv
+        NAMES "vagconv${_ps3_vag_exe}" "vagconv"
+        PATHS "${PS3DEV}/bin" "${PS3DK}/bin"
+              "${CMAKE_CURRENT_LIST_DIR}/../tools/target/release"
+              "${CMAKE_CURRENT_LIST_DIR}/../tools/target/debug"
+        NO_DEFAULT_PATH)
+endif()
+
+# Why vagconv refuses `path` as the output of a project, or an empty text: the
+# rules of check_path in tools/project-file/src/lib.rs, in their order.  They are
+# needed here because CMake declares the file, and deletes it on clean, before
+# vagconv has seen the project.  tests/sdk/cmake-add-vag-test.sh asks both.
+function(_ps3_vag_output_fault path result)
+    string(ASCII 1 _first)
+    string(ASCII 31 _last)
+    string(TOUPPER "${path}" _upper)
+    set(_why "")
+    if(path MATCHES "\\\\")
+        set(_why "has a backslash; write / between folders")
+    elseif(path MATCHES "^/" OR path MATCHES "^.:")
+        set(_why "is an absolute path")
+    elseif(path MATCHES "(^|/)\\.\\.(/|$)")
+        set(_why "leaves the output folder")
+    elseif(path STREQUAL "" OR path MATCHES "^/|//|/$")
+        set(_why "has an empty name")
+    elseif(path MATCHES "(^|/)\\.$")
+        set(_why "names a folder, not a file")
+    elseif(path MATCHES "[<>:\"|?*]" OR path MATCHES "[${_first}-${_last}]")
+        set(_why "has a character that Windows does not allow in a name")
+    elseif(path MATCHES "[^/][. ](/|$)" OR path MATCHES "(^|/) (/|$)")
+        set(_why "has a name that ends with a dot or a space, which Windows does not keep")
+    elseif(_upper MATCHES "(^|/)(CON|PRN|AUX|NUL|(COM|LPT)([1-9]|¹|²|³)) *(\\.[^/]*)?(/|$)")
+        set(_why "has a name that stands for a device on Windows")
+    elseif(path MATCHES "[][;]")
+        set(_why "has one of the characters ; [ ], which CMake cannot keep in a list of files")
+    endif()
+    set(${result} "${_why}" PARENT_SCOPE)
+endfunction()
+
+function(ps3_add_vag project)
+    # PARSE_ARGV keeps a semicolon inside an argument, so that it can be named.
+    cmake_parse_arguments(PARSE_ARGV 1 _PAV "STEREO" "OUT_DIR;OUTPUT_VARIABLE" "")
+    if(_PAV_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "ps3_add_vag: unknown arguments: ${_PAV_UNPARSED_ARGUMENTS}")
+    endif()
+
+    set(_get "build it with 'cargo build --release -p vagconv' in tools/ and pass -DPS3_TOOL_vagconv=<path>")
+    if(NOT PS3_TOOL_vagconv)
+        message(FATAL_ERROR "ps3_add_vag: vagconv not found in ${PS3DEV}/bin or ${PS3DK}/bin; ${_get}")
+    endif()
+    execute_process(COMMAND "${PS3_TOOL_vagconv}" --help
+        OUTPUT_VARIABLE _help ERROR_VARIABLE _help RESULT_VARIABLE _rc)
+    if(NOT _help MATCHES "vagconv build")
+        message(FATAL_ERROR "ps3_add_vag: ${PS3_TOOL_vagconv} is too old, it has no 'build' command; "
+            "take a newer SDK, or ${_get}")
+    endif()
+
+    get_filename_component(_project "${project}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    get_filename_component(_out_dir "${_PAV_OUT_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+    foreach(_path IN ITEMS _project _out_dir)
+        if(${_path} MATCHES ";")
+            message(FATAL_ERROR "ps3_add_vag: ${${_path}} has a semicolon, at which CMake splits a path")
+        endif()
+    endforeach()
+    if(NOT EXISTS "${_project}")
+        message(FATAL_ERROR "ps3_add_vag: the project file ${_project} does not exist")
+    endif()
+    # Only the two names are read here; vagconv checks the whole file.
+    file(READ "${_project}" _json)
+    foreach(_entry input output)
+        string(JSON _type ERROR_VARIABLE _error TYPE "${_json}" ${_entry})
+        if(_error)
+            message(FATAL_ERROR "ps3_add_vag: cannot read \"${_entry}\" in ${_project}: ${_error}")
+        elseif(NOT _type STREQUAL "STRING")
+            message(FATAL_ERROR "ps3_add_vag: \"${_entry}\" in ${_project} is not a text")
+        endif()
+        string(JSON _${_entry} GET "${_json}" ${_entry})
+    endforeach()
+    _ps3_vag_output_fault("${_output}" _why)
+    if(_why)
+        message(FATAL_ERROR "ps3_add_vag: \"output\" in ${_project}: \"${_output}\" ${_why}")
+    endif()
+    # As check_output there: the names in the project, whatever OUT_DIR is.
+    # TOLOWER knows only ASCII: names that differ in the case of another letter
+    # (an umlaut) are refused by vagconv, when it builds.
+    foreach(_entry input output)
+        string(REGEX REPLACE "(^|/)(\\./)+" "\\1" _plain_${_entry} "${_${_entry}}")
+        string(TOLOWER "${_plain_${_entry}}" _plain_${_entry})
+    endforeach()
+    get_filename_component(_name "${_project}" NAME)
+    string(TOLOWER "${_name}" _name)
+    if(_plain_output STREQUAL _plain_input)
+        message(FATAL_ERROR "ps3_add_vag: \"output\" in ${_project}: \"${_output}\" is an input and the output")
+    elseif(_plain_output STREQUAL _name)
+        message(FATAL_ERROR "ps3_add_vag: \"output\" in ${_project}: \"${_output}\" is the project file itself")
+    endif()
+    get_filename_component(_dir "${_project}" DIRECTORY)
+    get_filename_component(_input "${_input}" ABSOLUTE BASE_DIR "${_dir}")
+    if(_input MATCHES ";")
+        message(FATAL_ERROR "ps3_add_vag: ${_input}, the input of ${_project}, has a semicolon, at which CMake splits a path")
+    endif()
+    if(NOT EXISTS "${_input}")
+        message(FATAL_ERROR "ps3_add_vag: ${_input}, the input of ${_project}, does not exist")
+    endif()
+    # Configure again when either changes: another project can name another
+    # input or output, and another sound can have another number of channels.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_project}" "${_input}")
+
+    execute_process(COMMAND "${PS3_TOOL_vagconv}" info "${_input}"
+        OUTPUT_VARIABLE _info ERROR_VARIABLE _error RESULT_VARIABLE _rc)
+    if(NOT _rc EQUAL 0 OR NOT _info MATCHES "Channels: ([0-9]+)")
+        message(FATAL_ERROR "ps3_add_vag: vagconv cannot use ${_input}, the input of ${_project}: ${_error}")
+    endif()
+    set(_channels "${CMAKE_MATCH_1}")
+    if(_channels EQUAL 2 AND NOT _PAV_STEREO)
+        message(FATAL_ERROR "ps3_add_vag: ${_input} is stereo and makes two VAG files; add STEREO")
+    elseif(_PAV_STEREO AND NOT _channels EQUAL 2)
+        message(FATAL_ERROR "ps3_add_vag: STEREO is given, but ${_input} has one channel")
+    endif()
+
+    set(_files "${_out_dir}/${_output}")
+    if(_PAV_STEREO)
+        # As vagconv: _L.vag and _R.vag take the place of the last extension.
+        # A dot in front of the whole name starts no extension (.tone).
+        string(REGEX REPLACE "([^/])\\.[^./]*$" "\\1" _stem "${_output}")
+        set(_files "${_out_dir}/${_stem}_L.vag" "${_out_dir}/${_stem}_R.vag")
+    endif()
+    # An unpaired [ in OUT_DIR would join the two names.
+    list(LENGTH _files _count)
+    if(NOT _count EQUAL _channels)
+        message(FATAL_ERROR "ps3_add_vag: CMake cannot keep the paths in ${_out_dir} in a list; use a folder without [ and ]")
+    endif()
+    # Clean deletes the output: it must not be the sound or the project.  In
+    # small letters, because Windows does not tell them from capitals.
+    # CMake 4 warns about REAL_PATH of a file that is not there yet: such an
+    # output is compared by its absolute path.
+    file(REAL_PATH "${_input}" _real_input)
+    file(REAL_PATH "${_project}" _real_project)
+    foreach(_path IN ITEMS _input _project)
+        string(TOLOWER "${_real${_path}}" _real${_path})
+        string(TOLOWER "${${_path}}" _absolute${_path})
+    endforeach()
+    foreach(_file IN LISTS _files)
+        if(EXISTS "${_file}")
+            file(REAL_PATH "${_file}" _real)
+        else()
+            get_filename_component(_real "${_file}" ABSOLUTE)
+        endif()
+        string(TOLOWER "${_real}" _real)
+        if(_real STREQUAL _real_input OR _real STREQUAL _absolute_input)
+            message(FATAL_ERROR "ps3_add_vag: \"output\" in ${_project} is ${_file}, which is the input")
+        elseif(_real STREQUAL _real_project OR _real STREQUAL _absolute_project)
+            message(FATAL_ERROR "ps3_add_vag: \"output\" in ${_project} is ${_file}, which is the project file")
+        endif()
+    endforeach()
+    add_custom_command(
+        OUTPUT ${_files}
+        COMMAND "${PS3_TOOL_vagconv}" build --force --out-dir "${_out_dir}" "${_project}"
+        DEPENDS "${_project}" "${_input}" "${PS3_TOOL_vagconv}"
+        COMMENT "ps3-vag: ${_output}"
+        VERBATIM)
+    if(_PAV_OUTPUT_VARIABLE)
+        set(${_PAV_OUTPUT_VARIABLE} "${_files}" PARENT_SCOPE)
+    endif()
+endfunction()
+
+# -----------------------------------------------------------------------------
 # ps3_add_spu_image(target NAME <name> SOURCES <files...> [LIBS <libs...>])
 # -----------------------------------------------------------------------------
 # Compiles SPU sources via $PS3DEV/spu/bin/spu-elf-gcc into a single

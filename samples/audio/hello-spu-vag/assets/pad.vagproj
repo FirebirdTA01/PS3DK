@@ -1,0 +1,8 @@
+{
+  "project": "vag",
+  "version": 1,
+  "input": "pad.wav",
+  "output": "pad.vag",
+  "name": "pad",
+  "loop": "file"
+}

@@ -202,6 +202,21 @@ temporary files and both destinations are checked again before the left file
 is installed. If installing the right file then fails, the new left file
 stays in place and the error names it.
 
+### In a CMake build
+
+`include(ps3-self)` gives a rule for a project file:
+
+```cmake
+ps3_add_vag(assets/music.vagproj OUTPUT_VARIABLE _vag)
+add_custom_target(my_sounds ALL DEPENDS ${_vag})
+```
+
+It runs `vagconv build` when the project file, the sound it names or `vagconv`
+itself has changed.  The output lands in the build folder, or below `OUT_DIR
+<dir>`.  A stereo sound needs `STEREO` and gives two files.  A missing or
+unusable sound, and a `vagconv` without the command `build`, stop the
+configuration with a message.  The sample `samples/audio/hello-ppu-vag` uses it.
+
 ## What the VAG format stores
 
 - The file header is 48 bytes, all numbers big-endian: `0x00` "VAGp", `0x04`

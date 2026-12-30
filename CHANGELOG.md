@@ -36,6 +36,18 @@ The version stamped into builds is generated from the most recent
   refused with its line and column.  `create` and `build` write beside the output, so an old file stays
   when something fails.  See `docs/tools/pamftool.md`.
 
+- **Sample `hello-ppu-vag`, and `ps3_add_vag` for CMake.**  The sample loads VAG files, decodes them on
+  the PPU and plays them through `cellAudio`, without and with a loop; it compares its samples with
+  `vagconv decode` first.  The sound, its generator and the project files are included.
+  `ps3_add_vag(<project.vagproj>)` makes the VAG files of a `vagconv` project file in any CMake build,
+  and makes them again when the sound or the project changes.  See `docs/tools/vagconv.md`.
+  Playback on a console has not been tried yet.
+
+- **Sample `hello-spu-vag`: up to 64 VAG voices on one SPU.**  Each voice has its own pitch, gains and
+  loop.  The SPU program and the PPU share the decoder and the mixer; the sample compares both, and the
+  SPU with `vagconv decode`, before it plays, and prints how long 1, 16 and 64 voices take.  It has not
+  been run on a console yet.
+
 - **Sample `hello-ppu-xmb-icon`: an animated icon on the XMB.**  Its build makes an `ICON1.PAM`
   with `pamftool create` and puts it into the package.  The video and the script that draws it are
   included.  Playback on a console has not been tried yet.

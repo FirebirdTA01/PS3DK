@@ -1,0 +1,8 @@
+{
+  "project": "vag",
+  "version": 1,
+  "input": "pluck.wav",
+  "output": "pluck.vag",
+  "name": "pluck",
+  "loop": "none"
+}

@@ -20,11 +20,23 @@ void mfc_mock_command(volatile void *ls, uint64_t ea, uint32_t size,
 uint32_t mfc_mock_atomic_status(void);
 extern uint32_t mfc_mock_tag_mask;
 uint32_t mfc_mock_tag_wait(void);
+uint32_t mfc_mock_tag_wait_any(void);
+
+typedef struct mfc_list_element {
+    uint64_t notify   :  1;
+    uint64_t reserved : 16;
+    uint64_t size     : 15;
+    uint64_t eal      : 32;
+} mfc_list_element_t;
+void mfc_mock_list_get(volatile void *ls, uint64_t ea, const mfc_list_element_t *list,
+                       uint32_t bytes, uint32_t tag);
 
 #define mfc_put(ls, ea, size, tag, tid, rid) \
     mfc_mock_command((ls), (ea), (size), (tag), MFC_PUT_CMD)
 #define mfc_get(ls, ea, size, tag, tid, rid) \
     mfc_mock_command((ls), (ea), (size), (tag), MFC_GET_CMD)
+#define mfc_getl(ls, ea, list, bytes, tag, tid, rid) \
+    mfc_mock_list_get((ls), (ea), (list), (bytes), (tag))
 #define mfc_getllar(ls, ea, tid, rid) \
     mfc_mock_command((ls), (ea), 128, 0, MFC_GETLLAR_CMD)
 #define mfc_putllc(ls, ea, tid, rid) \
@@ -35,6 +47,14 @@ uint32_t mfc_mock_tag_wait(void);
 #define mfc_write_tag_mask(mask) ((void)(mfc_mock_tag_mask = (mask)))
 #define mfc_read_tag_mask() (mfc_mock_tag_mask)
 #define mfc_read_tag_status_all() mfc_mock_tag_wait()
+#define mfc_read_tag_status_any() mfc_mock_tag_wait_any()
+
+/* The inbound mailbox belongs to the test.  The decrementer counts its reads. */
+uint32_t mfc_mock_in_mbox(void);
+#define spu_read_in_mbox() mfc_mock_in_mbox()
+extern uint32_t mfc_mock_decrementer;
+#define spu_write_decrementer(value) ((void)(mfc_mock_decrementer = (value)))
+#define spu_read_decrementer() (mfc_mock_decrementer--)
 
 /* The simulation has no PPU event port: a write to a mailbox stops the test. */
 #define SPU_WrOutMbox      28
