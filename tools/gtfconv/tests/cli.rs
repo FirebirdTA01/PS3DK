@@ -561,3 +561,38 @@ fn version_flags_exit_0() {
         assert!(stdout.starts_with("gtfconv: version "), "{flag} printed: {stdout}");
     }
 }
+
+/// -h and --help print the version line and usage on stdout and exit 0, as
+/// every other shipped tool does.
+#[test]
+fn help_flags_exit_0_on_stdout() {
+    for flag in ["-h", "--help"] {
+        let out = run(&[flag]);
+        assert_eq!(out.status.code(), Some(0), "{flag} must exit 0, got {:?}", out.status.code());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("Usage:"), "{flag} stdout has no Usage:: {stdout}");
+        assert!(stdout.contains("gtfconv: version "), "{flag} stdout has no version line: {stdout}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.is_empty(), "{flag} wrote to stderr: {stderr}");
+    }
+}
+
+/// No argument at all prints the usage on stderr and exits 1.
+#[test]
+fn no_argument_exits_1_on_stderr() {
+    let out = run(&[]);
+    assert_eq!(out.status.code(), Some(1), "no argument must exit 1, got {:?}", out.status.code());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.is_empty(), "no argument wrote to stdout: {stdout}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Usage:"), "no argument stderr has no Usage:: {stderr}");
+}
+
+/// -h and --help print the same bytes.
+#[test]
+fn help_flags_print_the_same_bytes() {
+    let h = run(&["-h"]);
+    let help = run(&["--help"]);
+    assert_eq!(h.stdout, help.stdout, "-h and --help printed different bytes");
+    assert_eq!(h.status.code(), help.status.code());
+}

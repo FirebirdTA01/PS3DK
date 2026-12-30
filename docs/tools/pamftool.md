@@ -21,6 +21,12 @@ pamftool mux --like TEMPLATE.pam [--force] OUT.pam STREAM...
 pamftool --version
 ```
 
+| Option | Meaning |
+|---|---|
+| `-h`, `--help` | Print the version line and usage, exit 0. |
+| `-v`, `--version` | Print `pamftool: version <v> (PS3 Custom Toolchain)`, exit 0. |
+| `version` | The bare word `version` also prints the version line, exit 0. |
+
 ### `pamftool info IN.pam`
 
 Prints the header (version, sizes, sequence and period times, mux rate bound,
