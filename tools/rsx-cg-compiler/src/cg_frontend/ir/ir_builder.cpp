@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <vector>
 #include "ir_builder.h"
+#include "ir_last_definition.h"
 #include "../frontend/ast_walk.h"
 #include "../frontend/typed_texture_table.h"
 #include "../../fp_sampler_bindings.h"
@@ -18042,7 +18043,6 @@ IRValueID IRBuilder::constructedNumbers(const ExprNode* from, IRValueID vector, 
         return a && b && a->baseType == b->baseType && a->vectorSize == b->vectorSize && !a->isMatrix() && !b->isMatrix() &&
                !a->isArray() && !b->isArray();
     };
-    LaneSearch search;
     if (from->kind == ExprKind::Call)
     {
         const FunctionDecl* function = nullptr;
@@ -18060,7 +18060,7 @@ IRValueID IRBuilder::constructedNumbers(const ExprNode* from, IRValueID vector, 
             return InvalidIRValue;
         return constructedNumbers(result, vector, lanes, type);
     }
-    const IRInstruction* construct = definitionOf(vector, search);
+    const IRInstruction* construct = irLastDefinition(*currentFunction_, vector);
     if (from->kind == ExprKind::Ternary)
     {
         std::vector<double> condition;
