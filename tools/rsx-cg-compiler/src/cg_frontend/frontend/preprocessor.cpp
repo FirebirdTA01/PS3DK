@@ -547,7 +547,7 @@ void Preprocessor::processInclude(const std::string& directive, std::string& out
 
 	// Extract filename
 	std::smatch match;
-	std::regex includeRegex(R"(#\s*include\s*([<"])([^>"]+)[>"])");
+	static const std::regex includeRegex(R"(#\s*include\s*([<"])([^>"]+)[>"])");
 
 	if (std::regex_search(directive, match, includeRegex))
 	{
@@ -641,7 +641,7 @@ void Preprocessor::processDefine(const std::string& directive, const std::string
 	// `#define K (x) (2.0)` is object-like with body "(x) (2.0)" and the
 	// established compiler expands it and then fails on the undefined x (C1008),
 	// which is the cell that proves it (macro-parenthesis-adjacency).
-	std::regex defineRegex(R"(#\s*define\s+(\w+)(\(([^)]*)\))?[ \t]*(.*))");
+	static const std::regex defineRegex(R"(#\s*define\s+(\w+)(\(([^)]*)\))?[ \t]*(.*))");
 
 	if (std::regex_search(directive, match, defineRegex))
 	{
@@ -803,7 +803,7 @@ void Preprocessor::processUndef(const std::string& directive)
 {
 	// Extract macro name
 	std::smatch match;
-	std::regex undefRegex(R"(#\s*undef\s+(\w+))");
+	static const std::regex undefRegex(R"(#\s*undef\s+(\w+))");
 
 	if (std::regex_search(directive, match, undefRegex))
 	{
@@ -820,7 +820,7 @@ void Preprocessor::processIfdef(const std::string& directive, bool isIfndef)
 {
 	// Extract macro name
 	std::smatch match;
-	std::regex ifdefRegex(R"(#\s*if(?:n)?def\s+(\w+))");
+	static const std::regex ifdefRegex(R"(#\s*if(?:n)?def\s+(\w+))");
 
 	if (std::regex_search(directive, match, ifdefRegex))
 	{

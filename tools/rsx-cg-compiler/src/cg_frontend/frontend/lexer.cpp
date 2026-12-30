@@ -54,10 +54,10 @@ Lexer::Lexer(
 	int startColumn)
 	: source(source), filename(filename), currentPos(0), line(startLine), column(startColumn)
 {
-	initKeywords();
 }
 
-void Lexer::initKeywords() {
+std::unordered_map<std::string, TokenType> Lexer::makeKeywords() {
+    std::unordered_map<std::string, TokenType> keywords;
     // Cg types
     keywords["void"] = TokenType::KW_VOID;
     keywords["float"] = TokenType::KW_FLOAT;
@@ -213,6 +213,7 @@ void Lexer::initKeywords() {
     keywords["struct"] = TokenType::KW_STRUCT;
     keywords["typedef"] = TokenType::KW_TYPEDEF;
     keywords["sizeof"] = TokenType::KW_SIZEOF;
+    return keywords;
 }
 
 bool Lexer::parseLineMarker(const std::string& directive,
@@ -688,7 +689,7 @@ Token Lexer::scanIdentifierOrKeyword(int startLine, int startColumn)
 
     std::string lexeme = source.substr(start, currentPos - start);
 
-	// Check if it's a keyword
+    static const auto keywords = makeKeywords();
     auto it = keywords.find(lexeme);
     if (it != keywords.end()) 
     {

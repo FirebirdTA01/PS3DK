@@ -233,6 +233,11 @@ The version stamped into builds is generated from the most recent
   were syntax errors.  `const` with `out` or `inout` is refused (C1039).  A `const` input of the
   entry function (`const float4 a : TEXCOORD0`) works; it was refused.
 
+- **`rsx-cg-compiler`: small shaders and vertex programs take less work to compile.**  The table of keywords
+  and the patterns of the preprocessor were built again for each use; they are built once now.  Two small
+  fragment shaders take 40 % and 39 % fewer host instructions to compile, a large vertex program 58 %, three
+  large fragment shaders 3 % to 7 %.  The programs are the same.
+
 - **`rsx-cg-compiler`: the entry function may have a prototype.**  `float4 main(float4 a : TEXCOORD0)
   : COLOR;` before or after the definition was refused as a second definition.  A semantic on a
   prototype's parameter is ignored, with a warning (C7007).  The semantic of the result is taken from

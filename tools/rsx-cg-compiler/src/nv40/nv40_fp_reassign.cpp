@@ -1801,11 +1801,15 @@ private:
         const auto movedNow = moved;
         if (!started_) {
             constantAt_ = std::move(moved);
-        } else {
+        } else if (!constantAt_.empty()) {
+            // Sinking can reorder moved. Each old constant occupies one unique
+            // 16-byte slot, and its new offset cannot be zero (the instruction
+            // comes first). Walk constantAt_ in its original order.
+            std::vector<uint32_t> movedTo(words_.size() / 4, 0);
+            for (const auto& [from, to] : moved) movedTo[from / 16] = to;
             std::vector<std::pair<uint32_t, uint32_t>> joined;
             for (const auto& [was, now] : constantAt_)
-                for (const auto& [a, b] : moved)
-                    if (a == now) joined.push_back({was, b});
+                if (const uint32_t to = movedTo[now / 16]) joined.push_back({was, to});
             constantAt_ = std::move(joined);
         }
         started_ = true;
