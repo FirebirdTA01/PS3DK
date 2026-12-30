@@ -178,6 +178,11 @@ The version stamped into builds is generated from the most recent
   to pass it.  It also said that `-O0` changes the scalar packing only; `-O0` leaves out further
   steps of the fragment back end, and the measured difference is given.  No program changes.
 
+- **`rsx-cg-compiler`: vector constructors take less work to compile.**  To find the one instruction that
+  made a value, the compiler built a table of all values in the function each time; now it searches backwards
+  from the end.  One large shader takes 48 % fewer host instructions to compile, two others 2 % and 3 %, small
+  ones as many as before.  The programs are the same.
+
 - **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays
   were missing from the parameter list of a vertex program, and `a[1]` or `s.x` were flat names that
   PSGL does not find.  The list is a tree now, as on the established compiler, and has only parameters
