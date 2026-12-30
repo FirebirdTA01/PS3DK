@@ -2,8 +2,10 @@
 # Test that ps3_add_self says when it ignores a keyword: TITLE, APPID and
 # CONTENTID are accepted (so no build breaks) but have no effect there — they
 # belong to ps3_add_pkg.  Each one that is set draws exactly one warning that
-# names it and ps3_add_pkg; all three together draw one warning that names all
-# three; ps3_add_self(app) and ps3_add_self(app OUTPUT_DIRECTORY d) draw none.
+# says "ignored here" and names ps3_add_pkg; all three together draw one
+# warning that names all three; a value CMake treats as false (TITLE "OFF")
+# still draws the warning; ps3_add_self(app) and ps3_add_self(app
+# OUTPUT_DIRECTORY d) draw none.
 set -euo pipefail
 export MSBUILDDISABLENODEREUSE=1
 
@@ -97,17 +99,15 @@ EOF
 # Count the CMake warnings that name TITLE, APPID and CONTENTID for
 # ps3_add_self.  A warning line looks like:
 #   CMake Warning at ...: <message>
-count_title_warnings() {
+count_ignored_warnings() {
     local log="$1"
-    grep -c "ps3_add_self: TITLE" "$log" || true
+    grep -c "ps3_add_self: ignored here" "$log" || true
 }
-count_appid_warnings() {
-    local log="$1"
-    grep -c "ps3_add_self: APPID" "$log" || true
-}
-count_contentid_warnings() {
-    local log="$1"
-    grep -c "ps3_add_self: CONTENTID" "$log" || true
+count_keyword_in_ignored() {
+    # The keyword name must be found in the warning, also when CMake wraps
+    # the long warning over several lines.
+    local log="$1" kw="$2"
+    grep -A2 "ps3_add_self: ignored here" "$log" | grep -c "$kw" || true
 }
 
 # -----------------------------------------------------------------------------
@@ -115,11 +115,13 @@ count_contentid_warnings() {
 # -----------------------------------------------------------------------------
 note "case 1: ps3_add_self(app TITLE \"x\") warns once, naming TITLE and ps3_add_pkg"
 log=$(configure_case title TITLE "x")
-n=$(count_title_warnings "$log")
-[ "$n" -eq 1 ] || fail "case 1: expected exactly one TITLE warning, got $n in:
+n=$(count_ignored_warnings "$log")
+[ "$n" -eq 1 ] || fail "case 1: expected exactly one ignored-here warning, got $n in:
 $log"
-grep -q "ps3_add_pkg" <<< "$(grep "ps3_add_self: TITLE" "$log" | head -1)" \
-    || fail "case 1: the TITLE warning does not name ps3_add_pkg: $(grep "ps3_add_self: TITLE" "$log" | head -1)"
+kw=$(count_keyword_in_ignored "$log" TITLE)
+[ "$kw" -ge 1 ] || fail "case 1: the warning does not name TITLE (wrapped or not): $log"
+pkg=$(count_keyword_in_ignored "$log" ps3_add_pkg)
+[ "$pkg" -ge 1 ] || fail "case 1: the warning does not name ps3_add_pkg (wrapped or not): $log"
 note "case 1: ok"
 
 # -----------------------------------------------------------------------------
@@ -127,11 +129,13 @@ note "case 1: ok"
 # -----------------------------------------------------------------------------
 note "case 2: ps3_add_self(app APPID \"x\") warns once, naming APPID and ps3_add_pkg"
 log=$(configure_case appid APPID "x")
-n=$(count_appid_warnings "$log")
-[ "$n" -eq 1 ] || fail "case 2: expected exactly one APPID warning, got $n in:
+n=$(count_ignored_warnings "$log")
+[ "$n" -eq 1 ] || fail "case 2: expected exactly one ignored-here warning, got $n in:
 $log"
-grep -q "ps3_add_pkg" <<< "$(grep "ps3_add_self: APPID" "$log" | head -1)" \
-    || fail "case 2: the APPID warning does not name ps3_add_pkg: $(grep "ps3_add_self: APPID" "$log" | head -1)"
+kw=$(count_keyword_in_ignored "$log" APPID)
+[ "$kw" -ge 1 ] || fail "case 2: the warning does not name APPID (wrapped or not): $log"
+pkg=$(count_keyword_in_ignored "$log" ps3_add_pkg)
+[ "$pkg" -ge 1 ] || fail "case 2: the warning does not name ps3_add_pkg (wrapped or not): $log"
 note "case 2: ok"
 
 # -----------------------------------------------------------------------------
@@ -139,22 +143,27 @@ note "case 2: ok"
 # -----------------------------------------------------------------------------
 note "case 3: ps3_add_self(app CONTENTID \"x\") warns once, naming CONTENTID and ps3_add_pkg"
 log=$(configure_case contentid CONTENTID "x")
-n=$(count_contentid_warnings "$log")
-[ "$n" -eq 1 ] || fail "case 3: expected exactly one CONTENTID warning, got $n in:
+n=$(count_ignored_warnings "$log")
+[ "$n" -eq 1 ] || fail "case 3: expected exactly one ignored-here warning, got $n in:
 $log"
-grep -q "ps3_add_pkg" <<< "$(grep "ps3_add_self: CONTENTID" "$log" | head -1)" \
-    || fail "case 3: the CONTENTID warning does not name ps3_add_pkg: $(grep "ps3_add_self: CONTENTID" "$log" | head -1)"
+kw=$(count_keyword_in_ignored "$log" CONTENTID)
+[ "$kw" -ge 1 ] || fail "case 3: the warning does not name CONTENTID (wrapped or not): $log"
+pkg=$(count_keyword_in_ignored "$log" ps3_add_pkg)
+[ "$pkg" -ge 1 ] || fail "case 3: the warning does not name ps3_add_pkg (wrapped or not): $log"
 note "case 3: ok"
 
 # -----------------------------------------------------------------------------
 # Case 4: all three together — one warning naming all three
 # -----------------------------------------------------------------------------
-note "case 4: all three together give one warning naming all three"
+note "case 4: all three together give exactly one warning naming all three"
 log=$(configure_case allthree TITLE "x" APPID "y" CONTENTID "z")
-# One warning line that names all three keywords at once.
-n=$(grep -c "ps3_add_self:.*TITLE.*APPID.*CONTENTID\|ps3_add_self:.*CONTENTID.*APPID.*TITLE\|ps3_add_self:.*APPID.*TITLE.*CONTENTID" "$log" || true)
-[ "$n" -ge 1 ] || fail "case 4: expected one warning naming TITLE, APPID and CONTENTID, got $n in:
+n=$(count_ignored_warnings "$log")
+[ "$n" -eq 1 ] || fail "case 4: expected exactly one ignored-here warning, got $n in:
 $log"
+for kw in TITLE APPID CONTENTID ps3_add_pkg; do
+    found=$(count_keyword_in_ignored "$log" "$kw")
+    [ "$found" -ge 1 ] || fail "case 4: the warning does not name $kw (wrapped or not): $log"
+done
 note "case 4: ok"
 
 # -----------------------------------------------------------------------------
@@ -162,8 +171,8 @@ note "case 4: ok"
 # -----------------------------------------------------------------------------
 note "case 5: ps3_add_self(app) gives no warning"
 log=$(configure_case plain)
-n=$(( $(count_title_warnings "$log") + $(count_appid_warnings "$log") + $(count_contentid_warnings "$log") ))
-[ "$n" -eq 0 ] || fail "case 5: expected no warning, got $n in:
+n=$(count_ignored_warnings "$log")
+[ "$n" -eq 0 ] || fail "case 5: expected no ignored-here warning, got $n in:
 $log"
 note "case 5: ok"
 
@@ -172,9 +181,21 @@ note "case 5: ok"
 # -----------------------------------------------------------------------------
 note "case 6: ps3_add_self(app OUTPUT_DIRECTORY d) gives no warning"
 log=$(configure_case outdir OUTPUT_DIRECTORY "$tmp/case6-out")
-n=$(( $(count_title_warnings "$log") + $(count_appid_warnings "$log") + $(count_contentid_warnings "$log") ))
-[ "$n" -eq 0 ] || fail "case 6: expected no warning, got $n in:
+n=$(count_ignored_warnings "$log")
+[ "$n" -eq 0 ] || fail "case 6: expected no ignored-here warning, got $n in:
 $log"
 note "case 6: ok"
+
+# -----------------------------------------------------------------------------
+# Case 7: a value CMake treats as false still draws the warning
+# -----------------------------------------------------------------------------
+note "case 7: ps3_add_self(app TITLE "OFF") gives exactly one warning naming TITLE"
+log=$(configure_case title-off TITLE "OFF")
+n=$(count_ignored_warnings "$log")
+[ "$n" -eq 1 ] || fail "case 7: expected exactly one ignored-here warning, got $n in:
+$log"
+kw=$(count_keyword_in_ignored "$log" TITLE)
+[ "$kw" -ge 1 ] || fail "case 7: the warning does not name TITLE (wrapped or not): $log"
+note "case 7: ok"
 
 echo "cmake-self-keywords-test: PASS"

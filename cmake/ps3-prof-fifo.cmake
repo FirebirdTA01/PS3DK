@@ -2,7 +2,7 @@
 # the target's ordinary libraries. The link guard checks actual providers.
 #
 # ps3_target_prof_fifo(target ROOT <prefix>): ROOT names the SDK prefix that
-# holds the FIFO providers (default $PS3DK); it is required.
+# holds the FIFO providers; it is required, there is no default.
 include_guard(GLOBAL)
 function(ps3_target_prof_fifo target)
     cmake_parse_arguments(FIFO "" "ROOT" "" ${ARGN})

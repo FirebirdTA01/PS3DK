@@ -350,13 +350,13 @@ function(ps3_add_self target)
 
     set(_psa_pkg_keywords)
     foreach(_kw TITLE APPID CONTENTID)
-        if(_PSA_${_kw})
+        if(DEFINED _PSA_${_kw})
             list(APPEND _psa_pkg_keywords ${_kw})
         endif()
     endforeach()
     if(_psa_pkg_keywords)
         string(REPLACE ";" ", " _psa_pkg_keywords "${_psa_pkg_keywords}")
-        message(WARNING "ps3_add_self: ${_psa_pkg_keywords} has no effect here; give ${_psa_pkg_keywords} to ps3_add_pkg")
+        message(WARNING "ps3_add_self: ignored here: ${_psa_pkg_keywords}; pass to ps3_add_pkg instead")
     endif()
 
     if(NOT TARGET ${target})
@@ -1207,8 +1207,9 @@ endfunction()
 # adds -L for both directories automatically.
 # CFLAGS <flags...> and LDFLAGS <flags...> are appended to the SPU compile
 # and link commands.  LDSCRIPT <file> adds -T <file> to the SPU link.
-# NOSTARTFILES adds -nostartfiles; FREESTANDING compiles with
-# -ffreestanding -fno-exceptions instead of the default -fpic
+# NOSTARTFILES adds -nostartfiles.  The compile flags: FREESTANDING gives
+# -ffreestanding -fno-exceptions; JOBBIN gives -fno-exceptions without
+# -fpic (a job is linked position-dependent); everything else -fpic
 # -fno-exceptions (plus -fno-rtti for C++).  Jobs (JOBBIN, JOBBIN_WRAP)
 # link with -Wl,--require-defined=_start.
 if(NOT _PS3_SPU_TOOLS_PROBED)
