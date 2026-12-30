@@ -156,7 +156,9 @@ fn the_input_is_never_the_output() {
     std::fs::hard_link(dir.join("m.wav"), dir.join("hard.vag")).unwrap();
     std::fs::hard_link(dir.join("m.vag"), dir.join("hard.wav")).unwrap();
     std::fs::hard_link(dir.join("s.wav"), dir.join("c_R.vag")).unwrap();
-    let mut cases = vec![
+    #[cfg(unix)] // uses POSIX symlinks (Windows symlinks require elevated privileges)
+    std::os::unix::fs::symlink("m.wav", dir.join("link.vag")).unwrap();
+    let cases = [
         (["encode", "m.wav", "m.wav"], "m.wav"),
         (["encode", "m.wav", "./m.wav"], "./m.wav"),
         (["encode", "m.wav", "hard.vag"], "hard.vag"),
@@ -165,12 +167,9 @@ fn the_input_is_never_the_output() {
         (["encode", "s.wav", "c.vag"], "c_R.vag"),
         (["decode", "m.vag", "m.vag"], "m.vag"),
         (["decode", "m.vag", "hard.wav"], "hard.wav"),
+        #[cfg(unix)]
+        (["encode", "m.wav", "link.vag"], "link.vag"),
     ];
-    #[cfg(unix)] // uses POSIX symlinks (Windows symlinks require elevated privileges)
-    {
-        std::os::unix::fs::symlink("m.wav", dir.join("link.vag")).unwrap();
-        cases.push((["encode", "m.wav", "link.vag"], "link.vag"));
-    }
     let before = names(&dir);
     for (args, output) in cases {
         let source = std::fs::read(dir.join(args[1])).unwrap();

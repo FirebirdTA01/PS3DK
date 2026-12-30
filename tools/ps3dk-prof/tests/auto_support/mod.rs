@@ -107,7 +107,7 @@ pub fn qualified_busy() -> File {
     f.flags = AUTO_FLAGS;
     let trail = f.find(T_TRAILER);
     let mut insert = vec![rsx_domain(D), Cfg::default().chunk()];
-    let mut evs = ff_wrap(1, 1, 20_000, 20_000, 10_000, 0);
+    let evs = ff_wrap(1, 1, 20_000, 20_000, 10_000, 0);
     insert.push(events(&evs));
     insert.push(St::new(1, 6, 6, 0, 6, 1, 1, 0).chunk());
     let list = [

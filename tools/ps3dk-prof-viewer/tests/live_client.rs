@@ -11,7 +11,9 @@ use ps3dk_prof_viewer::live::*;
 use ps3dk_prof_viewer::live_client::*;
 use ps3dk_prof_viewer::model::VerdictTone;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
+#[cfg(target_os = "linux")]
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
