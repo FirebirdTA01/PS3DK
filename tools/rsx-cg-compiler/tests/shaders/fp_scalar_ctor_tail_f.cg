@@ -1,0 +1,9 @@
+// The final argument contributes only its first lane. Expect uv.xyx.
+struct Result { float4 colour : COLOR; };
+Result main(float2 uv : TEXCOORD0, uniform sampler2D image)
+{
+    Result o;
+    o.colour.rgb = float3(uv, uv);
+    o.colour.a = 1.0;
+    return o;
+}
