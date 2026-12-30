@@ -15,7 +15,7 @@ static int checks, failures;
 
 /* ---- the effects ---- */
 
-enum { PASS_F, PASS_T, GAIN_F, GAIN_T, ONE_F, ONE_T, EFFECTS };
+enum { PASS_F, PASS_T, GAIN_F, GAIN_T, ONE_F, ONE_T, STEADY_F, STEADY_T, EFFECTS };
 typedef struct { float gain; int from, when, single, keep; int pad[27]; int inits, calls; int state[8]; float in[16]; int call; } params;   /* the log starts at byte 128 */
 _Static_assert(offsetof(params, inits) == 128 && sizeof(params) <= 248, "the log is in the half that is written back");
 
@@ -47,9 +47,16 @@ static int one(float *in, float *out, char *q, void *work, ms_fx_info *i)
 	params *p = (params *)(void *)q; use(work); note(p, in, i);
 	memset(out, 0, 1024 * sizeof(float)); out[p->single] = 1.0f; return 0;
 }
+/* What it makes does not depend on what it is given now, like an effect that waits. */
+static int steady(float *in, float *out, char *q, void *work, ms_fx_info *i)
+{
+	params *p = (params *)(void *)q; use(work); note(p, in, i);
+	for (int k = 0; k < 1024; k++) out[k] = p->gain;
+	return 0;
+}
 void ms_fx_setup(int page, uint32_t entry, ms_fx_plug *plug)
 {
-	static int (*const f[3])(float *, float *, char *, void *, ms_fx_info *) = { pass, scale, one };
+	static int (*const f[4])(float *, float *, char *, void *, ms_fx_info *) = { pass, scale, one, steady };
 	CHECK(page == 0 && entry < EFFECTS);
 	plug->init = init; plug->apply = f[entry / 2]; plug->domain = (int)(entry & 1u);
 }
@@ -355,6 +362,19 @@ int main(void)
 	ms_stream_play(&sys, 0); period(); CHECK(p->calls == 1); x->wet[0][0] = 0; period(); CHECK(p->calls == 2); x->route_wet[0] = 0; period(); CHECK(p->calls == 3);
 	x->bypass_wet = 1; period(); CHECK(p->calls == 4); x->paused = x->fade_out = 1; period(); period(); CHECK(p->calls == 4); x->paused = 0; x->fade_in = 1; period(); CHECK(p->calls == 5);
 	p->when = 5; x->stop_pending = 1; period(); CHECK(p->calls == 6 && p->in[0] == 0.0f); period(); CHECK(p->calls == 6);   /* measured: silence in the last period */
+	/* measured: after STOP they get silence once more, and what they make is heard like in every period: one that hands its input on fades
+	 * out in that period, one that waits sounds in full and fades out in the next.  The callback and OFF come in the period of the STOP. */
+	for (int waits = 0; waits < 2; waits++) {
+		fill(-1); system_of(1, 1, 1); sys.time_buses = 2; x = stream(1, 1); p = put(ms_stream_slots(&sys, 0), 0, waits ? STEADY_T : PASS_T); p->gain = 0.5f; two(); NEAR(out[0], 0.5, 1e-5);
+		event_count = 0; p->when = 2; x->stop_pending = 1; period(); ms_events_deliver(&sys);
+		CHECK(event_count == 1 && events[0] == MS_CB_FINISHSTREAM && x->status == MS_ST_OFF && p->calls == 3 && p->in[0] == 0.0f);
+		static const int at[4] = { 0, 127, 256, 511 }; static const float falls[4] = { 0.96f, 0.8273f, 0.5f, 0.04f };
+		for (int i = 0; i < 4; i++) NEAR(out[at[i] * 8], waits ? 0.5 : 0.5 * (double)falls[i], 1e-4);
+		period(); for (int i = 0; i < 4; i++) NEAR(out[at[i] * 8], waits ? 0.5 * (double)falls[i] : 0.0, 1e-4);
+		period(); NEAR(out[0], 0.0, 1e-6); CHECK(p->calls == 3);
+	}
+	/* one that is muted by its bank stays silent then as well */
+	system_of(1, 1, 1); sys.time_buses = 2; x = stream(1, 1); p = put(ms_stream_slots(&sys, 0), 0, STEADY_T); x->prio_bank = 1; x->prio_level = 1; sys.bank_limit[1] = 0; two(); CHECK(x->status & MS_ST_PRIO_MUTE); NEAR(out[0], 0.0, 1e-6); x->stop_pending = 1; period(); NEAR(out[511 * 8], 0.0, 1e-6);
 	system_of(1, 1, 1); p = put(ms_bus_slots(&sys, 1), 0, PASS_F); memset(sys.bus_vol, 0, sizeof sys.bus_vol); period(); CHECK(p->inits == 1 && p->calls == 8);
 	sys.paused = 1; period(); CHECK(p->calls == 8);
 
@@ -368,6 +388,9 @@ int main(void)
 		CHECK(event_count == 1 && p->state[3] == 2 << 16 && p->state[4] == 3 << 16); p->keep = 0; period(); ms_events_deliver(&sys);
 		CHECK(event_count == 2 && events[1] == MS_CB_CLOSESTREAM && x->status == MS_ST_CLOSED && p->calls == 6);
 	}
+	/* a VAG stream goes on 8 samples inside a block of a new buffer that is over: that is the block with the last of the data */
+	system_of(1, 1, 1); x = stream(0, 1); x->flags = MS_STREAM_AUTOCLOSE; x->input_type = MS_IN_ADPCM; x->size[0] = 4096; ms_adpcm_reset(x); p = put(ms_stream_slots(&sys, 0), 0, PASS_F); p->keep = 1; period();
+	CHECK(x->offset == 288 && x->adpcm_at == 8 && p->state[0] == 0); x->size[0] = 16; x->offset = 16; period(); CHECK(p->state[1] == 1 << 16);   /* as SetFirstRead leaves it */
 	/* its slot is emptied while the effect still goes on: the stream closes */
 	/* measured: a stop while its effects go on after the data closes it, once */
 	system_of(1, 1, 1); x = stream(0, 1); x->flags = MS_STREAM_AUTOCLOSE; x->size[0] = 1024; p = put(ms_stream_slots(&sys, 0), 0, PASS_F); p->keep = 1; period(); period(); ms_events_deliver(&sys);

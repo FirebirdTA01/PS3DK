@@ -105,8 +105,7 @@ float, with 1 to 8 channels, or [VAG](#vag-streams) with 1 or 2; a pitch in Hz),
   `CELL_MS_STREAM_AUTOCLOSE`, raises `CELL_MS_CALLBACK_CLOSESTREAM` and closes.
   `cellMSCoreStop` ends a stream the same way.  Both callbacks carry the buffer
   that was queued and its size (0 without one).  `cellMSStreamPlay` after the
-  end starts the same buffer again.  (After a stop the platform's library keeps
-  the stream silent until it is closed; here `Play` goes on.)  Callbacks run from
+  end or after a stop starts the same buffer again.  Callbacks run from
   `cellMSSystemGenerateCallbacks`, never from `SignalSPU`.  A stream has one
   pending callback, the newest: call `GenerateCallbacks` after every period, or
   a `MOREDATA` can be replaced by the next one (the end of a stream is never
@@ -115,7 +114,55 @@ float, with 1 to 8 channels, or [VAG](#vag-streams) with 1 or 2; a pitch in Hz),
   what was pending.
 - **Pitch:** a stream reads `pitch / 48000` input frames per output frame;
   the position below one frame carries from period to period (a 44.1 kHz
-  stream reads 470 frames, then 940 in total, then 1411).
+  stream reads 470 frames, then 940 in total, then 1411).  The step is rounded down to 1/65536 frame
+  and is the same in every period.  In RPCS3 the platform's library falls about 2 frames in 100000
+  behind that at some pitches (36000, 192000); this is not copied, and not checked on a PS3.
+
+### `Play` and `SetFirstRead` while a stream plays
+
+**Threads:** calls that change a stream (open, close, `SetInfo`, `Play`, `SetFirstRead`, `SetSecondRead`)
+must not run while `cellMSSystemSignalSPU` runs in another thread.  Between two such calls they may come
+from any thread, one at a time for each stream.
+
+Both calls take effect in the next period, in which the old sound crosses over into the new one:
+
+- **`cellMSStreamPlay`** starts the buffer that is playing again, the first or the second one.
+- **`cellMSStreamSetFirstRead`** puts the new buffer in the place of the one that is playing and goes
+  on **at the same byte**, not at its beginning.  To hear it from the beginning call
+  `cellMSStreamPlay` after it.
+- **A new buffer that ends before that byte** is over at once: the stream raises
+  `CELL_MS_CALLBACK_MOREDATA` for it and goes on with the second buffer.  Without a second one the old
+  sound fades out and the stream ends.
+
+The old buffer is yours again when `cellMSStreamSetFirstRead` returns: the library has copied what it
+still needs.  It has room for 31 such sounds of one channel with 16 bits at 48000 Hz in one period, or
+fewer that are longer; when there is no room, the old sound is cut off and only the new one fades in.
+Until the period has come, further calls keep the first old sound and the last new buffer.
+
+**`initialOffset`** of `CellMSInfo` is a delay, not a place in the buffer: after each
+`cellMSStreamPlay` the sound comes that many output samples late (0 to 511; at 48000 Hz, whatever
+the pitch), and the position stays at the start of the buffer until then.  At another pitch than 48000
+the curve that leads up to the first sample can begin one or two input samples before it.  It is for
+starting several streams a few samples apart.  A PCM stream with another value ends in its first
+period, silent, with the callback of a normal end (`CELL_MS_CALLBACK_FINISHSTREAM`, or
+`CELL_MS_CALLBACK_CLOSESTREAM` with `CELL_MS_STREAM_AUTOCLOSE`).  To start inside a buffer, pass a
+later address and a smaller size.
+
+`cellMSStreamPlay` also ends a pause: the stream sounds from the beginning of its buffer in the next
+period.  It starts the [envelope](#envelopes) from its beginning and ends a release.  And it takes back
+a `cellMSCoreStop` with `CELL_MS_STOP` that no period has carried out yet.
+
+These rules were measured on the platform's library in RPCS3, not yet on a PS3.  Four differences, also
+measured in RPCS3 and not on a PS3:
+
+- After `Play` on a paused stream the status reads `CELL_MS_STREAM_ON` here; on the platform it keeps
+  the pause bit although the stream sounds.
+- `Play` after a stop that has been carried out starts the stream again here; on the platform the stream
+  ends at once, with a second `CELL_MS_CALLBACK_FINISHSTREAM` and without a sound.
+- `Play` alone starts the envelope again here.  On the platform call `cellMSEnvSetup` before that
+  `Play`: without it the sound drops to almost nothing and rises again only very slowly.
+- The delay of `initialOffset` is exact here, also with two channels and for VAG; on the platform it is
+  up to one sample off, two channels go on in the middle of a frame, and VAG plays noise.
 
 ### VAG streams
 
@@ -138,15 +185,14 @@ envelopes, the equaliser, loaded effects and the callbacks work as for PCM.
   take turns.  Sample: `samples/audio/hello-mstream-vag`.
 - **Position:** `cellMSStreamGetCurrentPlayPos` gives the start of the block that is playing (of the
   pair of blocks with two channels).
-- **`initialOffset`** must be the start of a block inside the buffer: a multiple of 16, or of 32 with
-  two channels.  Everything else is refused with `CELL_MS_ERROR_INVAL`.  This is better than the
-  platform on purpose, which plays noise from such a start.
+- **`initialOffset`** is the [delay](#play-and-setfirstread-while-a-stream-plays) that PCM has.  A value
+  outside 0 to 511 is refused with `CELL_MS_ERROR_INVAL`.
 - **Each block needs the samples before it.**  They are kept from one buffer to the next and over a
-  pause.  A stream that starts, and a new buffer from `cellMSStreamSetFirstRead`, begin without them.
-- **While a stream plays,** `cellMSStreamPlay` goes on at the same place and fades in again, and
-  `cellMSStreamSetFirstRead` starts the new buffer at its beginning.  The platform differs for VAG
-  streams: `Play` starts the buffer again, and `SetFirstRead` goes on in the new buffer at the old
-  position.
+  pause.  A stream that starts begins without them.
+- **[`Play` and `SetFirstRead` while it plays](#play-and-setfirstread-while-a-stream-plays)** move by
+  whole blocks: the place inside the block stays, and the first block follows the samples that came
+  before the block that was playing.  So a new sound begins up to 27 samples in, and not quite clean.
+  For a clean start stop the stream first, or play the new sound on a stream of its own.
 - **Size:** if the last block is cut off, the samples that are there play.  Nothing behind the given size
   is read.  A buffer below 16 bytes has no sound.
 
@@ -245,16 +291,23 @@ the last value used (1 without an envelope).  Setup is refused with
 range-checked.
 
 `cellMSCoreStop(stream, CELL_MS_KEYOFF)` on a stream whose envelope has a
-`ReleaseRate` starts the release: from its current value the envelope falls
-by full scale every `ReleaseRate` milliseconds, and the stream stops (with its
-`CELL_MS_CALLBACK_FINISHSTREAM`) when it reaches 0.  Without a release,
+`ReleaseRate` starts the release: the envelope goes on, multiplied by a factor that falls from 1 to 0
+in `ReleaseRate` milliseconds, and then the stream stops (with its
+`CELL_MS_CALLBACK_FINISHSTREAM`).  So a note fades out in the same time whatever its level is.
+`cellMSEnvSetup` during a release starts both again.  Without a release,
 `KEYOFF` stops the stream like `CELL_MS_STOP`.
 
 Every stream fades in over its first 512 frames after `cellMSStreamPlay` and
 after a pause ends (a raised cosine from 0.04 to 0.96), which avoids a click.
+Changes of volume cross over in the same way.  The exception is what plays into a bus with an effect
+that works on samples: such an effect gets the sound without these fades, at a start, a pause, a stop
+and a change of volume, so an echo repeats the hard edge.  Let the sound itself begin and end softly
+there.  The platform does the same (measured in RPCS3, not on a PS3).
 Pausing a stream sounds one more period fading out, with its position held;
 `cellMSCoreStop` with `CELL_MS_STOP` sounds one more period fading out and
 advancing, then raises `CELL_MS_CALLBACK_FINISHSTREAM` and reads OFF.
+The [effects](#effects) of a stream that is stopped are called once more, with silence, and what they
+make then is heard in full; it fades out in the period after, when the stream already reads OFF.
 
 ## Priority banks
 

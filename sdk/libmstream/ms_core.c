@@ -19,6 +19,28 @@ int32_t ms_needed_size(const ms_config *c, const char **why)
 
 static size_t align_up(size_t v, size_t a) { return (v + a - 1) & ~(a - 1); }
 
+static uint8_t old_pool[MS_OLD_BYTES] __attribute__((aligned(16)));
+static uint32_t old_taken;   /* a bit for each chunk */
+ms_old_plan ms_old_planned = { -1, 0, 0, 0 };
+
+uint32_t ms_old_take(uint32_t bytes)
+{
+	const uint32_t n = (bytes + MS_OLD_CHUNK - 1u) / MS_OLD_CHUNK;
+	if (!n || n > MS_OLD_CHUNKS) return 0;
+	const uint32_t run = n == MS_OLD_CHUNKS ? ~MS_OLD_CUT : (1u << n) - 1u;
+	uint32_t taken = __atomic_load_n(&old_taken, __ATOMIC_RELAXED);
+	for (uint32_t at = 0; at + n <= MS_OLD_CHUNKS;) {
+		if (taken & run << at) { at++; continue; }
+		if (__atomic_compare_exchange_n(&old_taken, &taken, taken | run << at, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return run << at;
+		at = 0;   /* somebody was faster */
+	}
+	return 0;
+}
+
+uint8_t *ms_old_at(uint32_t what) { return old_pool + (uint32_t)__builtin_ctz(what) * MS_OLD_CHUNK; }
+void ms_old_give(uint32_t what) { __atomic_fetch_and(&old_taken, ~(what & ~MS_OLD_CUT), __ATOMIC_RELEASE); }
+uint32_t ms_old_free(void) { return (uint32_t)__builtin_popcount(~__atomic_load_n(&old_taken, __ATOMIC_RELAXED) & ~MS_OLD_CUT); }
+
 int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 {
 	const int32_t need = ms_needed_size(c, 0);
@@ -80,6 +102,8 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 		sys->bank_limit[b] = MS_MAX_STREAMS;    /* CELL_MS_PRIORITY_UNLIMITED */
 	}
 	memset(sys->needed, 0, (size_t)c->streams);
+	__atomic_store_n(&old_taken, 0, __ATOMIC_RELAXED);
+	ms_old_planned.stream = -1; ms_old_planned.what = 0;   /* a plan that the last system did not finish owns nothing here */
 	sys->routes = (ms_route *)((uint8_t *)memory + routes_at);
 	memset(sys->routes, 0, sizeof(ms_route) * buses * buses * 2u);
 	/* measured default: every sub-bus feeds master, dry and wet, ON at 1.0 */
@@ -422,6 +446,7 @@ int ms_stream_close(ms_system *sys, int s)
 	ms_stream *st = stream_at(sys, s);
 	if (!st || st->status == MS_ST_CLOSED) return -1;
 	st->status = MS_ST_CLOSED;   /* measured: no callback on an explicit close */
+	ms_old_give(__atomic_exchange_n(&st->old.what, 0, __ATOMIC_ACQ_REL));
 	return 0;
 }
 
@@ -435,9 +460,29 @@ int ms_stream_play(ms_system *sys, int s)
 {
 	ms_stream *st = stream_at(sys, s);
 	if (!st || st->status == MS_ST_CLOSED) return -1;
-	if (!(st->status & MS_ST_ON)) { ms_adpcm_reset(st); st->fx_tail = st->fx_told = 0; }
+	if (st->status & MS_ST_ON) {
+		/* measured: the playing buffer starts again, crossing over (ms_stream_keep has the old sound).  Of a
+		 * CELL_MS_ADPCM stream the place inside the block and the history stay */
+		if (st->buf[0]) st->offset = 0;
+		if (st->input_type != MS_IN_ADPCM) { st->frac = 0; memset(st->hist, 0, sizeof st->hist); }
+	} else {
+		/* nothing is left of what it has played before, however it has stopped */
+		st->offset = 0; st->adpcm_at = 0; st->frac = 0; memset(st->hist, 0, sizeof st->hist);
+		ms_adpcm_reset(st);
+		st->fx_tail = st->fx_told = 0;
+		st->fade_in = 1;                          /* measured: the first period fades in */
+	}
+	/* measured: each Play waits initialOffset samples, also on a playing stream.  A CELL_MS_ADPCM stream then begins
+	 * cleanly at its first sample */
+	st->late = st->initial_offset != 0;
+	if (st->late) { st->adpcm_at = 0; st->frac = 0; }
+	/* measured: Play ends a pause, and takes back a Stop that no period has carried out yet */
+	st->paused = 0; st->fade_out = 0; st->status &= ~MS_ST_PAUSE;
+	/* and the envelope starts again with the sound.  The platform does that only after a new cellMSEnvSetup; without one
+	 * the sound all but vanishes there (measured) */
+	st->env_time = 0; st->releasing = 0;
+	st->stop_pending = 0;
 	st->status |= MS_ST_ON | MS_ST_PENDING;   /* measured: 17 until mixed once */
-	st->fade_in = 1;                          /* measured: the first period fades in */
 	return 0;
 }
 

@@ -56,7 +56,7 @@ The version stamped into builds is generated from the most recent
 - **`libmstream`: VAG streams play.**  A stream with the input type `CELL_MS_ADPCM` was accepted and stayed
   silent; now it sounds, decoded on the SPU, with one or two channels.  The samples follow the platform's
   arithmetic, not that of `vagconv decode`.  `cellMSStreamSetInfo` refuses more than two channels and an
-  `initialOffset` that is not at a block inside the buffer.
+  `initialOffset` outside 0 to 511.
   Guide: `docs/sdk/libmstream.md`; sample: `samples/audio/hello-mstream-vag`, with loops, notes that close
   themselves and an echo effect of its own.  It has not been run on a console yet.
 
@@ -256,6 +256,27 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`libmstream`: `cellMSStreamPlay` and `cellMSStreamSetFirstRead` on a stream that is playing** work as on
+  the platform.  `Play` had no effect but a fade-in; now it starts the buffer again.  `SetFirstRead` started
+  the new buffer at its beginning with a hard cut, which could be heard as a click; now it goes on at the
+  same byte and the two sounds cross over.  **A program that wants the new buffer from its beginning calls
+  `Play` after `SetFirstRead`.**  The room for the old sounds makes a program that links the library about
+  35 KB larger.  Guide: `docs/sdk/libmstream.md`.
+- **`libmstream`: `cellMSStreamPlay` ends a pause and takes back a stop** that no period has carried out yet, as
+  on the platform.  A paused stream stayed silent, and a stream that was stopped and played again before the next
+  period ended all the same.  After a stop `Play` starts the buffer from its beginning; it went on where the
+  stream had stopped.
+- **`libmstream`: a release takes the whole `ReleaseRate`, as on the platform.**  After `cellMSCoreStop` with
+  `CELL_MS_KEYOFF` a note at half level faded out in half the time.  Now the release is a factor on the
+  envelope, which goes on under it.
+- **`libmstream`: `cellMSStreamPlay` starts the envelope from its beginning and ends a release,** also on a
+  stream that is playing.  The envelope ran on, and a note that was struck again during its release died away
+  all the same.
+- **`libmstream`: an echo in a stream that is stopped sounds one period longer, as on the platform.**  What the
+  effects of a stream made in the period of `cellMSCoreStop` was dropped, so the sound was one period short.
+- **`libmstream`: `initialOffset` of `CellMSInfo` has another meaning now, the platform's.**  It is a delay of 0
+  to 511 output samples before the sound of each `Play`; it was a start inside the buffer, in bytes.  **A program
+  that used it to start inside a buffer passes a later address and a smaller size instead.**
 - **`sprxlinker`: no file is an error, and `--help` works.**  Without a file
   argument (and with `--lp64` alone) it printed the usage on stdout and exited
   0, so a Makefile variable that expanded to nothing (`sprxlinker $(ELF)`)

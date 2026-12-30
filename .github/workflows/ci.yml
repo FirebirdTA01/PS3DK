@@ -2539,6 +2539,10 @@ jobs:
       - name: Test the libmstream VAG streams and their controls
         run: bash tests/sdk/libmstream-adpcm-test.sh
 
+      # Play and SetFirstRead on a playing stream: place, history, crossing and the copies, with controls.
+      - name: Test Play and SetFirstRead of libmstream while a stream plays, and their controls
+        run: bash tests/sdk/libmstream-play-test.sh
+
       # Every successful libmstream call clears the last error, with two exceptions and controls.
       - name: Test the last error of libmstream and its controls
         run: bash tests/sdk/libmstream-lasterror-test.sh
