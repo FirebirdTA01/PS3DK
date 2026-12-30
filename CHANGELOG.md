@@ -648,6 +648,19 @@ The version stamped into builds is generated from the most recent
   `int2 f(int2 x = float2(1.75, 0));`, called as `f()` before the definition, crashed the compiler,
   and a `bool` parameter got the raw number.
 
+### Fixed
+
+- **The PSL1GHT-derived host tools refuse a bad input instead of crashing or
+  fabricating output.**  `package_finalize`, `make_self`, `make_self_npdrm`,
+  `make_sprx` and `fself` opened the file they were given without checking the
+  result and read its header without checking the offsets and sizes lay inside
+  it, so a missing file crashed, and an empty, very small or truncated file
+  either crashed or — for `fself` — wrote an output file and exited successfully.
+  They now report the problem once and exit non-zero, leaving the input untouched
+  and no output behind; a good file is finalised or signed exactly as before.
+  `sprxlinker` likewise refuses a file that is not an ELF.  Test:
+  `tests/host/tools-refuse-bad-input-test.sh`.
+
 ## [v0.40.0] — 2026-12-19
 
 ### Added

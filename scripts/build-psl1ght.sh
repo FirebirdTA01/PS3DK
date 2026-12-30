@@ -161,7 +161,10 @@ mkdir -p "$PS3DEV/bin"
 # and exit 127, which is what broke the v0.12.46 Windows toolchain job.  Leaving
 # it unquoted would split correctly but would also glob, so split it explicitly.
 IFS=' ' read -r -a _cc_cmd <<< "${CC:-${PREFIX:-}gcc}"
-"${_cc_cmd[@]}" -O2 -I"$SRC/tools/geohot" -DSPRX "$_sprx_gen" \
+# -I"$script_dir" so the generated copies' #include "ps3dk-host-input-check.h"
+# resolves; -I"$SRC/tools/geohot" because the generated copies live outside the
+# source dir and make_self.c's own includes are relative to it.
+"${_cc_cmd[@]}" -O2 -I"$SRC/tools/geohot" -I"$script_dir" -DSPRX "$_sprx_gen" \
     -lgmp -lcrypto -lz -o "$PS3DEV/bin/make_sprx"
 # make_self / make_self_npdrm: PSL1GHT's tools/ Makefile installed them from the
 # unmodified make_self.c above; replace both with builds of the copy that carries
@@ -170,11 +173,25 @@ IFS=' ' read -r -a _cc_cmd <<< "${CC:-${PREFIX:-}gcc}"
 say "make_self, make_self_npdrm (rebuilt with the certified-file header data-length fix)"
 _self_gen="$PS3_BUILD_ROOT/psl1ght-tools/make_self_fixed.c"
 "$script_dir/gen-make-self-source.sh" "$SRC/tools/geohot/make_self.c" "$_self_gen"
-"${_cc_cmd[@]}" -O2 -I"$SRC/tools/geohot" "$_self_gen" \
+"${_cc_cmd[@]}" -O2 -I"$SRC/tools/geohot" -I"$script_dir" "$_self_gen" \
     -lgmp -lcrypto -lz -o "$PS3DEV/bin/make_self"
-"${_cc_cmd[@]}" -O2 -I"$SRC/tools/geohot" -DNPDRM "$_self_gen" \
+"${_cc_cmd[@]}" -O2 -I"$SRC/tools/geohot" -I"$script_dir" -DNPDRM "$_self_gen" \
     -lgmp -lcrypto -lz -o "$PS3DEV/bin/make_self_npdrm"
-unset _sprx_gen _self_gen _cc_cmd
+# package_finalize and fself: PSL1GHT's tools/ Makefile installed them unmodified
+# above; replace both with builds of the corrected copies that refuse a missing,
+# empty, short or unreadable input with one message and exit 1, and leave no
+# output file behind (scripts/gen-package-finalize-source.sh, gen-fself-source.sh).
+say "package_finalize, fself (rebuilt with the bad-input refusal)"
+_pf_gen="$PS3_BUILD_ROOT/psl1ght-tools/package_finalize_fixed.c"
+"$script_dir/gen-package-finalize-source.sh" "$SRC/tools/geohot/package_finalize.c" "$_pf_gen"
+"${_cc_cmd[@]}" -O2 -I"$SRC/tools/geohot" -I"$script_dir" "$_pf_gen" \
+    -lcrypto -lz -o "$PS3DEV/bin/package_finalize"
+_fs_gen="$PS3_BUILD_ROOT/psl1ght-tools/fself_main.c"
+"$script_dir/gen-fself-source.sh" "$SRC/tools/fself/source/main.c" "$_fs_gen"
+"${_cc_cmd[@]}" -O2 -I"$SRC/tools/fself/include" -I"$script_dir" "$_fs_gen" \
+    "$SRC/tools/fself/source/self.c" "$SRC/tools/fself/source/tools.c" \
+    "$SRC/tools/fself/source/sha1.c" -lz -o "$PS3DEV/bin/fself"
+unset _sprx_gen _self_gen _pf_gen _fs_gen _cc_cmd
 say "installed $PS3DEV/bin/make_sprx"
 
 # --------------------------------------------------------------------

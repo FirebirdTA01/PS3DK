@@ -62,16 +62,23 @@ trap 'rm -rf "$work"' EXIT
 crypto=(-lgmp -lcrypto -lz)
 # make_self / make_self_npdrm from a copy with the certified-file header data-length fix
 # (gen-make-self-source.sh); make_sprx below gets it through gen-make-sprx-source.sh.
+# -I"$script_dir" so the generated copies' #include "ps3dk-host-input-check.h" resolves.
 "$script_dir/gen-make-self-source.sh" "$t/geohot/make_self.c" "$work/make_self_fixed.c"
-"${cc[@]}" -O2 $repro -I"$t/geohot" "$work/make_self_fixed.c" "${crypto[@]}" -o "$out/make_self"
-"${cc[@]}" -O2 $repro -I"$t/geohot" -DNPDRM "$work/make_self_fixed.c" "${crypto[@]}" -o "$out/make_self_npdrm"
+"${cc[@]}" -O2 $repro -I"$t/geohot" -I"$script_dir" "$work/make_self_fixed.c" "${crypto[@]}" -o "$out/make_self"
+"${cc[@]}" -O2 $repro -I"$t/geohot" -I"$script_dir" -DNPDRM "$work/make_self_fixed.c" "${crypto[@]}" -o "$out/make_self_npdrm"
 "$script_dir/gen-make-sprx-source.sh" "$t/geohot/make_self.c" "$work/make_self_sprx.c"
-"${cc[@]}" -O2 $repro -I"$t/geohot" -DSPRX "$work/make_self_sprx.c" "${crypto[@]}" -o "$out/make_sprx"
-"${cc[@]}" -O2 $repro "$t/geohot/package_finalize.c" "${crypto[@]}" -o "$out/package_finalize"
+"${cc[@]}" -O2 $repro -I"$t/geohot" -I"$script_dir" -DSPRX "$work/make_self_sprx.c" "${crypto[@]}" -o "$out/make_sprx"
+# package_finalize from a copy that refuses a missing, empty, short or unreadable
+# input with one message and exit 1 (gen-package-finalize-source.sh).
+"$script_dir/gen-package-finalize-source.sh" "$t/geohot/package_finalize.c" "$work/package_finalize_fixed.c"
+"${cc[@]}" -O2 $repro -I"$t/geohot" -I"$script_dir" "$work/package_finalize_fixed.c" "${crypto[@]}" -o "$out/package_finalize"
 
-mapfile -t fself_srcs < <(find "$t/fself/source" -maxdepth 1 -name '*.c' -print | sort)
-[[ ${#fself_srcs[@]} -gt 0 ]] || die "no .c sources under tools/fself/source"
-"${cc[@]}" -O2 $repro -I"$t/fself/include" "${fself_srcs[@]}" -lz -o "$out/fself"
+# fself from a corrected main.c (gen-fself-source.sh); the other three sources
+# (self.c, tools.c, sha1.c) are upstream's, unmodified — main.c never calls
+# self_read_headers, so self.c needs no change.
+"$script_dir/gen-fself-source.sh" "$t/fself/source/main.c" "$work/fself_main.c"
+"${cc[@]}" -O2 $repro -I"$t/fself/include" -I"$script_dir" "$work/fself_main.c" \
+    "$t/fself/source/self.c" "$t/fself/source/tools.c" "$t/fself/source/sha1.c" -lz -o "$out/fself"
 
 mapfile -t cgcomp_srcs < <(find "$t/cgcomp/source" -maxdepth 1 -name '*.cpp' -print | sort)
 [[ ${#cgcomp_srcs[@]} -gt 0 ]] || die "no .cpp sources under tools/cgcomp/source"

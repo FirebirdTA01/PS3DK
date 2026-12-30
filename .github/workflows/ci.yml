@@ -827,6 +827,15 @@ jobs:
         run: bash tests/sdk/sprxlinker-toc-restore-test.sh
       - name: Test sprxlinker usage contract
         run: bash tests/sdk/sprxlinker-usage-test.sh
+
+      # The PSL1GHT-derived host tools (package_finalize, make_self_npdrm, fself,
+      # sprxlinker) refuse a missing, empty, short or unreadable input with one
+      # message and exit 1, leaving no output file behind.  The test builds each
+      # tool from the PSL1GHT source bootstrap.sh pins and checks the refusal, the
+      # good path, and a mutation run that takes each check out once.
+      - name: Test the host tools refuse a bad input
+        run: bash tests/host/tools-refuse-bad-input-test.sh
+
       - name: RSX draw emitters emit nothing for a zero count and exact words at batch boundaries
         run: python3 tests/host/gcm-draw-count-test.py
 

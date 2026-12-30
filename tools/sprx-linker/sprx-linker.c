@@ -292,6 +292,20 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
+	/* Refuse a file that is not an ELF before libelf sees it.  A file of a
+	   few random bytes can otherwise be accepted as a degenerate ELF and pass
+	   through silently; the caller meant an ELF, so a bad magic is an error.
+	   An ELF without the two sections stays a pass-through (below). */
+	{
+		unsigned char ident[EI_NIDENT];
+		if(pread(fd, ident, sizeof(ident), 0) != (ssize_t)sizeof(ident)
+		   || memcmp(ident, ELFMAG, SELFMAG) != 0) {
+			fprintf(stderr, "sprx-linker: %s is not an ELF file\n", elf_path);
+			close(fd);
+			return 1;
+		}
+	}
+
 	elf_version(EV_CURRENT);
 
 	Elf *elf = elf_begin(fd, ELF_C_READ, NULL);

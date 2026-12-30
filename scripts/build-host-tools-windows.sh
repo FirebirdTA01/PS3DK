@@ -702,11 +702,13 @@ build_psl1ght_tools() {
     local cc="$HOST_TRIPLE-gcc"
     # make_self / make_self_npdrm from a build-tree copy with the certified-file header
     # data-length fix (scripts/gen-make-self-source.sh); -I"$geohot_src" for
-    # the source's own relative includes, as for make_sprx below.
+    # the source's own relative includes, as for make_sprx below, and
+    # -I"$script_dir" so the generated copies' #include "ps3dk-host-input-check.h"
+    # (scripts/ps3dk-host-input-check.h) resolves.
     local self_src="$SRC_ROOT/make_self_fixed.c"
     "$script_dir/gen-make-self-source.sh" "$geohot_src/make_self.c" "$self_src"
-    "$cc" $cflags -I"$geohot_src" "$self_src"         $ldflags -o "$STAGE_BIN/make_self.exe"
-    "$cc" $cflags -I"$geohot_src" -DNPDRM "$self_src" $ldflags -o "$STAGE_BIN/make_self_npdrm.exe"
+    "$cc" $cflags -I"$geohot_src" -I"$script_dir" "$self_src"         $ldflags -o "$STAGE_BIN/make_self.exe"
+    "$cc" $cflags -I"$geohot_src" -I"$script_dir" -DNPDRM "$self_src" $ldflags -o "$STAGE_BIN/make_self_npdrm.exe"
     # make_sprx: geohot make_self.c with the SPRX se_flags relabel.  The
     # relabel, its rationale, and both drift guards are single-sourced in
     # scripts/gen-make-sprx-source.sh, shared with build-psl1ght.sh's
@@ -715,21 +717,25 @@ build_psl1ght_tools() {
     "$script_dir/gen-make-sprx-source.sh" "$geohot_src/make_self.c" "$sprx_src"
     # -I"$geohot_src" because the copy lives elsewhere and the source's own
     # includes ("include/ps3_common.h") are relative to its original directory.
-    "$cc" $cflags -I"$geohot_src" -DSPRX "$sprx_src" $ldflags -o "$STAGE_BIN/make_sprx.exe"
-    "$cc" $cflags "$geohot_src/package_finalize.c"  $ldflags -o "$STAGE_BIN/package_finalize.exe"
+    "$cc" $cflags -I"$geohot_src" -I"$script_dir" -DSPRX "$sprx_src" $ldflags -o "$STAGE_BIN/make_sprx.exe"
+    # package_finalize from a copy that refuses a missing, empty, short or
+    # unreadable input with one message and exit 1 (gen-package-finalize-source.sh).
+    local pf_src="$SRC_ROOT/package_finalize_fixed.c"
+    "$script_dir/gen-package-finalize-source.sh" "$geohot_src/package_finalize.c" "$pf_src"
+    "$cc" $cflags -I"$geohot_src" -I"$script_dir" "$pf_src"  $ldflags -o "$STAGE_BIN/package_finalize.exe"
     say "  staged make_self.exe make_self_npdrm.exe make_sprx.exe package_finalize.exe"
 
     # fself is a small fself.elf builder; ships under tools/fself/source/.
-    # It only needs zlib.  Build the .c sources directly — its own Makefile
-    # is heavily indirected and isn't worth re-using cross.
-    local fself_cflags="-O2 -I$fself_src/include -I$DEPS_ROOT/include $REPRO_CC"
+    # It only needs zlib.  main.c comes from a corrected copy
+    # (gen-fself-source.sh) that refuses a missing, empty, short or unreadable
+    # input; the other three sources (self.c, tools.c, sha1.c) are upstream's,
+    # unmodified — main.c never calls self_read_headers, so self.c needs no change.
+    local fself_cflags="-O2 -I$fself_src/include -I$DEPS_ROOT/include -I$script_dir $REPRO_CC"
     local fself_ldflags="-static -static-libgcc -L$DEPS_ROOT/lib -lz $REPRO_LD"
-    local fself_srcs=()
-    # Sorted: find returns directory order, which differs between checkouts,
-    # and the link order it implies made two builds of fself.exe differ.
-    mapfile -t fself_srcs < <(find "$fself_src/source" -maxdepth 1 -name '*.c' -print | LC_ALL=C sort)
-    [[ ${#fself_srcs[@]} -gt 0 ]] || die "no .c sources under $fself_src/source"
-    "$cc" $fself_cflags "${fself_srcs[@]}" $fself_ldflags -o "$STAGE_BIN/fself.exe"
+    local fself_main="$SRC_ROOT/fself_main.c"
+    "$script_dir/gen-fself-source.sh" "$fself_src/source/main.c" "$fself_main"
+    "$cc" $fself_cflags "$fself_main" "$fself_src/source/self.c" \
+        "$fself_src/source/tools.c" "$fself_src/source/sha1.c" $fself_ldflags -o "$STAGE_BIN/fself.exe"
     say "  staged fself.exe"
 }
 
