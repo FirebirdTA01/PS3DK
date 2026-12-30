@@ -246,6 +246,10 @@ The version stamped into builds is generated from the most recent
   `float2x2 m = b` were refused for most `int` values and for `unsigned int`, `half` and `bool`,
   also `m * i` with a parameter `i` of a helper function.
 
+- **`ps3_add_self` says when it ignores `TITLE`, `APPID` or `CONTENTID`.**  They have no effect there and
+  were dropped without a word; they belong to `ps3_add_pkg`.  There is one warning now that names them.  They
+  stay accepted, so no build breaks.
+
 - **`rsx-cg-compiler`: a builtin takes a longer vector and reads its first components.**
   `min(v.xyz, uv)` is a `float2`, with warning C7011; it was refused.  `cross(float4, float4)` and
   `reflect(float4, half4)` stay ambiguous: write `.xyz`.

@@ -1099,10 +1099,10 @@ jobs:
 
     # Idle timeout & wall ceiling row requirements (lead ruling & review findings):
     # Row 1: slow-but-writing process survives past its old budget under idle timeout (byte-based, no newlines)
-    # Generous margin: writes every 0.10s for 6 iterations (0.60s total), idle_timeout=0.40s.
+    # Generous margin: writes every 0.10s for 20 iterations (2.00s total), idle_timeout=1.5s.
     slow_code = (
         "import sys, time\n"
-        "for _ in range(6):\n"
+        "for _ in range(20):\n"
         "    time.sleep(0.10)\n"
         "    sys.stdout.write('x')\n"
         "    sys.stdout.flush()\n"
@@ -1113,12 +1113,12 @@ jobs:
         "",
         [sys.executable, "-c", slow_code],
         "Slow Writing",
-        idle_timeout=0.40,
+        idle_timeout=1.5,
         wall_ceiling=5.0,
     )
     res_slow = execute_test(dummy_slow, Path("."), 0.0)
     assert res_slow.outcome == Outcome.PASS, f"Slow-but-writing process must PASS, got {res_slow.outcome}"
-    assert res_slow.duration >= 0.50, f"Slow-but-writing process finished too fast: {res_slow.duration:.2f}s"
+    assert res_slow.duration >= 1.6, f"Slow-but-writing process finished too fast: {res_slow.duration:.2f}s"
     assert res_slow.returncode == 0
     assert "xxxxxx" in res_slow.stdout
 
@@ -1143,7 +1143,7 @@ jobs:
     temp_writing_code = (
         "import os, time\n"
         "tmp = os.environ.get('TMPDIR')\n"
-        "for i in range(6):\n"
+        "for i in range(20):\n"
         "    time.sleep(0.10)\n"
         "    with open(os.path.join(tmp, f'{i}.dat'), 'w') as f:\n"
         "        f.write('1')\n"
@@ -1153,12 +1153,12 @@ jobs:
         "",
         [sys.executable, "-c", temp_writing_code],
         "Temp Writing",
-        idle_timeout=0.40,
+        idle_timeout=1.5,
         wall_ceiling=5.0,
     )
     res_temp = execute_test(dummy_temp, Path("."), 0.0)
     assert res_temp.outcome == Outcome.PASS, f"Temp-writing process must PASS, got {res_temp.outcome}"
-    assert res_temp.duration >= 0.50, f"Temp-writing process finished too fast: {res_temp.duration:.2f}s"
+    assert res_temp.duration >= 1.6, f"Temp-writing process finished too fast: {res_temp.duration:.2f}s"
 
     # Row 4: Positive control for future-dated file beside an active file (review finding)
     # Even if an existing file carries a future timestamp (+3600s), updates to another file must be recognized
@@ -1169,7 +1169,7 @@ jobs:
         "s.write_text('x')\n"
         "os.utime(s, (time.time() + 3600, time.time() + 3600))\n"
         "p = r / 'active.dat'\n"
-        "for i in range(6):\n"
+        "for i in range(20):\n"
         "    p.write_text(str(i))\n"
         "    time.sleep(0.10)\n"
     )
@@ -1178,12 +1178,12 @@ jobs:
         "",
         [sys.executable, "-c", future_code],
         "Future Sentinel Active File",
-        idle_timeout=0.40,
+        idle_timeout=1.5,
         wall_ceiling=5.0,
     )
     res_future = execute_test(dummy_future, Path("."), 0.0)
     assert res_future.outcome == Outcome.PASS, f"Future-sentinel active file test must PASS, got {res_future.outcome}"
-    assert res_future.duration >= 0.50, f"Future-sentinel test finished too fast: {res_future.duration:.2f}s"
+    assert res_future.duration >= 1.6, f"Future-sentinel test finished too fast: {res_future.duration:.2f}s"
 
     # Row 5: Discriminator test: unrelated file writes in another directory do NOT reset the idle timer
     unrelated_dir = tempfile.mkdtemp(prefix="ps3dk_unrelated_", dir=str(scratch_root()))

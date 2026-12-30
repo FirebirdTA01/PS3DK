@@ -392,7 +392,9 @@ make -C sdk/libps3dkprof install-auto-package
 ```
 
 Then configure with the SDK's PPU toolchain file and `-DPS3_PROF_AUTO=ON`. `PS3_PROF_AUTO_ROOT` (default `$PS3DK`)
-names a different prefix that holds the providers. The option:
+names a different prefix that holds the providers. `ps3_target_prof_auto(target ROOT <prefix>)` names the
+same prefix for one target; the two are independent, so when the providers live somewhere else, set
+`PS3_PROF_AUTO_ROOT` and pass the same prefix as `ROOT`. The option:
 
 - defines `PS3TC_PROF_AUTO=1` for every C/C++ unit of the project;
 - for every executable, replaces `gcm_cmd` with `libgcm_cmd_prof_auto.a` and `ps3dkprof_ext` with

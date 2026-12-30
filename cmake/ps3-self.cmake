@@ -334,10 +334,8 @@ endif()
 # -----------------------------------------------------------------------------
 # ps3_add_self(target [OUTPUT_DIRECTORY dir] [TITLE str] [APPID str] [CONTENTID str])
 # -----------------------------------------------------------------------------
-# TITLE / APPID / CONTENTID are reserved for the .pkg target which a
-# subsequent phase (7c+) will wire up via make_self_npdrm + sfo +
-# pkg + package_finalize.  For the MVP the function only emits
-# the .self / .fake.self post-build chain.
+# TITLE, APPID and CONTENTID are accepted and dropped with a warning: they have
+# no effect here, they belong to ps3_add_pkg (which reads them for the .pkg).
 #
 # OUTPUT_DIRECTORY overrides the destination directory for the post-build
 # artefacts (.elf, .self, .fake.self). Default: CMAKE_CURRENT_BINARY_DIR.
@@ -348,6 +346,17 @@ function(ps3_add_self target)
 
     if(_PSA_UNPARSED_ARGUMENTS)
         message(WARNING "ps3_add_self: unrecognised arguments ignored: ${_PSA_UNPARSED_ARGUMENTS}")
+    endif()
+
+    set(_psa_pkg_keywords)
+    foreach(_kw TITLE APPID CONTENTID)
+        if(DEFINED _PSA_${_kw})
+            list(APPEND _psa_pkg_keywords ${_kw})
+        endif()
+    endforeach()
+    if(_psa_pkg_keywords)
+        string(REPLACE ";" ", " _psa_pkg_keywords "${_psa_pkg_keywords}")
+        message(WARNING "ps3_add_self: ignored here: ${_psa_pkg_keywords}; pass to ps3_add_pkg instead")
     endif()
 
     if(NOT TARGET ${target})
@@ -476,6 +485,14 @@ endfunction()
 # Leave it out of a plain C module, which stays smaller without it.  It does
 # not add exceptions, iostreams or the heap: those need TLS, which a module
 # does not have.
+# EXPORTS <exports.yml> is the module's export YAML; it is recorded for
+#   ps3_prx_export_roundtrip.
+# OUTPUT <path> is the full output path (relative paths resolve against the
+#   binary dir); OUTPUT_NAME <file> is the output file name (default
+#   <target>.prx); OUTPUT_DIRECTORY <dir> is the output directory (default
+#   PS3_SELF_OUTPUT_DIRECTORY, else the current binary dir).
+# SIGN also emits <stem>.sprx (with make_sprx) and <stem>.fake.sprx (with
+#   fself) beside the .prx.
 # ps3_add_sprx(...) is an alias kept for callers that prefer the file suffix.
 # -----------------------------------------------------------------------------
 function(ps3_add_prx target)
@@ -1188,6 +1205,13 @@ endfunction()
 # are -l-style names that exist in $PS3DEV/spu/powerpc-..-lib or
 # $PS3DK/spu/lib (e.g. simdmath, sputhread).  The SPU link command
 # adds -L for both directories automatically.
+# CFLAGS <flags...> and LDFLAGS <flags...> are appended to the SPU compile
+# and link commands.  LDSCRIPT <file> adds -T <file> to the SPU link.
+# NOSTARTFILES adds -nostartfiles.  The compile flags: FREESTANDING gives
+# -ffreestanding -fno-exceptions; JOBBIN gives -fno-exceptions without
+# -fpic (a job is linked position-dependent); everything else -fpic
+# -fno-exceptions (plus -fno-rtti for C++).  Jobs (JOBBIN, JOBBIN_WRAP)
+# link with -Wl,--require-defined=_start.
 if(NOT _PS3_SPU_TOOLS_PROBED)
     set(_PS3_SPU_TOOLS_PROBED TRUE)
     set(_ps3_self_exe "")
