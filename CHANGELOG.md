@@ -254,6 +254,11 @@ The version stamped into builds is generated from the most recent
   `r = v`, `return v` and `v3 + v2` work now for a shorter `r`, result or operand; they were refused.
   The warning also comes where the cut worked silently: initialisers, `+=` and function arguments.
 
+- **`rsx-cg-compiler`: assigning registers in large fragment shaders takes less work.**  The compiler keeps
+  the register lanes in use as bits and visits only those, not all 512 at every instruction.  Two large
+  shaders take 18 % and 23 % fewer host instructions to compile, small ones 1 to 2 %.  The programs are the
+  same.
+
 ### Fixed
 
 - **`sprxlinker`: no file is an error, and `--help` works.**  Without a file

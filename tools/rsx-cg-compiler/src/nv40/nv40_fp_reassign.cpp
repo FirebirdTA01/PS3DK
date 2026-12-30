@@ -55,6 +55,7 @@
  */
 
 #include "nv40_fp_reassign.h"
+#include "nv40_fp_live.h"
 
 #include "nvfx_shader.h"
 
@@ -115,6 +116,7 @@ OpInfo opInfo(unsigned op)
 
 constexpr int kRegs = 64;                // what the field can name
 constexpr int kCells = 2 * kRegs * 4;    // R lanes, then H lanes
+static_assert(kCells == FpLiveCells::count);
 constexpr int kIndexLimit = 48;
 int cellOf(bool half, int reg, int lane) { return (half ? kRegs * 4 : 0) + reg * 4 + lane; }
 bool cellHalf(int cell) { return cell >= kRegs * 4; }
@@ -213,7 +215,7 @@ private:
         if (isNew) sets_.push_back(std::move(set));
         return at->second;
     }
-    std::vector<std::vector<char>> live_;
+    std::vector<FpLiveCells> live_;
     std::vector<Value> values_;
     std::vector<int> valueOfRoot_;
 
@@ -386,31 +388,30 @@ private:
                 }
                 need = std::move(kept);
             }
-        live_.assign(n + 1, std::vector<char>(kCells, 0));
+        live_.assign(n + 1, FpLiveCells{});
         for (const FpOutputRegister& o : attrs_.outputRegisters)
             for (int l = 0; l < 4; ++l) {
                 const int c = cellOf(o.half, o.reg, l);
                 if (!(o.lanes & (1 << l)) || writesAt(n, c).empty()) continue;
                 if (writesAt(n, c).front() == kClobbered) return false;
-                live_[n][c] = 1;
+                live_[n].set(c);
             }
         for (bool changed = true; changed;) {
             changed = false;
             for (int i = n - 1; i >= 0; --i) {
-                std::vector<char> now(kCells, 0);
-                for (int s : code_[i].succ)
-                    for (int c = 0; c < kCells; ++c) now[c] |= live_[s][c];
+                FpLiveCells now;
+                for (int s : code_[i].succ) now.merge(live_[s]);
                 if (code_[i].writes && !code_[i].conditional)
                     for (int l = 0; l < 4; ++l)
-                        if (code_[i].mask & (1 << l)) now[cellOf(code_[i].half, code_[i].reg, l)] = 0;
+                        if (code_[i].mask & (1 << l)) now.reset(cellOf(code_[i].half, code_[i].reg, l));
                 for (const auto& need : code_[i].reads)
-                    for (int c : need) now[c] = 1;
-                if (now != live_[i]) { live_[i] = std::move(now); changed = true; }
+                    for (int c : need) now.set(c);
+                if (now != live_[i]) { live_[i] = now; changed = true; }
             }
             if (!hasBackEdge()) break;
         }
         // A cell needed at the start is read before it is written on some path.
-        return std::none_of(live_[0].begin(), live_[0].end(), [](char c) { return c != 0; });
+        return live_[0].empty();
     }
 
     bool laneFree(const Instr& in) const
@@ -447,15 +448,14 @@ private:
                     for (int s : in.succ) setBit(v.at[l], s);
         }
         for (int p = 0; p <= n; ++p)
-            for (int c = 0; c < kCells; ++c) {
-                if (!live_[p][c]) continue;
+            live_[p].forEach([&](int c) {
                 for (int d : writesAt(p, c)) {
                     if (d < 0) continue;
                     Value& v = values_[valueOfRoot_[find(d)]];
                     setBit(v.at[c % 4], p);
                     if (p == n) v.pinned = true;
                 }
-            }
+            });
         for (Value& v : values_)
             for (const Bits& b : v.at)
                 for (uint64_t w : b)
