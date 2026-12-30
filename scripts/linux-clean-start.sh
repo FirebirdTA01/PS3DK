@@ -11,6 +11,7 @@
 #
 # usage: linux-clean-start.sh [--install] <folder>
 #   --install   install the packages first (needs root, meant for a container)
+# env:   START_LIMIT   seconds a program may take to start and end (default 60)
 # Exit 0 pass, 1 a program does not start, 2 the check could not be done.
 set -u
 packages=(libasound2t64 libelf1t64 libexpat1 libgmp10 liblzma5 libmpfr6 libncursesw6
@@ -25,6 +26,7 @@ fi
 root="$(cd "$1" && pwd)"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 cd "$work" || exit 2
+limit="${START_LIMIT:-60}"
 status=0 checked=0 started=0 compiled=0
 bad() { say "FAIL $*"; status=1; }
 
@@ -41,16 +43,18 @@ while IFS= read -r -d '' f; do
     case "$name" in bin/*|*/bin/*) ;; *) continue ;; esac
     how=--version
     case "$name" in */package_finalize) how= ;; esac      # takes --version for a file and dies when there is none; alone it prints its usage
-    out="$("$f" $how < /dev/null 2>&1)"; rc=$?
+    out="$(timeout -k 5 "$limit" "$f" $how < /dev/null 2>&1)"; rc=$?
     started=$((started + 1))
     # old tools end with 1 or 255 here; 126 and 127: not started, 129 to 192: killed by a signal
+    # a tool that waits, for a window for example, must not hold the job
+    if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then bad "$name $how did not end within $limit s"; continue; fi
     if [ "$rc" = 126 ] || [ "$rc" = 127 ] || { [ "$rc" -gt 128 ] && [ "$rc" -le 192 ]; }; then bad "$name $how ends with $rc: ${out:0:200}"; fi
     case "$name" in *-gdb|*-gcc|*-ld|*-as)
         [ "$rc" = 0 ] && [ -n "$out" ] || bad "$name --version ends with $rc: ${out:0:200}" ;;
     esac
     case "$name" in *-elf-gcc)
         echo 'int f(int a) { return a + 1; }' > t.c; rm -f t.o
-        if out="$("$f" -O2 -c t.c -o t.o 2>&1)" && [ -s t.o ]; then compiled=$((compiled + 1)); else bad "$name does not compile: ${out:0:300}"; fi ;;
+        if out="$(timeout -k 5 "$limit" "$f" -O2 -c t.c -o t.o 2>&1)" && [ -s t.o ]; then compiled=$((compiled + 1)); else bad "$name does not compile: ${out:0:300}"; fi ;;
     esac
 done < <(find "$root" -type f \( -perm /111 -o -name '*.so' -o -name '*.so.*' \) -print0 | sort -z)
 [ "$checked" -gt 0 ] && [ "$started" -gt 0 ] || { say "ERROR no Linux program found in $1"; exit 2; }

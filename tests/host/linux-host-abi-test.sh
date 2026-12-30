@@ -93,6 +93,8 @@ s2="$work/start2"; cp -r "$s1" "$s2"; elf "$s2/bin/lost" exe libnothere.so.1 - f
 run_start "a program whose library is missing is refused" 1 "$s2" "bin/lost: libnothere.so.1 => not found"
 s3="$work/start3"; cp -r "$s1" "$s3"; echo 'int main(void){__builtin_trap();}' > "$work/m.c"; gcc -o "$s3/bin/dies" "$work/m.c" || exit 1
 run_start "a program that dies at the start is refused" 1 "$s3" "bin/dies --version ends with"
+s5="$work/start5"; cp -r "$s1" "$s5"; echo 'int pause(void); int main(void){for(;;)pause();}' > "$work/m.c"; gcc -o "$s5/bin/waits" "$work/m.c" || exit 1
+START_LIMIT=1 run_start "a program that does not end is refused" 1 "$s5" "bin/waits --version did not end within 1 s"
 s4="$work/start4"; mkdir -p "$s4/bin"; echo 'int main(void){return 1;}' > "$work/m.c"; gcc -o "$s4/bin/x-elf-gcc" "$work/m.c" || exit 1
 run_start "a compiler that does not compile is refused" 1 "$s4" "bin/x-elf-gcc does not compile"
 run_start "a tree without a program cannot be checked" 2 "$work/none" "no Linux program"
