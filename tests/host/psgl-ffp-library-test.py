@@ -76,6 +76,16 @@ def main():
             check(all(len(e[1]) > 0 and len(e[2]) > 0 for e in parsed[1]), 'every entry has a vp and an fp')
         check(so.strip() == '', 'mode prints nothing on stdout')
 
+        # The lexer and preprocessor share fixed tables across compilations.
+        # Only the mask itself should affect the second pair of shaders.
+        alone = work / 'alone.txt'
+        alone.write_text('0x2\n', encoding='ascii')
+        single = work / 'alone.bin'
+        rc, _, _ = run([rsxcg, '--psgl-ffp-library', str(alone), '-o', str(single)], work)
+        second = parse_library(single.read_bytes()) if rc == 0 and single.is_file() else None
+        check(parsed and second and second[2] and second[1] == parsed[1][1:2],
+              'the second vertex and fragment programs match a fresh process')
+
         # Reverse argument order is accepted too.
         out_r = work / 'shaders-r.bin'
         rc, _, _ = run([rsxcg, '--psgl-ffp-library', '-o', str(out_r), str(good)], work)

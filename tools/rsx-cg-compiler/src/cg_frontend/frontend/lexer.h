@@ -155,9 +155,8 @@ private:
 	size_t currentPos;
 	int line;
 	int column;
-	std::unordered_map<std::string, TokenType> keywords;
 
-	void initKeywords();
+	static std::unordered_map<std::string, TokenType> makeKeywords();
 	void applyLineDirective(const std::string& directive);
 	bool isAtEnd() const;
 	char peek(size_t offset = 0) const;
