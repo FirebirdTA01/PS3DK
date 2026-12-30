@@ -46,7 +46,11 @@ done
 rc=0
 "$sprxlinker" --no-such-option > "$work/unknown.out" 2> "$work/unknown.err" || rc=$?
 [[ "$rc" -eq 1 ]] || fail "(d) unknown option: expected exit 1, got $rc"
-grep -qF -- "--no-such-option" "$work/unknown.err" || fail "(d) unknown option: stderr must name --no-such-option, got $(head -1 "$work/unknown.err")"
+[[ ! -s "$work/unknown.out" ]] || fail "(d) unknown option: stdout must be empty, got $(head -1 "$work/unknown.out")"
+grep -qF "unknown option: --no-such-option" "$work/unknown.err" \
+    || fail "(d) unknown option: stderr must say \"unknown option: --no-such-option\", got $(head -1 "$work/unknown.err")"
+! grep -qF "unable to open" "$work/unknown.err" \
+    || fail "(d) unknown option: stderr must not say \"unable to open\", got $(head -1 "$work/unknown.err")"
 printf '  ok: (d) unknown option: exit 1, stderr names it, no file opened\n'
 
 # ---- (e) a path that begins with ./- is still a path ------------------------
