@@ -3148,6 +3148,10 @@ jobs:
         run: bash tests/shader-compiler/fp-fixed-numbers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "rsx-cg: loads of 0 into register parts that nothing wrote"
         run: bash tests/shader-compiler/fp-zero-loads-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Check the order of fragment modifier folds
+        run: bash tests/shader-compiler/fp-modifier-restart-test.sh
+      - name: Check swizzle mappings after inlining
+        run: bash tests/shader-compiler/inline-swizzle-test.sh
       - name: rsx-cg-compiler mutable file-scope statics
         run: bash tests/shader-compiler/mutable-static-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Mutable static array indices retain values across helper scopes

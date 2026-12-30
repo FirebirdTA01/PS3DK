@@ -197,6 +197,11 @@ The version stamped into builds is generated from the most recent
   {5, 6, 7, 8}}` as a parameter of `main` was refused.  Each element now has its default in the
   parameter table and in the program, as on the established compiler.
 
+- **`rsx-cg-compiler`: folding copies and inlining functions take less work.**  After it folded a copy in a
+  fragment program the compiler searched again from the start; now it goes back only as far as something can
+  have changed.  Inlining a function no longer copies a table of all swizzles.  Three large shaders take 19 %,
+  10 % and 2 % fewer host instructions to compile, small ones as many as before.  The programs are the same.
+
 - **`rsx-cg-compiler`: assignments of whole arrays.**  `r = s;` and `q[0] = q[1];` had no effect,
   without a message.  They now copy the elements, as does `float r[2] = s;`, which was refused.  The
   arrays need the same sizes and element type.
