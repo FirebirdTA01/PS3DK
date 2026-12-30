@@ -442,19 +442,23 @@ pub(crate) struct TempDir(std::path::PathBuf);
 
 impl TempDir {
     pub(crate) fn new(tag: &str) -> TempDir {
+        // The name carries the tag, the process id and a counter, never the
+        // clock: two tests of one program with the same tag must never share a
+        // folder, and a folder that exists is an error, not a share.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut p = std::env::temp_dir();
-        p.push(format!(
-            "prx-gen-test-{tag}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&p).unwrap();
+        p.push(format!("prx-gen-test-{tag}-{}-{n}", std::process::id()));
+        std::fs::create_dir(&p).unwrap_or_else(|e| {
+            panic!("TempDir::new({tag}) could not create {}: {e}", p.display())
+        });
         TempDir(p)
     }
     pub(crate) fn join(&self, n: &str) -> std::path::PathBuf {
         self.0.join(n)
+    }
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.0
     }
 }
 
@@ -1031,4 +1035,46 @@ fn build_refuses_a_zero_memsz_pt_tls_program_header() {
         err.contains("lv2-prx.ld"),
         "the error must say the module was not linked with lv2-prx.ld: {err}"
     );
+}
+
+#[test]
+fn temp_dirs_of_one_tag_never_share_a_folder() {
+    // The CI failure of PR 743: two tests that name their temp folder from the
+    // same tag got the same nanos, shared one in.elf and one truncated it while
+    // the other read it.  Today's TempDir::new names the folder from the tag and
+    // the clock alone and create_dir_all accepts a folder that exists, so two
+    // threads can share one folder.  With the clock replaced by a fixed value
+    // this fails on today's code every time: every thread gets the same name.
+    const THREADS: usize = 8;
+    const PER_THREAD: usize = 16;
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(THREADS));
+    let seen: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
+    let mut handles = vec![];
+    for _ in 0..THREADS {
+        let b = barrier.clone();
+        let s = seen.clone();
+        handles.push(std::thread::spawn(move || {
+            b.wait();
+            let mut dirs: Vec<TempDir> = Vec::new();
+            for _ in 0..PER_THREAD {
+                let dir = TempDir::new("tls");
+                let mut guard = s.lock().unwrap();
+                assert!(
+                    guard.insert(dir.0.clone()),
+                    "two TempDirs of the tag \"tls\" shared the folder {}",
+                    dir.0.display()
+                );
+                drop(guard);
+                // Keep every folder alive until the test ends: a shared folder
+                // would otherwise be removed by the first Drop before the
+                // second thread reads it.
+                dirs.push(dir);
+            }
+            std::mem::forget(dirs);
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
 }
