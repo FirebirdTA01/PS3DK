@@ -153,6 +153,8 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`gtfconv`: `--help` prints to standard output and ends with 0**, as the other tools do.
+
 - **`rsx-cg-compiler`: what `-O0` and `-O4` do is described as it is.**  The documentation and
   `--help` called `-O4` the level for optimisations that are not safe by default.  It is kept for
   searches that cost compile time and gives the default program today; the documentation says when

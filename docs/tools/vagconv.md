@@ -62,6 +62,11 @@ vagconv.exe info music.aiff
 Exit status: 0 on success, 1 on a usage or I/O error, 4 on a format error
 (unsupported or malformed input).
 
+| Option | Meaning |
+|---|---|
+| `-h`, `--help` | Print the version line and usage, exit 0. |
+| `-v`, `--version` | Print `vagconv: version <v> (PS3 Custom Toolchain)`, exit 0. |
+
 ## Supported input formats
 
 `encode` and `info` detect the input format from its content bytes, not its

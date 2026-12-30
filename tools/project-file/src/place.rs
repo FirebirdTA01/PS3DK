@@ -498,6 +498,10 @@ mod tests {
         assert!(matches!(sources.add_source(&dir.join("subdir")).unwrap(), SourceKind::NonRegular));
         assert!(matches!(sources.add_source(&dir.join("missing")).unwrap(), SourceKind::Missing(_)));
         let _ = sources.add_source(&src_live).unwrap();
+        // Keep the first src_live alive by a second name: Linux may hand the
+        // inode number of a removed file to the next new one, which would let
+        // the late "out" below be mistaken for src_live (wrong message).
+        fs::hard_link(&src_live, dir.join("src_live_first")).unwrap();
 
         // Target hardlinked to indexed source is refused in O(1).
         fs::hard_link(&src_a, &out).unwrap();
