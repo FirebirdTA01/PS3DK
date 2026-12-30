@@ -305,6 +305,11 @@ The version stamped into builds is generated from the most recent
   same byte and the two sounds cross over.  **A program that wants the new buffer from its beginning calls
   `Play` after `SetFirstRead`.**  The room for the old sounds makes a program that links the library about
   35 KB larger.  Guide: `docs/sdk/libmstream.md`.
+- **`libmstream`: calls may come from any thread, also during `cellMSSystemSignalSPU`,** as on the platform.
+  Two threads that opened a stream at the same time could get the same number, and the library could still read
+  the old buffer after `cellMSStreamSetFirstRead` had returned, when the program had already freed it.  A close,
+  a play or a pause from another thread could also be lost.  The few exceptions are in the guide,
+  `docs/sdk/libmstream.md`.
 - **`libmstream`: `cellMSStreamPlay` ends a pause and takes back a stop** that no period has carried out yet, as
   on the platform.  A paused stream stayed silent, and a stream that was stopped and played again before the next
   period ended all the same.  After a stop `Play` starts the buffer from its beginning; it went on where the

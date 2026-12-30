@@ -27,7 +27,7 @@ H
 echo 'static inline int sys_timer_usleep(unsigned long us) { (void)us; return 0; }' > "$work/include/sys/timer.h"
 echo 'static inline void sys_ppu_thread_yield(void) { }' > "$work/include/sys/ppu_thread.h"
 
-sources=(ms_api ms_core_api ms_core ms_dsp ms_dsp_api ms_env_api ms_eq_api ms_fft ms_fx_plan ms_fxlib_api ms_mix ms_adpcm ms_port ms_ppu_dev
+sources=(ms_api ms_core_api ms_lock ms_core ms_dsp ms_dsp_api ms_env_api ms_eq_api ms_fft ms_fx_plan ms_fxlib_api ms_mix ms_adpcm ms_port ms_ppu_dev
          ms_priority_api ms_render ms_route_api)
 build() { # <library directory> <output>
     local files=() f
@@ -101,5 +101,19 @@ for c in none all; do
     elif ! cmp -s "$work/$c.got" "$work/$c.want"; then fail "control $c names other calls:"; diff "$work/$c.got" "$work/$c.want" | head -12
     else echo "$name: ok control $c caught for $(wc -l < "$work/$c.got") calls"; fi
 done
+# the lock: a call that keeps it, one that does not take it, and a mutex of the wrong kind
+lock_control() {   # lock_control NAME FILE SED WHAT
+    mkdir "$work/$1"; cp "$lib"/*.[ch] "$work/$1/"; sed -i "$3" "$work/$1/$2"
+    if cmp -s "$work/$1/$2" "$lib/$2"; then fail "control $1 changed nothing"; return; fi
+    if ! build "$work/$1" "$work/$1.bin" 2> "$work/$1.log"; then fail "control $1 does not build"; head -5 "$work/$1.log"; return; fi
+    timeout 20 "$work/$1.bin" > "$work/$1.run" 2>&1; local rc=$?
+    if [ $rc -eq 1 ] && grep -q "$4" "$work/$1.run"; then echo "$name: ok control $1 caught"; else fail "control $1 not caught (exit $rc)"; head -3 "$work/$1.run"; fi
+}
+lock_control kept ms_lock.h 's/__attribute__((cleanup(ms_unlock_scope), unused))/__attribute__((unused))/' '^LOCKED after cellMSStreamSetPitch'
+lock_control early ms_api.c '/^void cellMSStreamSetPitch/,/^}/{s/MS_LOCKED();/ms_lock();/;s/st->pitch = pitch > 0 ? pitch : 0;/& ms_unlock();/}' '^LOCKED after cellMSStreamSetPitch (early)'
+lock_control without ms_api.c '/^void cellMSStreamSetPitch/,/^}/s/MS_LOCKED();//' '^NO LOCK in cellMSStreamSetPitch'
+lock_control protocol ms_lock.c 's/^\ta.attr_protocol = .*//' '^FAIL'
+lock_control recursive ms_lock.c 's/^\ta.attr_recursive = .*//' '^FAIL'
+lock_control noinit ms_port.c 's/if (ms_lock_make() != 0) {.*//' '^FAIL'
 [ $status -eq 0 ] && echo "$name: PASS"
 exit $status

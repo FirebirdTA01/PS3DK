@@ -8,6 +8,7 @@
 #include <cell/mstream.h>
 
 #include "ms_core.h"
+#include "ms_lock.h"
 
 extern ms_system ms_sys;
 extern int ms_sys_live;
@@ -36,6 +37,7 @@ static int valid_bank(int bank)
 int cellMSStreamSetPriorityLevel(int ch, float priorityLevel)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = prio_stream(ch);
 	if (!st) return -1;
 	st->prio_level = priorityLevel;   /* not range-checked (measured) */
@@ -45,6 +47,7 @@ int cellMSStreamSetPriorityLevel(int ch, float priorityLevel)
 float cellMSStreamGetPriorityLevel(int ch)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = prio_stream(ch);
 	return st ? st->prio_level : (float)CELL_MS_PRIORITY_OFF;
 }
@@ -52,6 +55,7 @@ float cellMSStreamGetPriorityLevel(int ch)
 int cellMSStreamSetPriorityBank(int ch, const CELL_MS_PRIORITY_BANKS priorityBank)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = prio_stream(ch);
 	if (!st || !valid_bank((int)priorityBank)) return -1;
 	st->prio_bank = (int32_t)priorityBank;
@@ -61,6 +65,7 @@ int cellMSStreamSetPriorityBank(int ch, const CELL_MS_PRIORITY_BANKS priorityBan
 int cellMSStreamGetPriorityBank(int ch)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = prio_stream(ch);
 	return st ? st->prio_bank : -1;
 }
@@ -68,6 +73,7 @@ int cellMSStreamGetPriorityBank(int ch)
 int cellMSStreamSetPriorityBankThreshold(const CELL_MS_PRIORITY_BANKS priorityBank, float threshold)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	if (!valid_bank((int)priorityBank)) return -1;
 	if (!(threshold >= 0.0f && threshold <= (float)CELL_MS_PRIORITY_MAX_THRESHOLD)) {
 		ms_set_error(CELL_MS_ERROR_INVAL);
@@ -80,11 +86,13 @@ int cellMSStreamSetPriorityBankThreshold(const CELL_MS_PRIORITY_BANKS priorityBa
 float cellMSStreamGetPriorityBankThreshold(const CELL_MS_PRIORITY_BANKS priorityBank)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	return valid_bank((int)priorityBank) ? ms_sys.bank_threshold[priorityBank] : 0.0f;
 }
 
 int cellMSStreamSetPriorityBankMaxLimit(const CELL_MS_PRIORITY_BANKS priorityBank, int limit)
 {
+	MS_LOCKED();
 	if (!valid_bank((int)priorityBank)) return -1;
 	if (limit < 0 || limit > CELL_MS_PRIORITY_UNLIMITED) {
 		ms_set_error(CELL_MS_ERROR_INVAL);
@@ -97,5 +105,6 @@ int cellMSStreamSetPriorityBankMaxLimit(const CELL_MS_PRIORITY_BANKS priorityBan
 int cellMSStreamGetPriorityBankMaxLimit(const CELL_MS_PRIORITY_BANKS priorityBank)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	return valid_bank((int)priorityBank) ? ms_sys.bank_limit[priorityBank] : -1;
 }

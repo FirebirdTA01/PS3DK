@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "ms_core.h"
+#include "ms_lock.h"
 #include "ms_voice.h"
 
 extern ms_system ms_sys;
@@ -35,6 +36,7 @@ static ms_stream *env_stream(int s)
 int cellMSEnvSetup(const int streamNo, CellMSEnvelope *env)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = env_stream(streamNo);
 	if (!st) return -1;
 	if (!env) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
@@ -55,6 +57,7 @@ int cellMSEnvSetup(const int streamNo, CellMSEnvelope *env)
 	st->env_time = 0;
 	st->release_value = 1.0f;   /* measured: a release that is under way starts again */
 	st->env_on = 1;
+	st->since |= MS_SINCE_ENV;
 	return 0;
 }
 
@@ -62,6 +65,7 @@ int cellMSEnvSetup(const int streamNo, CellMSEnvelope *env)
 void cellMSStreamSetEnvBypass(const int streamNo, const CELL_MS_BYPASS Switch)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = env_stream(streamNo);
 	if (st) st->env_bypass = Switch == CELL_MS_BYPASSED;
 }
@@ -69,6 +73,7 @@ void cellMSStreamSetEnvBypass(const int streamNo, const CELL_MS_BYPASS Switch)
 CELL_MS_BYPASS cellMSStreamGetEnvBypass(const int streamNo)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = env_stream(streamNo);
 	return st && st->env_bypass ? CELL_MS_BYPASSED : CELL_MS_NOTBYPASSED;
 }
@@ -77,6 +82,7 @@ CELL_MS_BYPASS cellMSStreamGetEnvBypass(const int streamNo)
 float cellMSStreamGetCurrentEnv(const int streamNo)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = env_stream(streamNo);
 	if (!st) return 0.0f;
 	return st->env_on ? st->env_value : 1.0f;

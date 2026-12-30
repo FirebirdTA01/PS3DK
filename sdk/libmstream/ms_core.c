@@ -2,6 +2,7 @@
 #include <string.h>
 #include "ms_core.h"
 #include "ms_fx.h"
+#include "ms_lock.h"
 #include "ms_voice.h"
 
 #define MS_MAGIC 0x4d535953u /* 'MSYS' */
@@ -65,12 +66,11 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	at += (size_t)MS_DSP_PAGE_BYTES * (size_t)c->dsp_pages;
 	const size_t masks_at = at;
 	at += sizeof sys->masks[0] * buses * MS_DSP_SLOTS;
-	size_t blocks_at = at, bands_at = at;
-	if (c->dsp_pages) {
-		blocks_at = align_up((size_t)(uintptr_t)memory + at, 128) - (size_t)(uintptr_t)memory;
-		bands_at = blocks_at + (size_t)MS_FX_BLOCK_BYTES * (buses + 1u);
-		at = bands_at + (size_t)MS_FX_BANDS_BYTES * buses;
-	}
+	at = align_up((size_t)(uintptr_t)memory + at, 128) - (size_t)(uintptr_t)memory;
+	const size_t blocks_at = at;
+	if (c->dsp_pages) at += (size_t)MS_FX_BLOCK_BYTES * (buses + 1u);
+	const size_t bands_at = at;
+	at += (size_t)MS_FX_BANDS_BYTES * buses;
 	if (at > (size_t)need) return -1;
 
 	ms_render_reset();
@@ -93,10 +93,8 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	sys->masks = (char (*)[2][MS_CHANNELS])((uint8_t *)memory + masks_at);
 	for (size_t i = 0; i < buses * MS_DSP_SLOTS; i++)
 		for (int n = 0; n < MS_CHANNELS; n++) sys->masks[i][0][n] = sys->masks[i][1][n] = (char)(1 << n);   /* measured */
-	if (c->dsp_pages) {
-		sys->fx_blocks = (uint8_t *)memory + blocks_at;
-		sys->fx_bands = (uint8_t *)memory + bands_at;
-	}
+	if (c->dsp_pages) sys->fx_blocks = (uint8_t *)memory + blocks_at;
+	sys->bus_bands = (uint8_t *)memory + bands_at;
 	for (int b = 0; b < MS_PRIORITY_BANKS; b++) {
 		sys->bank_threshold[b] = 10000000.0f;   /* CELL_MS_PRIORITY_MAX_THRESHOLD */
 		sys->bank_limit[b] = MS_MAX_STREAMS;    /* CELL_MS_PRIORITY_UNLIMITED */
@@ -269,16 +267,14 @@ void ms_priority_update(ms_system *sys)
 	memset(count, 0, sizeof count);
 	for (int s = 0; s < sys->config.streams; s++) {
 		ms_stream *st = &sys->streams[s];
-		st->status &= ~MS_ST_PRIO_MUTE;
 		if (ranked(st) && st->prio_bank >= 0 && st->prio_bank < MS_PRIORITY_BANKS) count[st->prio_bank]++;
 	}
 	for (int s = 0; s < sys->config.streams; s++) {
 		ms_stream *st = &sys->streams[s];
-		if (!ranked(st) || st->prio_bank < 0 || st->prio_bank >= MS_PRIORITY_BANKS) continue;
 		const int b = st->prio_bank;
-		if (count[b] <= sys->bank_limit[b]) continue;
-		int keep = st->prio_level <= sys->bank_threshold[b];
-		if (keep) {
+		const int judged = ranked(st) && b >= 0 && b < MS_PRIORITY_BANKS && count[b] > sys->bank_limit[b];
+		int keep = !judged || st->prio_level <= sys->bank_threshold[b];
+		if (judged && keep) {
 			/* its rank among the bank's eligible streams: those more important, or equal and earlier */
 			int32_t better = 0;
 			for (int o = 0; o < sys->config.streams && better < sys->bank_limit[b]; o++) {
@@ -288,7 +284,7 @@ void ms_priority_update(ms_system *sys)
 			}
 			keep = better < sys->bank_limit[b];
 		}
-		if (!keep) st->status |= MS_ST_PRIO_MUTE;
+		st->status = keep ? st->status & ~MS_ST_PRIO_MUTE : st->status | MS_ST_PRIO_MUTE;
 	}
 }
 
@@ -432,7 +428,7 @@ int ms_stream_open(ms_system *sys)
 			st->prio_level = MS_PRIORITY_OFF;
 			st->pitch = MS_OUTPUT_RATE; st->channels = 1;   /* measured */
 			for (int n = 0; n < MS_CHANNELS; n++) st->wet_in_gains[n] = 1.0f;
-			__atomic_store_n(&sys->events[i].read, __atomic_load_n(&sys->events[i].seq, __ATOMIC_RELAXED), __ATOMIC_RELAXED);   /* what its last life left is dropped (measured) */
+			sys->events[i].read = sys->events[i].seq;   /* what its last life left is dropped (measured) */
 			__atomic_store_n(&sys->needed[i], 0, __ATOMIC_RELAXED);
 			for (int n = 0; n < MS_DSP_SLOTS; n++) ms_stream_slots(sys, i)[n].handle = MS_DSP_OFF;   /* the parameters stay (measured) */
 			return i;
@@ -456,26 +452,31 @@ int ms_stream_status(const ms_system *sys, int s)
 	return st ? st->status : -1;
 }
 
+void ms_stream_restart(ms_stream *st)
+{
+	/* measured: the playing buffer starts again, crossing over (ms_stream_keep has the old sound).  Of a
+	 * CELL_MS_ADPCM stream the place inside the block and the history stay */
+	if (st->buf[0]) st->offset = 0;
+	if (st->input_type != MS_IN_ADPCM) { st->frac = 0; memset(st->hist, 0, sizeof st->hist); }
+	/* measured: each Play waits initialOffset samples, also on a playing stream.  A CELL_MS_ADPCM stream then begins
+	 * cleanly at its first sample */
+	st->late = st->initial_offset != 0;
+	if (st->late) { st->adpcm_at = 0; st->frac = 0; }
+}
+
 int ms_stream_play(ms_system *sys, int s)
 {
 	ms_stream *st = stream_at(sys, s);
 	if (!st || st->status == MS_ST_CLOSED) return -1;
-	if (st->status & MS_ST_ON) {
-		/* measured: the playing buffer starts again, crossing over (ms_stream_keep has the old sound).  Of a
-		 * CELL_MS_ADPCM stream the place inside the block and the history stay */
-		if (st->buf[0]) st->offset = 0;
-		if (st->input_type != MS_IN_ADPCM) { st->frac = 0; memset(st->hist, 0, sizeof st->hist); }
-	} else {
+	st->since |= MS_SINCE_PLAY;
+	if (!(st->status & MS_ST_ON)) {
 		/* nothing is left of what it has played before, however it has stopped */
 		st->offset = 0; st->adpcm_at = 0; st->frac = 0; memset(st->hist, 0, sizeof st->hist);
 		ms_adpcm_reset(st);
 		st->fx_tail = st->fx_told = 0;
 		st->fade_in = 1;                          /* measured: the first period fades in */
 	}
-	/* measured: each Play waits initialOffset samples, also on a playing stream.  A CELL_MS_ADPCM stream then begins
-	 * cleanly at its first sample */
-	st->late = st->initial_offset != 0;
-	if (st->late) { st->adpcm_at = 0; st->frac = 0; }
+	ms_stream_restart(st);
 	/* measured: Play ends a pause, and takes back a Stop that no period has carried out yet */
 	st->paused = 0; st->fade_out = 0; st->status &= ~MS_ST_PAUSE;
 	/* and the envelope starts again with the sound.  The platform does that only after a new cellMSEnvSetup; without one
@@ -501,8 +502,8 @@ void ms_stream_counts(const ms_system *sys, int *free_streams, int *used_streams
 	if (used_streams) *used_streams = used;
 }
 
-/* The mixer can write an event while another thread reads it (the reader then drops what it got),
- * so each field is read and written whole. */
+/* The queue is used under the lock.  Only `needed` is also read without it, by ms_events_deliver and by
+ * the application (cellMSSystemGetCallbacksNeeded), so it is read and written whole. */
 #define put(field, value) __atomic_store_n(&(field), (value), __ATOMIC_RELAXED)
 #define get(field)        __atomic_load_n(&(field), __ATOMIC_RELAXED)
 
@@ -511,39 +512,32 @@ void ms_event_push(ms_system *sys, int stream, int type, const void *buffer, int
 	const ms_stream *st = stream_at(sys, stream);
 	if (!st) return;
 	ms_event *e = &sys->events[stream];
-	const uint32_t seq = get(e->seq);   /* only the mixer writes it */
-	const ms_callback_fn fn = st->callback;
-	put(e->seq, seq + 1u);
-	__atomic_thread_fence(__ATOMIC_SEQ_CST);
-	put(e->type, type); put(e->buffer, buffer); put(e->size, size);
-	put(e->fn, fn); put(e->user, fn ? st->user : (void *)0);
-	__atomic_thread_fence(__ATOMIC_SEQ_CST);
-	put(e->seq, seq + 2u);
-	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	e->type = type; e->buffer = buffer; e->size = size;
+	e->fn = st->callback; e->user = e->fn ? st->user : 0;
+	e->seq++;
 	put(sys->needed[stream], 1);
+}
+
+/* Takes the event of one stream, with the callback it goes to and that one's argument; 0 when there is none. */
+static int event_take(ms_system *sys, int s, ms_event *out)
+{
+	MS_LOCKED();
+	ms_event *const e = &sys->events[s];
+	put(sys->needed[s], 0);
+	if (e->seq == e->read) return 0;
+	e->read = e->seq;
+	*out = *e;
+	if (!out->fn) { out->fn = sys->global_callback; out->user = sys->global_user; }
+	return 1;
 }
 
 int ms_events_deliver(ms_system *sys)
 {
 	int n = 0;
 	for (int s = 0; s < sys->config.streams; s++) {
-		if (!get(sys->needed[s])) continue;
-		ms_event *e = &sys->events[s];
-		put(sys->needed[s], 0);
-		__atomic_thread_fence(__ATOMIC_SEQ_CST);
-		const uint32_t seq = get(e->seq);
-		if ((seq & 1u) || seq == get(e->read)) continue;   /* being written: the mixer marks it again when it is done */
-		__atomic_thread_fence(__ATOMIC_SEQ_CST);
-		const int type = get(e->type), size = get(e->size);
-		const void *const buffer = get(e->buffer);
-		const ms_callback_fn own = get(e->fn);
-		void *const own_user = get(e->user);
-		__atomic_thread_fence(__ATOMIC_SEQ_CST);
-		if (get(e->seq) != seq) continue;
-		put(e->read, seq);
-		ms_callback_fn fn = own ? own : sys->global_callback;
-		void *user = own ? own_user : sys->global_user;
-		if (fn) fn(s, user, type, (void *)buffer, size);
+		ms_event e;
+		if (!get(sys->needed[s]) || !event_take(sys, s, &e)) continue;
+		if (e.fn) e.fn(s, e.user, e.type, (void *)(uintptr_t)e.buffer, e.size);   /* without the lock: it may call everything, and wait for other threads */
 		n++;
 	}
 	return n;

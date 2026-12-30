@@ -67,9 +67,45 @@ initializer, as for any SPU work.
 advancing its position and raising buffer callbacks), and the SPU decodes,
 resamples and mixes it.  While `cellMSSystemGetCallbacksNeeded` holds the
 array of streams with a callback, `SignalSPU` waits until `cellMSSystemFreeCallbacksNeeded`.
-The hold is a flag, not a lock: call `GetCallbacksNeeded` /
-`FreeCallbacksNeeded` from the thread that calls `SignalSPU`, or serialize them
-with it.
+The hold is a flag that `SignalSPU` looks at before it plans: call
+`GetCallbacksNeeded` / `FreeCallbacksNeeded` from the thread that calls
+`SignalSPU`, or serialize them with it.  Otherwise the array can change while
+you read it.
+
+### Threads
+
+As on the platform, calls may come from any thread at any time, also while
+`cellMSSystemSignalSPU` runs in another one, with the few exceptions below.  Call
+`cellMSSystemSignalSPU` itself from one thread at a time.  One lock for the whole system does this.
+It is free while the SPU works, while a call waits for the audio port and while your
+callbacks run, so a callback may use every call, and may wait for another thread.
+A setting (volume, routing, equaliser, pitch, pause and so on) that arrives while a period is being mixed
+is heard from that period or from the next one on.  So is a Play: a Stop that
+has not been carried out yet is taken back, and no FINISHSTREAM comes.  Close and new buffers act at once.
+
+You may free a buffer after `cellMSStreamClose`, or after `cellMSStreamSetFirstRead` or `cellMSStreamSetSecondRead`
+has replaced it, when no slot of any stream still names it.  Play keeps both buffers.  A callback that is still
+waiting may carry the address of a buffer that you have freed.
+
+- The start-up calls (`cellMSSystemInit...`, `cellMSSystemConfigureLibAudio`, `cellMSSystemConfigureSysUtil`,
+  `cellMSSulphaInit`, `cellMSSulphaShutdown`) and `cellMSSystemClose` must not run beside any other call.  A port
+  that is replaced must stay open until `cellMSSystemSignalSPU` has returned.
+- `cellMSDSPResetPage` waits while the SPU works, because the SPU may be loading an effect from that page.
+- `cellMSSystemGetCallbacksNeeded` belongs to the thread that calls `cellMSSystemSignalSPU` (see above).
+- `cellMSCoreGetVolume8`, `cellMSCoreGetVolume64`, `cellMSCoreGetEQ`, `cellMSCoreGetDSPParamAddr` and
+  `cellMSCoreGetMasks` return an address inside the system.  What you read or write through it is
+  outside the lock.
+- `cellMSFXDelayInit`, `cellMSFXFdnInit`, `cellMSFXI3DL2Init`, `cellMSFXReverbInit` and the four
+  `SetParams` calls of the same effects are not safe from two threads at once on the platform either.
+
+### When a call comes late
+
+The port plays a block every 5.33 ms.  A call that begins N blocks before its pair has at most N times
+that until the first of the two is due.  A pair that is late leaves silence for the rest of the round
+through the ring, and then the sound goes on in order.  In our runs in RPCS3, with a ring of 8 blocks,
+such a hole lasted about 37 ms.  The time was lost waking the worker or between two calls of the
+program, not in the mixing.  Call as early as the ring allows; four blocks ahead is a good aim, but no
+guarantee.  A PS3 may read a block earlier than RPCS3 does.
 
 If the worker cannot be woken (a failed mailbox write or SPURS signal),
 `SignalSPU` returns `NULL` and `cellMSSystemGetLastError` reports
@@ -119,10 +155,6 @@ float, with 1 to 8 channels, or [VAG](#vag-streams) with 1 or 2; a pitch in Hz),
   behind that at some pitches (36000, 192000); this is not copied, and not checked on a PS3.
 
 ### `Play` and `SetFirstRead` while a stream plays
-
-**Threads:** calls that change a stream (open, close, `SetInfo`, `Play`, `SetFirstRead`, `SetSecondRead`)
-must not run while `cellMSSystemSignalSPU` runs in another thread.  Between two such calls they may come
-from any thread, one at a time for each stream.
 
 Both calls take effect in the next period, in which the old sound crosses over into the new one:
 

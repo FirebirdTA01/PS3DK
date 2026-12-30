@@ -53,7 +53,7 @@ int cellMSSystemInitSPURS(const void *systemMemory, const CellMSSystemConfig *sy
 	uint8_t prio[8];
 	memcpy(prio, priorities, sizeof prio);
 	if (cellSpursCreateTaskset((CellSpurs *)spurs, &ms_taskset, 0, prio, 1) != 0) {
-		ms_sys_live = 0;
+		ms_stop();
 		ms_set_error(CELL_MS_ERROR_RESOURCEUNAVAIL);
 		return -1;
 	}
@@ -65,7 +65,7 @@ int cellMSSystemInitSPURS(const void *systemMemory, const CellMSSystemConfig *sy
 	                        &gCellSpursTaskLsAll, &arg) != 0) {
 		cellSpursShutdownTaskset(&ms_taskset);
 		cellSpursJoinTaskset(&ms_taskset);
-		ms_sys_live = 0;
+		ms_stop();
 		ms_set_error(CELL_MS_ERROR_RESOURCEUNAVAIL);
 		return -1;
 	}

@@ -77,6 +77,20 @@ static float out[512 * 8], plain[512 * 8];
 static int refuse, batches, room, fresh;   /* fresh: the next batch is the first of a new worker */
 
 void spoil_store(void);
+static int changing;        /* what another thread changes while the first of several batches is with the SPU */
+static void change_it(void)
+{
+	if (changing == 1) sys.bus_eq_wet[1] = 1;
+	if (changing == 2) sys.bus_eq_wet[1] = 0;
+	if (changing == 3) sys.bus_eq_bands[1] = 0;
+	if (changing == 4) sys.time_buses = 0;
+	if (changing == 5) sys.time_buses = 2;
+	if (changing == 6) sys.paused = 1;
+	if (changing == 7) sys.bus_wet_in_gain[1] = 0.3f;
+	if (changing == 8) { ms_stream_keep(&sys.streams[0]); ms_stream_play(&sys, 0); }
+}
+static int change_now;
+static ms_slot *set_again;   /* a cellMSCoreSetDSP that comes while the SPU works */
 static int render_fx(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
 {
 	(void)ctx; (void)staged; batches++;
@@ -89,6 +103,8 @@ static int render_fx(void *ctx, uint32_t count, uint32_t staged, int batch, int 
 	const float *o = 0;
 	spoil_store();
 	sys.fx_alive = ms_fx_render(ms_fx_current(), voices, count, (uint64_t)(uintptr_t)staging, &o, batch, final);
+	if (change_now) { CHECK(!final); change_now = 0; change_it(); }
+	if (set_again) { set_again->flags |= MS_SLOT_START; set_again = 0; }
 	CHECK(!o == !final); if (o) memcpy(out, o, sizeof out);
 	return 0;
 }
@@ -354,6 +370,7 @@ int main(void)
 	sys.slots[1].flags |= MS_SLOT_BYPASS; two(); CHECK(p->inits == 0 && p->calls == 0 && q->inits == 1 && q->calls == 2); NEAR(block[600], 0.125, 1e-5); NEAR(q->in[0], 256.0, 1e-3);
 	sys.slots[1].flags &= ~MS_SLOT_BYPASS; q->when = 2; two(); CHECK(p->inits == 1 && p->calls == 2 && q->inits == 1); NEAR(q->in[0], 128.0, 1e-3); NEAR(block[600], 0.0625, 1e-5);
 	sys.slots[1].flags |= MS_SLOT_START; two(); CHECK(p->inits == 2);
+	system_of(1, 1, 1); stream(0, 1); p = put(ms_stream_slots(&sys, 0), 0, GAIN_F); set_again = ms_stream_slots(&sys, 0); period(); CHECK(p->inits == 1); period(); CHECK(p->inits == 2); period(); CHECK(p->inits == 2);
 	/* the wrong kind for its bus is started once and never applied; a handle without an effect does nothing (measured) */
 	system_of(1, 1, 1); stream(0, 1); p = put(ms_stream_slots(&sys, 0), 0, GAIN_T); p->gain = 0.0f; sys.slots[1].handle = 77; two(); two();
 	CHECK(p->inits == 1 && p->calls == 0); NEAR(block[600], 0.5, 1e-5);
@@ -431,6 +448,35 @@ int main(void)
 	x = stream(0, 1); x->size[0] = 1024; x->flags = MS_STREAM_AUTOCLOSE; p = put(ms_stream_slots(&sys, 32), 0, PASS_F); p->keep = 1;
 	period(); period(); CHECK(sys.needed[32] && sys.needed[0]); event_count = 0; CHECK(ms_events_deliver(&sys) == 33);
 	p->keep = 0; period(); last_type = 0; CHECK(ms_events_deliver(&sys) == 33 && last_type == MS_CB_CLOSESTREAM && x->status == MS_ST_CLOSED);
+	/* between two batches the wet equaliser of a bus is switched on or off or taken away, the bus changes its kind or its input gain, or the system is paused: all
+	 * of that is for the next period, as with the same change after this one */
+	for (int effect = 0; effect < 3; effect++) for (int c = 1; c <= 7; c++) {   /* effects in the streams, in the bus too, in the bus alone */
+		static float kept_out[4][512 * 8];
+		for (int after = 0; after < 2; after++) {
+			fill(-1); system_of(20, 1, 1); if (c == 4) sys.time_buses = 2;
+			for (int s = 0; s < 20; s++) { x = stream(1, 1); if (effect < 2) put(ms_stream_slots(&sys, s), 0, c == 4 ? PASS_T : PASS_F); for (int k = 0; k < 8; k++) x->wet[0][k] *= 0.05f; }
+			if (effect) put(ms_bus_slots(&sys, 1), 0, c == 4 ? PASS_T : PASS_F);
+			memcpy(sys.bus_vol[1][1], sys.bus_vol[0][1], sizeof sys.bus_vol[0][1]);
+			sys.bus_eq_bands[1] = half; sys.bus_eq_wet[1] = c != 1;
+			period(); period(); changing = c; change_now = !after; period(); if (after) change_it();
+			if (after) CHECK(!memcmp(kept_out[0], out, sizeof out)); else memcpy(kept_out[0], out, sizeof out);
+			float top = 0; for (int i = 0; i < 512 * 8; i++) top = fmaxf(top, fabsf(out[i])); CHECK(top > 0.05f);
+			if (c == 4 || c == 5) continue;   /* the effects are of the other kind now and stop */
+			for (int t = 1; t < 4; t++) { period(); if (after) CHECK(!memcmp(kept_out[t], out, sizeof out)); else memcpy(kept_out[t], out, sizeof out); }
+			if (after && (c < 7 || effect)) CHECK(memcmp(kept_out[0], out, sizeof out) != 0);   /* it does change something */
+		}
+	}
+	/* a Stop is pending, and Play comes when the falling sound is with the worker and the effect is not yet: Play takes the
+	 * Stop back, so the stream does not end and nobody is told that it has */
+	for (int after = 0; after < 2; after++) {
+		static float kept_out[3][512 * 8];
+		fill(-1); for (int i = 0; i < 4096; i++) samples(i, (float)i / 8192.0f);
+		system_of(2, 1, 1); x = stream(0, 1); x->dry[0][0] = 1.0f; p = put(ms_stream_slots(&sys, 0), 0, PASS_F); room = 1; period(); period();
+		x->stop_pending = 1; event_count = 0; changing = 8; change_now = !after; period(); CHECK(batches == 2); if (after) change_it();
+		ms_events_deliver(&sys); CHECK(event_count == after && (x->status & MS_ST_ON) && !x->stop_pending && x->offset == 0);
+		for (int t = 0; t < 3; t++) { period(); if (after) CHECK(!memcmp(kept_out[t], out, sizeof out)); else memcpy(kept_out[t], out, sizeof out); }
+		ms_events_deliver(&sys); CHECK(event_count == after); room = 0;
+	}
 	/* the second batch fails: the streams of the first are done, the others go on where they were */
 	for (int keep = 0; keep < 2; keep++) for (int bad = 1; bad < 3; bad++) {
 		fill(-1); system_of(17, 1, 1);

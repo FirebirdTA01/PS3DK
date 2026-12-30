@@ -2548,6 +2548,10 @@ jobs:
       - name: Test Play and SetFirstRead of libmstream while a stream plays, and their controls
         run: bash tests/sdk/libmstream-play-test.sh
 
+      # Calls from other threads while a period is planned, under two sanitizers, with controls.
+      - name: Test calls of libmstream from several threads and their controls
+        run: bash tests/sdk/libmstream-threads-test.sh
+
       # Every successful libmstream call clears the last error, with two exceptions and controls.
       - name: Test the last error of libmstream and its controls
         run: bash tests/sdk/libmstream-lasterror-test.sh
