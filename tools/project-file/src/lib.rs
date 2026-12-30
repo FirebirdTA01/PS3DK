@@ -18,7 +18,7 @@ use std::fmt;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, Visitor};
+use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 /// The version of the format that this library knows.
@@ -27,33 +27,69 @@ pub const VERSION: u64 = 1;
 const LONGEST: u64 = 1 << 20;
 
 /// The project of a PAMF.  The settings are the options of `pamftool create`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PamfProject {
-    #[serde(rename = "project")]
-    _project: IgnoredAny,
-    #[serde(rename = "version")]
-    _version: IgnoredAny,
+    project: String,
+    version: u64,
     #[serde(deserialize_with = "video")]
     pub video: String,
-    #[serde(default, deserialize_with = "sound")]
+    #[serde(default, deserialize_with = "sound", skip_serializing_if = "Option::is_none")]
     pub sound: Option<String>,
     #[serde(deserialize_with = "output")]
     pub output: String,
     /// As it is written; the tool knows the rates.
-    #[serde(default, deserialize_with = "frame_rate")]
+    #[serde(default, deserialize_with = "frame_rate", skip_serializing_if = "Option::is_none")]
     pub frame_rate: Option<String>,
-    #[serde(default, deserialize_with = "mux_rate")]
+    #[serde(default, deserialize_with = "mux_rate", skip_serializing_if = "Option::is_none")]
     pub mux_rate: Option<u32>,
 }
 
 impl PamfProject {
+    /// Express the disk paths relative to the new project file.
+    pub fn new(file: &Path, video: &Path, sound: Option<&Path>, output: &Path) -> Result<Self, String> {
+        let base = disk_path(file)?;
+        let dir = folder(&base);
+        Ok(Self {
+            project: "pamf".into(),
+            version: VERSION,
+            output: relative(dir, output, false)?,
+            video: relative(dir, video, true)?,
+            sound: sound.map(|s| relative(dir, s, true)).transpose()?,
+            frame_rate: None,
+            mux_rate: None,
+        })
+    }
+
     pub fn read(file: &Path) -> Result<PamfProject, String> {
-        let text = read_text(file)?;
-        let project: PamfProject = parse(&text, "pamf")?;
+        Self::read_with_bytes(file).map(|(project, _)| project)
+    }
+
+    /// Keep the exact document, including its byte order mark and whitespace,
+    /// so an editor can recognize outside changes before replacing it.
+    pub fn read_with_bytes(file: &Path) -> Result<(Self, Vec<u8>), String> {
+        read_project_with_bytes(file, Self::from_text)
+    }
+
+    fn from_text(file: &Path, text: &str) -> Result<Self, String> {
+        let project: PamfProject = parse(text, "pamf")?;
         let inputs = [Some(&project.video), project.sound.as_ref()];
         check_output(file, &project.output, inputs.into_iter().flatten())?;
         Ok(project)
+    }
+
+    /// Save beside the sources. For Save As, also protect the original project.
+    pub fn write(&self, file: &Path, protect: &[&Path], force: bool) -> Result<(), String> {
+        self.write_with_bytes(file, protect, force).map(drop)
+    }
+
+    /// Return the bytes we wrote, so a later external edit cannot become the baseline.
+    pub fn write_with_bytes(&self, file: &Path, protect: &[&Path], force: bool) -> Result<Vec<u8>, String> {
+        let mut names = vec![self.video.as_str()];
+        if let Some(sound) = &self.sound {
+            names.push(sound.as_str());
+        }
+        write_project_bytes(self, file, &names, protect, force, Self::from_text)
     }
 }
 
@@ -113,8 +149,7 @@ impl VagProject {
     /// Keep the exact document, including its byte order mark and whitespace,
     /// so an editor can recognize outside changes before replacing it.
     pub fn read_with_bytes(file: &Path) -> Result<(Self, Vec<u8>), String> {
-        let bytes = read_bytes(file)?;
-        Ok((Self::from_text(file, text(&bytes)?)?, bytes))
+        read_project_with_bytes(file, Self::from_text)
     }
 
     fn from_text(file: &Path, text: &str) -> Result<Self, String> {
@@ -130,23 +165,42 @@ impl VagProject {
 
     /// Return the bytes we wrote, so a later external edit cannot become the baseline.
     pub fn write_with_bytes(&self, file: &Path, protect: &[&Path], force: bool) -> Result<Vec<u8>, String> {
-        let mut text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        text.push('\n');
-        if text.len() as u64 > LONGEST {
-            return Err("the project file has more than 1 MiB".into());
-        }
-        // Use the reader's rules before replacing a previous version.
-        Self::from_text(file, &text)?;
-        let input = input_path(file, &self.input)?;
-        let mut sources = vec![input.as_path()];
-        sources.extend_from_slice(protect);
-        place::write(file, text.as_bytes(), &sources, force)?;
-        let (saved, bytes) = Self::read_with_bytes(file)?;
-        if &saved != self || bytes != text.as_bytes() {
-            return Err(format!("{} changed while saving", file.display()));
-        }
-        Ok(bytes)
+        write_project_bytes(self, file, &[self.input.as_str()], protect, force, Self::from_text)
     }
+}
+
+fn read_project_with_bytes<T>(file: &Path, from_text: impl Fn(&Path, &str) -> Result<T, String>) -> Result<(T, Vec<u8>), String> {
+    let bytes = read_bytes(file)?;
+    Ok((from_text(file, text(&bytes)?)?, bytes))
+}
+
+fn write_project_bytes<T: Serialize + PartialEq>(
+    project: &T,
+    file: &Path,
+    input_names: &[&str],
+    protect: &[&Path],
+    force: bool,
+    from_text: impl Fn(&Path, &str) -> Result<T, String>,
+) -> Result<Vec<u8>, String> {
+    let mut text = serde_json::to_string_pretty(project).map_err(|e| e.to_string())?;
+    text.push('\n');
+    if text.len() as u64 > LONGEST {
+        return Err("the project file has more than 1 MiB".into());
+    }
+    // Use the reader's rules before replacing a previous version.
+    from_text(file, &text)?;
+    let mut inputs = Vec::with_capacity(input_names.len());
+    for name in input_names {
+        inputs.push(input_path(file, name)?);
+    }
+    let mut sources: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
+    sources.extend_from_slice(protect);
+    place::write(file, text.as_bytes(), &sources, force)?;
+    let (saved, bytes) = read_project_with_bytes(file, from_text)?;
+    if &saved != project || bytes != text.as_bytes() {
+        return Err(format!("{} changed while saving", file.display()));
+    }
+    Ok(bytes)
 }
 
 fn disk_path(file: &Path) -> Result<PathBuf, String> {
@@ -210,14 +264,15 @@ fn read_bytes(file: &Path) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
+/// Compare the exact document an editor last read or wrote, including whitespace.
+pub fn unchanged_on_disk(file: &Path, bytes: &[u8]) -> bool {
+    read_bytes(file).is_ok_and(|now| now == bytes)
+}
+
 fn text(data: &[u8]) -> Result<&str, String> {
     // Some editors and shells on Windows put a byte order mark at the start.
     let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
     std::str::from_utf8(text).map_err(|_| "it is not UTF-8 text; save it as UTF-8".into())
-}
-
-fn read_text(file: &Path) -> Result<String, String> {
-    text(&read_bytes(file)?).map(str::to_owned)
 }
 
 fn parse<'a, T: Deserialize<'a>>(text: &'a str, wanted: &str) -> Result<T, String> {
@@ -502,5 +557,7 @@ pub fn input_path(file: &Path, name: &str) -> Result<PathBuf, String> {
 
 /// Where the output `name` of the project `file` goes: into `out_dir`, or beside the project.
 pub fn output_path(file: &Path, out_dir: Option<&Path>, name: &str) -> Result<PathBuf, String> {
+    // An editor can pass a new name typed after opening the project.
+    check_path(name, false).map_err(|why| format!("\"output\": {name:?} {why}"))?;
     below(out_dir.unwrap_or(folder(file)), name)
 }

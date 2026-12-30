@@ -260,7 +260,13 @@ pub fn stereo_path(output: &Path, channel: &str) -> PathBuf {
 pub fn output_names(output: &str, channels: u16) -> Vec<String> {
     if channels == 2 {
         ["L", "R"].into_iter()
-            .map(|side| stereo_path(Path::new(output), side).to_string_lossy().into_owned())
+            .map(|side| {
+                // Path::join inserts a native separator. Project names use / on every host.
+                let name = stereo_path(Path::new(output), side).to_string_lossy().into_owned();
+                #[cfg(windows)]
+                let name = name.replace('\\', "/");
+                name
+            })
             .collect()
     } else {
         vec![output.to_owned()]

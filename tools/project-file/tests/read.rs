@@ -246,3 +246,14 @@ fn vag_what_is_not_understood_is_refused_with_its_place() {
     }
     assert!(VagProject::read(&dir.0.join("none.vagproj")).unwrap_err().contains("cannot read it"));
 }
+
+#[test]
+fn an_edited_output_must_still_be_a_portable_file_below_the_project() {
+    let project = Path::new("project/film.pamfproj");
+    for name in ["../escape.pam", "/tmp/absolute", "C:/clip.pam", "some\\clip.pam",
+                 "clip/", "clip/.", "dir//file", "CON.pam", "dir/file."] {
+        let error = output_path(project, None, name).unwrap_err();
+        assert!(error.contains("\"output\""), "{name}: {error}");
+    }
+    assert_eq!(output_path(project, None, "temp/clip.pam").unwrap(), Path::new("project/temp/clip.pam"));
+}

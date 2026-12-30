@@ -15,6 +15,11 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`pamf-gui` opens and saves PAMF projects.** Save the video, optional sound,
+  rates and output path as a `.pamfproj` on the Create tab. Open it again in the
+  window or run `pamftool build` with the same file. See the
+  [project guide](docs/tools/pamf-gui.md#save-a-pamf-project).
+
 - **`pamf-gui`: create, inspect, extract and rebuild PAMF files in a window.**  Opens H.264 video
   and optional WAV/LPCM sound to create a PAMF, inspects and extracts chosen streams from a PAMF,
   and rebuilds a PAMF from a template and replacement streams, using the libraries of `pamftool`

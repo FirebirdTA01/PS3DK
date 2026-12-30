@@ -70,7 +70,7 @@ impl Project {
 impl Model {
     pub(crate) fn unchanged_on_disk(&self) -> bool {
         self.project.as_ref().is_some_and(|p| {
-            VagProject::read_with_bytes(&p.file).is_ok_and(|(_, bytes)| bytes == p.bytes)
+            project_file::unchanged_on_disk(&p.file, &p.bytes)
         })
     }
 

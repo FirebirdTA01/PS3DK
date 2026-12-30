@@ -898,23 +898,7 @@ impl App {
 
     fn project_dialog(&mut self, ctx: &egui::Context) {
         let Some((old, changed)) = self.replace_project.take() else { return };
-        let answer = ui::modal(ctx, "replace-project", "Replace this project?", None, |ui| {
-            if changed {
-                ui.label(format!("{} has changed on the disk since you opened it.", old.path.display()));
-            } else {
-                ui.label(old.path.display().to_string());
-            }
-            let mut answer = None;
-            ui::dialog_buttons(ui, |ui| {
-                if ui::danger_button(ui, "Replace").clicked() {
-                    answer = Some(true);
-                }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    answer = Some(false);
-                }
-            });
-            answer
-        });
+        let answer = ui::replace_project(ctx, &old.path, changed);
         match answer {
             None => self.replace_project = Some((old, changed)),
             Some(false) => {}
@@ -942,18 +926,7 @@ impl App {
         } else {
             format!("Not exported yet, and lost when you go on: {what}.")
         };
-        let answer = ui::modal(ctx, "unsaved", title, Some(&text), |ui| {
-            let mut answer = None;
-            ui::dialog_buttons(ui, |ui| {
-                if ui::danger_button(ui, discard).clicked() {
-                    answer = Some(true);
-                }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    answer = Some(false);
-                }
-            });
-            answer
-        });
+        let answer = ui::discard_changes(ctx, title, &text, discard);
         match (answer, ask) {
             (None, ask) => self.ask = Some(ask),
             (Some(false), _) => {}

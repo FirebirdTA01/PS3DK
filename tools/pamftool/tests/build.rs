@@ -212,3 +212,105 @@ fn mistyped_commands_are_refused() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn written_project_builds_same_bytes_as_create() {
+    let dir = temp_dir("written");
+    let timed_video = Video::default().stream(&pictures(2, 11, true, |i| i * 300));
+    let untimed_video = Video { timing: None, ..Default::default() }.stream(&pictures(2, 11, true, |i| i * 300));
+    let (raw, wav) = sounds(50);
+
+    let in_dir = dir.join("in folder äöü");
+    let proj_dir = dir.join("proj folder äöü");
+    std::fs::create_dir_all(&in_dir).unwrap();
+    std::fs::create_dir_all(&proj_dir).unwrap();
+
+    let v_timed = in_dir.join("my film äöü.h264");
+    let v_untimed = in_dir.join("open film äöü.h264");
+    let a_wav = in_dir.join("my sound äöü.wav");
+    let a_pcm = in_dir.join("my sound äöü.pcm");
+    std::fs::write(&v_timed, &timed_video).unwrap();
+    std::fs::write(&v_untimed, &untimed_video).unwrap();
+    std::fs::write(&a_wav, &wav).unwrap();
+    std::fs::write(&a_pcm, &raw).unwrap();
+
+    let proj_file = proj_dir.join("clip äöü.pamfproj");
+    let out_file = proj_dir.join("out äöü/clip äöü.pam");
+    let mut distinct = std::collections::HashSet::new();
+
+    // Cover all eight combinations. The WAV and raw file contain the
+    // same samples, so create can always take raw LPCM as the control.
+    for (n, (video_path, sound_path, frame_rate, mux_rate)) in [
+        (&v_timed, None, None, None),
+        (&v_untimed, Some(&a_wav), Some("29.97"), None),
+        (&v_untimed, Some(&a_pcm), Some("25"), Some(60_000u32)),
+        (&v_untimed, None, Some("24000/1001"), Some(80_000)),
+        (&v_timed, Some(&a_pcm), None, None),
+        (&v_untimed, None, Some("25"), None),
+        (&v_timed, None, None, Some(60_000)),
+        (&v_timed, Some(&a_wav), None, Some(80_000)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let made = format!("ref_{n}.pam");
+        let video = video_path.strip_prefix(&dir).unwrap().to_str().unwrap();
+        let sound = a_pcm.strip_prefix(&dir).unwrap().to_str().unwrap();
+        let rate = mux_rate.map(|v| v.to_string());
+        let mut args = vec!["create", "--video", video];
+        if sound_path.is_some() {
+            args.extend(["--lpcm", sound]);
+        }
+        if let Some(fps) = frame_rate {
+            args.extend(["--fps", fps]);
+        }
+        if let Some(mux) = rate.as_deref() {
+            args.extend(["--mux-rate", mux]);
+        }
+        args.push(&made);
+        let (code, err) = tool(&dir, &args);
+        assert_eq!(code, 0, "create case {n}: {err}");
+        let expected = std::fs::read(dir.join(&made)).unwrap();
+        assert!(distinct.insert(expected.clone()), "duplicate control for case {n}");
+
+        let mut p = project_file::PamfProject::new(&proj_file, video_path, sound_path.map(PathBuf::as_path), &out_file).unwrap();
+        p.frame_rate = frame_rate.map(str::to_owned);
+        p.mux_rate = mux_rate;
+        p.write(&proj_file, &[], n > 0).unwrap();
+        assert_eq!(project_file::PamfProject::read(&proj_file).unwrap(), p);
+
+        let (code, err) = tool(&dir.join("else"), &["build", "--force", "../proj folder äöü/clip äöü.pamfproj"]);
+        assert_eq!(code, 0, "build case {n}: {err}");
+        assert_eq!(std::fs::read(&out_file).unwrap(), expected, "case {n}");
+    }
+
+    // Only pamftool knows which frame rates it can use.
+    let before = std::fs::read(&out_file).unwrap();
+    let mut bad = project_file::PamfProject::new(&proj_file, &v_timed, None, &out_file).unwrap();
+    bad.frame_rate = Some("99".into());
+    bad.write(&proj_file, &[], true).unwrap();
+    let (code, err) = tool(&dir, &["build", "--force", "proj folder äöü/clip äöü.pamfproj"]);
+    assert!(code == 1 && err.contains("\"frame_rate\"") && err.contains("\"99\""), "{err}");
+    assert_eq!(std::fs::read(&out_file).unwrap(), before);
+
+    assert!(!files(&dir).iter().any(|f| f.extension().is_some_and(|e| e == "tmp")));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn build_names_the_mux_rate_entry_outside_the_range() {
+    let dir = temp_dir("mux-entry");
+    let video = Video::default().stream(&pictures(2, 11, true, |i| i * 300));
+    std::fs::write(dir.join("in/v.h264"), video).unwrap();
+    let output = dir.join("p/film.pam");
+    std::fs::write(&output, b"old").unwrap();
+    for value in [0, u32::MAX] {
+        project(&dir, &format!(r#""video": "../in/v.h264", "output": "film.pam", "mux_rate": {value}"#));
+        let (code, err) = tool(&dir, &["build", "--force", "p/film.pamfproj"]);
+        assert_eq!(code, 1, "{err}");
+        assert!(err.contains(&format!("\"mux_rate\": the mux rate {value} is out of range")), "{err}");
+        assert_eq!(std::fs::read(&output).unwrap(), b"old");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

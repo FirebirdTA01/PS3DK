@@ -36,6 +36,10 @@ pub fn check_sources(targets: &[PathBuf], sources: &[PathBuf]) -> Result<(), Str
     let src_refs: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
     for (i, target) in targets.iter().enumerate() {
         place::check(target, target, &src_refs, true)?;
+        // A project or input removed since it was opened still owns its name.
+        if sources.contains(target) {
+            return Err(format!("{} is an input and the output", target.display()));
+        }
         for prev in &targets[..i] {
             if target == prev {
                 return Err(format!("the two outputs {} and {} are the same file", prev.display(), target.display()));

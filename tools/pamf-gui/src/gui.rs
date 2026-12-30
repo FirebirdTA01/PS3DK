@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui::{self, RichText};
-use pamftool::{FrameRate, FRAME_RATES, MAX_MUX_RATE};
+use pamftool::{FRAME_RATES, MAX_MUX_RATE};
 use project_file::replace::Existing;
 use ps3dk_ui as ui;
 
@@ -16,6 +16,9 @@ use crate::inspect::{Entry, Fact, Inspect, Pamf, StreamInfo};
 use crate::rebuild::{Rebuild, StreamFile, SAME_SIZE_NOTE};
 use crate::sound::Sound;
 use crate::task::Task;
+
+mod project;
+use project::{Opening, Project, Question};
 
 const APP_NAME: &str = "PAMF Video";
 const MONOGRAM: &str = "PM";
@@ -68,8 +71,9 @@ enum RequestSnapshot {
     Create {
         video: SlotSnapshot<Video>,
         sound: SlotSnapshot<Sound>,
-        frame_rate: Option<FrameRate>,
-        mux_rate: u32,
+        frame_rate: Option<String>,
+        mux_rate: Option<u32>,
+        output: String,
     },
     Inspect {
         pamf: SlotSnapshot<Pamf>,
@@ -136,11 +140,17 @@ pub struct App {
     pub create: Create,
     pub inspect: Inspect,
     pub rebuild: Rebuild,
+    project: Option<Project>,
+    output: String,
+    mux_typed: bool,
+    opening: Option<Opening>,
+    question: Option<Question>,
+    may_close: bool,
     /// Stands in the status bar until the user changes something.
     message: Option<String>,
     /// Last successful write, until the user changes something.
     saved: Option<String>,
-    /// Write or check error; stays visible until dismissed or a write succeeds.
+    /// Write or check error; stays visible until dismissed or a new write is tried.
     error: Option<String>,
     /// Existing file(s) waiting for confirmation in the replace dialog.
     confirm: Option<PendingWrite>,
@@ -162,6 +172,12 @@ impl Default for App {
             create: Create::default(),
             inspect: Inspect::default(),
             rebuild: Rebuild::default(),
+            project: None,
+            output: String::new(),
+            mux_typed: false,
+            opening: None,
+            question: None,
+            may_close: false,
             message: None,
             saved: None,
             error: None,
@@ -186,7 +202,7 @@ impl App {
     pub fn show(&mut self, ctx: &egui::Context) {
         // Remember whether the frame started locked so a Close requested on the exact
         // frame a write result arrives is cancelled and does not hide a failure.
-        let was_locked = self.writing.is_some() || self.confirm.is_some();
+        let was_locked = self.locked();
         // Work goes on in the tasks that are not shown, too.
         let reading = self.reading().is_some();
         self.create.poll();
@@ -196,10 +212,11 @@ impl App {
         if reading && self.reading().is_none() {
             self.message = None;
         }
+        self.poll_project();
         self.input(ctx, was_locked);
         self.window_title(ctx);
         self.bars(ctx);
-        let locked = self.writing.is_some() || self.confirm.is_some();
+        let locked = self.locked();
         ui::page(ctx, |ui| {
             ui.add_enabled_ui(!locked, |ui| {
                 let tabs = [(Tab::Create, "Create"), (Tab::Inspect, "Inspect and extract"), (Tab::Rebuild, "Rebuild")];
@@ -225,14 +242,19 @@ impl App {
             });
         });
         self.replace_dialog(ctx);
+        self.project_dialog(ctx);
         self.drop_overlay(ctx);
         if self.is_busy() {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
     }
 
+    fn locked(&self) -> bool {
+        self.writing.is_some() || self.confirm.is_some() || self.question.is_some() || self.opening.is_some()
+    }
+
     pub fn is_busy(&self) -> bool {
-        self.writing.is_some() || self.create.is_busy() || self.inspect.is_busy() || self.rebuild.is_busy()
+        self.opening.is_some() || self.writing.is_some() || self.create.is_busy() || self.inspect.is_busy() || self.rebuild.is_busy()
     }
 
     pub fn is_writing(&self) -> bool {
@@ -269,11 +291,15 @@ impl App {
     }
 
     fn current_sources(&self, tab: Tab) -> Vec<PathBuf> {
-        match tab {
-            Tab::Create => self.create.sources(),
+        let mut sources = match tab {
+            Tab::Create => return self.project_sources(None),
             Tab::Inspect => self.inspect.sources(),
             Tab::Rebuild => self.rebuild.sources(),
+        };
+        if self.project.is_some() {
+            sources.extend(self.project_sources(None));
         }
+        sources
     }
 
     fn snapshot(&self, tab: Tab, dest: &Path) -> RequestSnapshot {
@@ -284,8 +310,9 @@ impl App {
             Tab::Create => RequestSnapshot::Create {
                 video: slot(self.create.video()),
                 sound: slot(self.create.sound()),
-                frame_rate: self.create.frame_rate(),
-                mux_rate: self.create.mux_rate(),
+                frame_rate: self.create.frame_rate.clone(),
+                mux_rate: self.create.mux_rate,
+                output: self.output.clone(),
             },
             Tab::Inspect => RequestSnapshot::Inspect {
                 pamf: slot(self.inspect.pamf()),
@@ -299,7 +326,7 @@ impl App {
     }
 
     fn can_write(&self) -> bool {
-        if self.writing.is_some() || self.confirm.is_some() {
+        if self.locked() {
             return false;
         }
         match self.tab {
@@ -323,7 +350,7 @@ impl App {
     /// Start writing a new PAMF from Create to `path` (or open the replace question).
     /// A file name without an extension gets `.pam` before checking.
     pub fn export_create(&mut self, path: PathBuf) {
-        if self.writing.is_some() || self.confirm.is_some() {
+        if self.locked() {
             return;
         }
         if !self.create.is_ready() {
@@ -333,13 +360,13 @@ impl App {
         let path = export::with_default_pam(path);
         self.remember(&path);
         let targets = vec![path.clone()];
-        let sources = self.create.sources();
+        let sources = self.current_sources(Tab::Create);
         self.request_write(Tab::Create, path, targets, sources);
     }
 
     /// Start extracting chosen streams from Inspect into `folder` (or open the replace question).
     pub fn export_extract(&mut self, folder: PathBuf) {
-        if self.writing.is_some() || self.confirm.is_some() {
+        if self.locked() {
             return;
         }
         if !self.inspect.is_ready() {
@@ -350,14 +377,14 @@ impl App {
             self.folder = folder.clone();
         }
         let targets = self.inspect.outputs(&folder);
-        let sources = self.inspect.sources();
+        let sources = self.current_sources(Tab::Inspect);
         self.request_write(Tab::Inspect, folder, targets, sources);
     }
 
     /// Start writing a rebuilt PAMF from Rebuild to `path` (or open the replace question).
     /// A file name without an extension gets `.pam` before checking.
     pub fn export_rebuild(&mut self, path: PathBuf) {
-        if self.writing.is_some() || self.confirm.is_some() {
+        if self.locked() {
             return;
         }
         if !self.rebuild.is_ready() {
@@ -367,7 +394,7 @@ impl App {
         let path = export::with_default_pam(path);
         self.remember(&path);
         let targets = vec![path.clone()];
-        let sources = self.rebuild.sources();
+        let sources = self.current_sources(Tab::Rebuild);
         self.request_write(Tab::Rebuild, path, targets, sources);
     }
 
@@ -428,6 +455,7 @@ impl App {
                     return;
                 };
                 let target = targets[0].clone();
+                let project = self.project_path().map(|file| (file.to_owned(), self.output.clone()));
                 self.write_task.start(move |_| {
                     if let Some(wait) = hold {
                         wait();
@@ -435,6 +463,14 @@ impl App {
                     let bytes = job.run().map_err(|p| p.text)?;
                     let len = bytes.len();
                     stage_bg.store(STAGE_WRITING, Ordering::Relaxed);
+                    if let Some((file, name)) = project {
+                        if project_file::output_path(&file, None, &name)? == target {
+                            if let Some(parent) = target.parent() {
+                                std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+                                project_file::output_path(&file, None, &name)?;
+                            }
+                        }
+                    }
                     export::write_checked(&[(target.clone(), bytes)], &sources, &replace)?;
                     Ok(format!("Wrote {} ({len} bytes).", file_name(&target)))
                 });
@@ -512,10 +548,17 @@ impl App {
     }
 
     fn input(&mut self, ctx: &egui::Context, was_locked: bool) {
-        if ctx.input(|i| i.viewport().close_requested())
-            && (was_locked || self.confirm.is_some() || self.writing.is_some())
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if ctx.input(|i| i.viewport().close_requested()) && !self.may_close {
+            if was_locked || self.locked() || self.project_changed() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                if !was_locked && !self.locked() {
+                    self.question = Some(Question::Close);
+                }
+                return;
+            }
+        }
+        if self.question.is_some() || self.opening.is_some() {
+            return;
         }
         if self.confirm.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -529,6 +572,7 @@ impl App {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         if !dropped.is_empty() {
             self.take(dropped);
+            return;
         }
         use egui::{Key, KeyboardShortcut, Modifiers};
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O))) {
@@ -546,7 +590,15 @@ impl App {
     /// Files that were dropped together, or the one named at the start, go where they
     /// fit.  Either all of them are taken, or nothing changes.
     pub fn take(&mut self, paths: Vec<PathBuf>) {
-        if self.writing.is_some() || self.confirm.is_some() {
+        if self.locked() {
+            return;
+        }
+        if paths.iter().any(|p| project::is_project(p)) {
+            if paths.len() == 1 {
+                self.open_project(paths[0].clone());
+            } else {
+                self.message = Some("Drop one PAMF project by itself.".into());
+            }
             return;
         }
         if let Err(why) = self.place(&paths) {
@@ -613,6 +665,10 @@ impl App {
     fn save_dialog(&mut self) {
         match self.tab {
             Tab::Create => {
+                if self.project.is_some() {
+                    self.create_project_output();
+                    return;
+                }
                 let default_name = self
                     .create
                     .video()
@@ -664,7 +720,11 @@ impl App {
 
     fn open_dialog(&mut self) {
         match self.tab {
-            Tab::Create => self.pick_video(Pick::Choose),
+            Tab::Create => {
+                if let Some(path) = self.ask_file("H.264 video or PAMF project", &["h264", "264", "avc", "pamfproj"]) {
+                    self.take(vec![path]);
+                }
+            }
             Tab::Inspect => self.pick_pamf(Pick::Choose),
             Tab::Rebuild => self.pick_template(Pick::Choose),
         }
@@ -718,11 +778,17 @@ impl App {
     /// The file that the shown task is about.
     fn document(&self) -> Option<String> {
         let path = match self.tab {
-            Tab::Create => self.create.video().path(),
+            Tab::Create => self.project_path().or_else(|| self.create.video().path()),
             Tab::Inspect => self.inspect.pamf().path(),
             Tab::Rebuild => self.rebuild.template().path(),
         };
-        path.map(file_name)
+        path.map(|path| {
+            let mut name = file_name(path);
+            if self.tab == Tab::Create && self.project_changed() {
+                name.push_str(" (unsaved)");
+            }
+            name
+        })
     }
 
     fn window_title(&mut self, ctx: &egui::Context) {
@@ -742,7 +808,7 @@ impl App {
         };
         let can_write = self.can_write();
         let why_not = self.not_ready_reason();
-        let locked = self.writing.is_some() || self.confirm.is_some();
+        let locked = self.locked();
         ui::app_bar(
             ctx,
             |ui| {
@@ -810,6 +876,9 @@ impl App {
                 (_, true) => format!("Writing {}...", file_name(&active.targets[0])),
             };
             return (Neutral, text);
+        }
+        if self.opening.is_some() {
+            return (Neutral, "Reading project inputs...".into());
         }
         if let Some(message) = &self.message {
             return (Warning, message.clone());
@@ -884,6 +953,8 @@ impl App {
     }
 
     fn create_page(&mut self, ui: &mut egui::Ui) {
+        self.project_controls(ui);
+        ui.add_space(ui::SPACE_SM);
         let problems = self.create.problems();
         let show_problems = |ui: &mut egui::Ui, place: Place| {
             for problem in problems.iter().filter(|p| p.place == place) {
@@ -917,31 +988,59 @@ impl App {
         }
         ui::card(ui, |ui| {
             ui::card_header(ui, "Settings", None, |_| {});
-            let name = |rate: Option<FrameRate>| rate.map_or("From the video", FrameRate::name);
-            let mut rate = self.create.frame_rate();
+            let mut rate = self.create.frame_rate.clone();
             ui.horizontal(|ui| {
                 label(ui, "Pictures per second");
-                egui::ComboBox::from_id_salt("frame rate").selected_text(name(rate)).show_ui(ui, |ui| {
-                    for choice in std::iter::once(None).chain(FRAME_RATES.map(Some)) {
-                        ui.selectable_value(&mut rate, choice, name(choice));
+                let text = rate.as_deref().unwrap_or("From the video");
+                egui::ComboBox::from_id_salt("frame rate").selected_text(text).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut rate, None, "From the video");
+                    for choice in FRAME_RATES {
+                        ui.selectable_value(&mut rate, Some(choice.name().to_owned()), choice.name());
                     }
                 });
             });
-            if rate != self.create.frame_rate() {
+            if rate != self.create.frame_rate {
                 self.clear_transient();
-                self.create.set_frame_rate(rate);
+                self.create.frame_rate = rate;
             }
             show_problems(ui, Place::FrameRate);
             let mut mux = self.create.mux_rate();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 label(ui, "Mux rate");
-                ui.add(egui::DragValue::new(&mut mux).range(1..=MAX_MUX_RATE).speed(100.0).update_while_editing(false));
+                // The widget calls its setter for accepted edits, including the same
+                // number. Only a typed default is explicit. Escape cancels the edit.
+                let mut accepted = false;
+                let value = egui::DragValue::from_get_set(|next| {
+                    if let Some(rate) = next {
+                        accepted = true;
+                        mux = rate as u32;
+                    }
+                    f64::from(mux)
+                });
+                let edit = ui.add(value.range(1..=MAX_MUX_RATE).max_decimals(0)
+                    .clamp_existing_to_range(false).speed(100.0).update_while_editing(false));
+                if edit.gained_focus() {
+                    self.mux_typed = false;
+                }
+                if edit.has_focus() && ui.input(|i| i.events.iter().any(|e|
+                    matches!(e, egui::Event::Text(_) | egui::Event::Paste(_))))
+                {
+                    self.mux_typed = true;
+                }
+                let explicit = accepted && self.mux_typed;
+                if !edit.has_focus() {
+                    self.mux_typed = false;
+                }
+                if explicit || mux != self.create.mux_rate() {
+                    self.clear_transient();
+                    self.create.set_mux_rate(mux);
+                }
+                if ui.add_enabled(self.create.mux_rate.is_some(), egui::Button::new("Use default")).clicked() {
+                    self.clear_transient();
+                    self.create.use_default_mux_rate();
+                }
                 ui.label(format!("{} bytes per second", self.create.bytes_per_second()));
             });
-            if mux != self.create.mux_rate() {
-                self.clear_transient();
-                self.create.set_mux_rate(mux);
-            }
             show_problems(ui, Place::MuxRate);
             ui::field_message(ui, ui::Tone::Neutral, RATE_NOTE);
         });
@@ -1067,7 +1166,7 @@ impl App {
     }
 
     fn drop_overlay(&self, ctx: &egui::Context) {
-        if self.writing.is_some() || self.confirm.is_some() || ctx.input(|i| i.raw.hovered_files.is_empty()) {
+        if self.locked() || ctx.input(|i| i.raw.hovered_files.is_empty()) {
             return;
         }
         let text = match self.tab {

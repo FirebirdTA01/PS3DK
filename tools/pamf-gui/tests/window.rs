@@ -898,3 +898,354 @@ fn new_write_try_clears_previous_error_in_status_bar() {
     assert!(w.app.error().is_none(), "{:?}", w.app.error());
     assert!(fresh.is_file());
 }
+
+fn project_file_in(dir: &Path, name: &str, settings: &str) -> PathBuf {
+    let text = format!(r#"{{ "project":"pamf", "version":1, "video":"film.h264", "output":"out/clip.pam"{settings} }}"#);
+    file(dir, name, text.as_bytes())
+}
+
+#[test]
+fn a_project_opens_from_another_tab_and_clean_save_preserves_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = file(dir.path(), "film.h264", &video());
+    let project = project_file_in(dir.path(), "movie.PAMFPROJ", r#", "frame_rate":"30000/1001", "mux_rate":120000"#);
+    let old = fs::read(&project).unwrap();
+    let mut w = Window::new();
+    w.app.tab = Tab::Inspect;
+    w.drop_files(&[&project]);
+    assert_eq!(w.app.tab, Tab::Create);
+    assert_eq!(w.app.create.video().path(), Some(film.as_path()));
+    assert!(w.sees("movie.PAMFPROJ") && !w.sees("(unsaved)"), "{:?}", w.all());
+    w.press("Save project");
+    assert!(!w.sees("Replace this project?"));
+    assert_eq!(fs::read(project).unwrap(), old);
+    w.press("Create PAMF");
+    w.wait_idle();
+    assert_eq!(fs::read(dir.path().join("out/clip.pam")).unwrap(),
+               create_pamf(&video(), None, &CreateOptions::default()).unwrap());
+}
+
+#[test]
+fn an_unknown_rate_is_visible_and_cannot_be_silently_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    file(dir.path(), "film.h264", &video());
+    let project = project_file_in(dir.path(), "later.pamfproj", r#", "frame_rate":"future", "mux_rate":4294967295"#);
+    let mut w = Window::new();
+    w.drop_files(&[&project]);
+    assert!(w.sees("future") && w.sees("4294967295"), "{:?}", w.all());
+    assert!(!w.app.create.is_ready());
+    w.drop_files(&[&file(dir.path(), "voice.pcm", &pcm(200))]);
+    w.press("Save project");
+    let saved = project_file::PamfProject::read(&project).unwrap();
+    assert_eq!(saved.frame_rate.as_deref(), Some("future"));
+    assert_eq!(saved.mux_rate, Some(u32::MAX));
+    assert_eq!(saved.sound.as_deref(), Some("voice.pcm"));
+    w.press("Use default");
+    w.press("future");
+    w.press("From the video");
+    w.press("Save project");
+    let saved = project_file::PamfProject::read(&project).unwrap();
+    assert_eq!((saved.frame_rate, saved.mux_rate), (None, None));
+    assert!(w.app.create.is_ready());
+}
+
+#[test]
+fn unsaved_project_asks_before_open_and_close_and_keeps_work_on_bad_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = file(dir.path(), "film.h264", &video());
+    let first = project_file_in(dir.path(), "first.pamfproj", "");
+    let second = project_file_in(dir.path(), "second.pamfproj", "");
+    let mut w = Window::new();
+    w.drop_files(&[&first]);
+    w.app.create.set_mux_rate(pamftool::DEFAULT_MUX_RATE);
+    w.drop_files(&[&second]);
+    assert!(w.sees("Open another project?"));
+    w.key(Key::Escape);
+    assert!(w.sees("first.pamfproj") && w.sees("(unsaved)"));
+    assert!(!w.close());
+    w.press("Cancel");
+    let broken = file(dir.path(), "missing.pamfproj", &fs::read(&second).unwrap());
+    fs::rename(&film, dir.path().join("away")).unwrap();
+    w.drop_files(&[&broken]);
+    w.press("Discard and open");
+    w.wait_idle();
+    assert!(w.sees("first.pamfproj") && w.sees("(unsaved)") && w.sees("film.h264"), "{:?}", w.all());
+    fs::rename(dir.path().join("away"), &film).unwrap();
+    w.drop_files(&[&second]);
+    w.press("Discard and open");
+    w.wait_idle();
+    assert!(w.sees("second.pamfproj") && !w.sees("(unsaved)"));
+}
+
+#[test]
+fn save_distinguishes_a_changed_project_and_rechecks_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    file(dir.path(), "film.h264", &video());
+    let path = project_file_in(dir.path(), "demo.pamfproj", "");
+    let mut w = Window::new();
+    w.drop_files(&[&path]);
+    w.app.create.set_mux_rate(90_000);
+    w.press("Save project");
+    assert!(!w.sees("Replace this project?"));
+    assert_eq!(project_file::PamfProject::read(&path).unwrap().mux_rate, Some(90_000));
+    fs::write(&path, b"changed").unwrap();
+    w.app.create.set_mux_rate(70_000);
+    w.press("Save project");
+    assert!(w.sees("has changed on the disk since you opened it."));
+    assert!(!w.close());
+    w.press("Cancel");
+    assert_eq!(fs::read(&path).unwrap(), b"changed");
+    w.press("Save project");
+    fs::rename(&path, dir.path().join("away")).unwrap();
+    fs::write(&path, b"third").unwrap();
+    w.press("Replace");
+    assert_eq!(fs::read(&path).unwrap(), b"third");
+    assert!(w.app.error().is_some());
+    w.press("Save project");
+    w.press("Replace");
+    assert_eq!(project_file::PamfProject::read(&path).unwrap().mux_rate, Some(70_000));
+    fs::remove_file(&path).unwrap();
+    w.press("Save project");
+    assert_eq!(project_file::PamfProject::read(&path).unwrap().mux_rate, Some(70_000));
+}
+
+#[test]
+fn project_inputs_and_document_are_protected_when_creating() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = file(dir.path(), "film.h264", &video());
+    let project = project_file_in(dir.path(), "movie.pamfproj", "");
+    let old = fs::read(&project).unwrap();
+    let mut w = Window::new();
+    w.drop_files(&[&project]);
+    assert!(w.app.create.is_ready());
+    for path in [&project, &video] {
+        let alias = path.with_extension("pam");
+        fs::hard_link(path, &alias).unwrap();
+        w.app.export_create(alias);
+        w.wait_idle();
+        assert!(w.app.error().is_some() && !w.app.has_replace_dialog());
+    }
+    assert_eq!(fs::read(project).unwrap(), old);
+}
+
+#[test]
+fn saved_project_build_matches_create() {
+    let program = std::env::var_os("PS3DK_TEST_PROGRAM_DIR").map(|dir| {
+        assert!(!dir.is_empty());
+        let path = PathBuf::from(dir).join(format!("pamftool{}", std::env::consts::EXE_SUFFIX));
+        assert!(path.is_file(), "missing {}", path.display());
+        path
+    });
+    if program.is_none() {
+        eprintln!("PS3DK_TEST_PROGRAM_DIR is unset. Comparing with the library only. The program was not run.");
+    }
+    for bits in 0..8 {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("my projects");
+        fs::create_dir(&folder).unwrap();
+        let data = video();
+        file(&folder, "film.h264", &data);
+        let next = file(dir.path(), "my film ä.h264", &data);
+        let audio = pcm(200);
+        let sound = file(dir.path(), "voice.pcm", &audio);
+        let path = project_file_in(&folder, "clip.pamfproj", "");
+        let mut w = Window::new();
+        w.drop_files(&[&path]);
+        w.drop_files(&[&next]);
+        if bits & 1 != 0 {
+            w.drop_files(&[&sound]);
+        }
+        let fps = (bits & 2 != 0).then_some("29.97");
+        let mux = (bits & 4 != 0).then_some(80_000);
+        if let Some(name) = fps {
+            w.app.create.set_frame_rate(FrameRate::from_name(name));
+        }
+        if let Some(value) = mux {
+            w.app.create.set_mux_rate(value);
+        }
+        w.press("Save project");
+        w.wait_idle();
+        assert!(!w.sees("(unsaved)") && !w.app.has_replace_dialog(), "{:?}", w.all());
+        let saved = project_file::PamfProject::read(&path).unwrap();
+        assert_eq!(saved.video, "../my film ä.h264");
+        assert_eq!(saved.sound.as_deref(), (bits & 1 != 0).then_some("../voice.pcm"));
+        assert_eq!((saved.frame_rate.as_deref(), saved.mux_rate), (fps, mux));
+        let bytes = fs::read(&path).unwrap();
+        w.drop_files(&[&path]);
+        w.press("Save project");
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        w.press("Create PAMF");
+        w.wait_idle();
+        assert_eq!(w.app.error(), None);
+        let actual = fs::read(folder.join("out/clip.pam")).unwrap();
+        let options = CreateOptions { frame_rate: fps.and_then(FrameRate::from_name), mux_rate: mux.unwrap_or(pamftool::DEFAULT_MUX_RATE) };
+        assert_eq!(actual, create_pamf(&data, (bits & 1 != 0).then_some(audio.as_slice()), &options).unwrap());
+        if let Some(program) = &program {
+            let result = std::process::Command::new(program).current_dir(dir.path())
+                .args(["build", "--out-dir", "control"]).arg(&path).output().unwrap();
+            assert!(result.status.success(), "case {bits}: {}", String::from_utf8_lossy(&result.stderr));
+            assert_eq!(fs::read(dir.path().join("control/out/clip.pam")).unwrap(), actual, "case {bits}");
+        }
+    }
+}
+
+#[test]
+fn saving_as_protects_the_project_the_media_and_their_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::new();
+    let film = file(dir.path(), "film.h264", &video());
+    let voice = file(dir.path(), "voice.pcm", &pcm(200));
+    w.drop_files(&[&film, &voice]);
+    let first = dir.path().join("first.pamfproj");
+    w.app.save_project_as(dir.path().join("first"));
+    assert_eq!(w.app.project_path(), Some(first.as_path()));
+    assert!(!w.app.project_changed());
+    assert_eq!(project_file::PamfProject::read(&first).unwrap().output, "film.pam");
+    for (i, source) in [&first, &film, &voice].into_iter().enumerate() {
+        let old = fs::read(source).unwrap();
+        let link = dir.path().join(format!("link{i}.pamfproj"));
+        fs::hard_link(source, &link).unwrap();
+        w.app.save_project_as(link.clone());
+        assert!(w.app.error().is_some());
+        assert_eq!(fs::read(source).unwrap(), old);
+        assert_eq!(fs::read(link).unwrap(), old);
+    }
+    let other = file(dir.path(), "old.PAMFPROJ", b"someone else's project");
+    w.app.save_project_as(other.clone());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.sees("Replace this project?"));
+    w.key(Key::Escape);
+    assert_eq!(fs::read(&other).unwrap(), b"someone else's project");
+    assert_eq!(w.app.project_path(), Some(first.as_path()));
+    w.app.save_project_as(other.clone());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    w.press("Replace");
+    assert_eq!(w.app.project_path(), Some(other.as_path()));
+    assert_eq!(project_file::PamfProject::read(&first).unwrap(), project_file::PamfProject::read(&other).unwrap());
+}
+
+#[test]
+fn explicit_default_is_saved_until_the_user_clears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::new();
+    file(dir.path(), "film.h264", &video());
+    let path = project_file_in(dir.path(), "rate.pamfproj", r#", "frame_rate":"30000/1001""#);
+    w.drop_files(&[&path]);
+    w.press(&pamftool::DEFAULT_MUX_RATE.to_string());
+    w.frame(vec![Event::Text(pamftool::DEFAULT_MUX_RATE.to_string())]);
+    w.key(Key::Enter);
+    assert!(w.app.project_changed(), "{:?}", w.all());
+    w.press("Save project");
+    let saved = project_file::PamfProject::read(&path).unwrap();
+    assert_eq!(saved.mux_rate, Some(pamftool::DEFAULT_MUX_RATE));
+    assert_eq!(saved.frame_rate.as_deref(), Some("30000/1001"));
+    w.press("Use default");
+    w.press("Save project");
+    assert_eq!(project_file::PamfProject::read(&path).unwrap().mux_rate, None);
+}
+
+#[test]
+fn removing_the_sound_keeps_the_original_input_safe_until_the_project_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    file(dir.path(), "film.h264", &video());
+    let sound = file(dir.path(), "voice.pcm", &pcm(200));
+    let path = project_file_in(dir.path(), "movie.pamfproj", r#", "sound":"voice.pcm", "mux_rate":120000"#);
+    let mut w = Window::new();
+    w.drop_files(&[&path]);
+    w.press_nth("Remove", 1);
+    assert!(w.app.project_changed());
+    let alias = dir.path().join("sound.pam");
+    fs::hard_link(&sound, &alias).unwrap();
+    w.app.export_create(alias);
+    w.wait_idle();
+    assert!(w.app.error().is_some() && !w.app.has_replace_dialog());
+    assert_eq!(fs::read(&sound).unwrap(), pcm(200));
+    w.press("Save project");
+    let saved = project_file::PamfProject::read(&path).unwrap();
+    assert_eq!(saved.sound, None);
+    assert_eq!(saved.mux_rate, Some(120_000));
+    assert!(!w.app.project_changed());
+}
+
+#[test]
+fn a_project_drop_is_atomic_and_a_folder_cannot_be_a_save_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = file(dir.path(), "film.h264", &video());
+    let path = project_file_in(dir.path(), "movie.pamfproj", "");
+    let mut w = Window::new();
+    w.drop_files(&[&path, &film]);
+    assert!(w.app.project_path().is_none() && w.app.create.video().path().is_none());
+    w.drop_files(&[&film]);
+    let folder = dir.path().join("sub");
+    fs::create_dir(&folder).unwrap();
+    w.app.save_project_as(folder.join(""));
+    assert!(w.app.error().is_some());
+    assert!(w.app.project_path().is_none());
+    assert!(fs::read_dir(folder).unwrap().next().is_none());
+}
+
+#[test]
+fn changing_only_the_rate_keeps_the_project_path_spellings() {
+    let dir = tempfile::tempdir().unwrap();
+    file(dir.path(), "film.h264", &video());
+    file(dir.path(), "voice.pcm", &pcm(200));
+    let project = file(dir.path(), "same.pamfproj", br#"{
+        "project":"pamf","version":1,"video":"./film.h264","sound":"./voice.pcm","output":"./out/clip.pam"
+    }"#);
+    let mut w = Window::new();
+    w.drop_files(&[&project]);
+    w.app.create.set_mux_rate(90_000);
+    w.press("Save project");
+    assert_eq!(w.app.error(), None);
+    let saved = project_file::PamfProject::read(&project).unwrap();
+    assert_eq!(saved.mux_rate, Some(90_000));
+    assert_eq!(saved.video, "./film.h264");
+    assert_eq!(saved.sound.as_deref(), Some("./voice.pcm"));
+    assert_eq!(saved.output, "./out/clip.pam");
+    assert!(!w.app.project_changed());
+}
+
+#[test]
+fn creating_cannot_take_the_name_of_a_missing_open_project() {
+    let dir = tempfile::tempdir().unwrap();
+    file(dir.path(), "film.h264", &video());
+    let project = project_file_in(dir.path(), "movie.pamfproj", "");
+    let mut w = Window::new();
+    w.drop_files(&[&project]);
+    fs::remove_file(&project).unwrap();
+    w.app.export_create(project.clone());
+    w.wait_idle();
+    assert!(w.app.error().is_some());
+    assert!(!project.exists());
+}
+
+#[test]
+fn escape_cancels_a_typed_mux_rate_without_adding_an_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    file(dir.path(), "film.h264", &video());
+    let path = project_file_in(dir.path(), "rate.pamfproj", "");
+    let before = fs::read(&path).unwrap();
+    let mut w = Window::new();
+    w.drop_files(&[&path]);
+    for typed in [pamftool::DEFAULT_MUX_RATE.to_string(), "70000".into()] {
+        w.press(&pamftool::DEFAULT_MUX_RATE.to_string());
+        w.frame(vec![Event::Text(typed)]);
+        assert!(!w.app.project_changed());
+        w.key(Key::Escape);
+        assert!(!w.app.project_changed(), "{:?}", w.all());
+        assert_eq!(w.app.create.mux_rate(), pamftool::DEFAULT_MUX_RATE);
+        w.press("Save project");
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+    // Enter alone or with a value the widget cannot parse also leaves it absent.
+    for text in ["", "not a number"] {
+        w.press(&pamftool::DEFAULT_MUX_RATE.to_string());
+        if !text.is_empty() {
+            w.frame(vec![Event::Text(text.into())]);
+        }
+        w.key(Key::Enter);
+        assert!(!w.app.project_changed(), "{:?}", w.all());
+    }
+}

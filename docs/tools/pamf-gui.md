@@ -19,23 +19,47 @@ pamf-gui [FILE]
 pamf-gui --version
 ```
 
-FILE is a PAMF to look into, or an H.264 file to make one from.  `--version` (or
+FILE can be a `.pamfproj` project, a PAMF to inspect or an H.264 video.  `--version` (or
 `-v`) opens no window.  The exit status is 2 for a wrong argument or when no window
 can be opened.
 
 ## Files
 
-Use the buttons, **Open...**, Ctrl+O, or drop files on the window.  A dropped file
-goes to the task that is shown: a `.wav`, `.pcm` or `.lpcm` file becomes the sound of
+Use the buttons, **Open...**, Ctrl+O, or drop files on the window.  A project opens on
+**Create**. Other dropped files go to the task that is shown. A `.wav`, `.pcm` or `.lpcm` file becomes the sound of
 **Create**, and any other file its video.  In **Rebuild** each file fills the first
 row that has none.  A `.pam` or `.pamf` file is the template in **Rebuild**, and
 otherwise opens in **Inspect and extract**.
 
+## Save a PAMF project
+
+On **Create**, choose the video and optional sound. Enter the name of the PAMF
+in **Project output**, for example `build/intro.pam`. **Save project** writes
+a `.pamfproj` file with paths and settings. Keep the media files with it.
+The window resolves paths from the project folder. The output stays below
+that folder. **Save as...** makes a copy with paths to the same inputs and
+the output relative to the new folder.
+
+Open a project with **Open project...**, drop it alone on any tab, or run
+`pamf-gui intro.pamfproj`. The window keeps your previous work if a file
+cannot be read. **Create PAMF** or Ctrl+S uses the project output and creates
+missing folders. Run `pamftool build intro.pamfproj` to make the same PAMF
+from the saved settings on the command line.
+
+- Removing the sound omits its entry. **From the video** clears the frame rate.
+- An untouched mux rate stays absent when the project has no entry. Typing a
+  value saves it, even when it equals the default. **Use default** removes it.
+- An unknown frame rate or out-of-range mux rate stays in the file. The window
+  warns you and waits for a usable rate before creating the PAMF.
+- An open project shows **(unsaved)** after a change. The window asks before
+  discarding changes, replacing another project or overwriting outside edits.
+  Saving an unchanged project leaves its original spacing intact.
+
 ## Writing files
 
 Use the main button (**Create PAMF**, **Extract**, or **Rebuild PAMF**) or Ctrl+S to
-write the output of the current tab.  In **Create** and **Rebuild**, a file name
-without an extension gets `.pam` before it is checked.  Making and writing run on a
+write the output of the current tab.  When a file dialog asks for a PAMF, a name without
+an extension gets `.pam` before it is checked.  Making and writing run on a
 background thread while the page is locked and closing the window is refused.  Every
 file is written beside its destination and put in place only when complete:
 
