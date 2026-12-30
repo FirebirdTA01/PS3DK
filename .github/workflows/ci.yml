@@ -3151,6 +3151,8 @@ jobs:
         run: bash tests/shader-compiler/fp-few-live-order-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "rsx-cg: copies between registers are taken out"
         run: bash tests/shader-compiler/fp-copy-removal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Check reuse of register analysis in fragment copy removal
+        run: bash tests/shader-compiler/fp-copy-analysis-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "rsx-cg: fixed numbers at build time"
         run: bash tests/shader-compiler/fp-fixed-numbers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "rsx-cg: loads of 0 into register parts that nothing wrote"
