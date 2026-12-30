@@ -311,13 +311,23 @@ with the progress squared (`CELL_MS_ENVELOPE_EXP`).  Before the first point the
 gain is the first `Y`; after the last it holds the last `Y`, or, with
 `LoopStart` set to a point index, time returns to that point and the envelope
 repeats from there.  The envelope is evaluated once per 128 output frames.
-The platform is silent for the first 128 frames of the period in which an
-envelope is set, also when the stream is already playing; this library has no
-such gap.
+On a stream that is playing, whatever changes its gain crosses over in the next
+period: the old envelope goes on and falls while the new one rises from its
+beginning.  That holds for `cellMSEnvSetup`, for `KEYOFF` and for the bypass; a
+pause or a stop in the same gap lets the old envelope fade out.
+The platform keeps the new envelope silent for its first 128 frames, also at a
+start, which makes a step; here it is heard from the first frame, up to 2.7 ms
+earlier (measured in RPCS3, not on a PS3).
+`cellMSStreamPlay` on a stream that has ended or was stopped plays the envelope again as the first time.
+On the platform it does so only after `cellMSEnvSetup`; without it the stream stays nearly silent or
+ends at once.  Call `cellMSEnvSetup` before each such `Play` to restart the envelope on both.
 
 `cellMSStreamSetEnvBypass(stream, CELL_MS_BYPASSED)` stops the envelope
 changing the sound while it keeps advancing; `cellMSStreamGetCurrentEnv` reads
-the last value used (1 without an envelope).  Setup is refused with
+the last value used (1 without an envelope; 0 after a stop or the
+end of a release, while the last value stays when the data runs out and after
+a stop that is carried out in a pause).  A closed stream still reads its value, 0 when it was
+never opened, and that is no error.  Setup is refused with
 `CELL_MS_ERROR_INVALIDENV` for no points or more than 33, `X` not increasing, a
 `LoopStart` past the last point or an unknown `Type`.  `Y` is not
 range-checked.
@@ -326,7 +336,9 @@ range-checked.
 `ReleaseRate` starts the release: the envelope goes on, multiplied by a factor that falls from 1 to 0
 in `ReleaseRate` milliseconds, and then the stream stops (with its
 `CELL_MS_CALLBACK_FINISHSTREAM`).  So a note fades out in the same time whatever its level is.
-`cellMSEnvSetup` during a release starts both again.  Without a release,
+`cellMSEnvSetup` during a release starts both again, with the new `ReleaseRate`; when that is 0
+the stream fades out in the next period and ends.  While the envelope is bypassed there is no release
+to hear: `KEYOFF` then, or the bypass during a release, ends the stream like `CELL_MS_STOP`.  Without a release,
 `KEYOFF` stops the stream like `CELL_MS_STOP`.
 
 Every stream fades in over its first 512 frames after `cellMSStreamPlay` and

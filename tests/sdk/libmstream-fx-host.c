@@ -330,6 +330,30 @@ int main(void)
 		system_of(1, 1, 1); sys.time_buses = 2; stream(1, 1); p = put(ms_stream_slots(&sys, 0), 0, ONE_T); p->single = 512 * n; two();
 		NEAR(block[0], n ? 0.0 : 0.04, 1e-6); NEAR(block[512], n ? 0.96 : 0.04, 1e-6);
 	}
+	/* another envelope, a release, the bypass and the end: with an effect that passes the sound on, on frequencies and on samples, it
+	 * crosses over as without one (measured there: libmstream-envelope-host.c) */
+	for (int time = 0; time < 2; time++) {
+		enum { TURNS = 12 }; static float bare[TURNS][512]; float most = 0, step = 0, last = 0; int bad = 0;
+		for (int fx = 0; fx < 2; fx++) {
+			fill(-1); system_of(1, 1, fx); sys.time_buses = time ? 2 : 0; x = stream(time, fx); if (fx) put(ms_stream_slots(&sys, 0), 0, time ? PASS_T : PASS_F);
+			x->env_points = 2; x->env_y[0] = 0.9f; x->env_x[1] = 9600; x->env_y[1] = 0.6f; x->env_loop = MS_ENV_NO_LOOP; x->env_release_ms = 100; x->env_on = 1;
+			for (int t = 0; t < TURNS; t++) {
+				if (t == 3) { x->env_time = 0; x->env_y[0] = 0.3f; }
+				if (t == 5) { x->releasing = 1; x->release_value = 1.0f; }
+				if (t == 7) x->env_bypass = 1;
+				if (t == 8) x->env_bypass = 0;
+				if (t == 10) { x->env_time = 0; x->env_release_ms = 0; }
+				period(); const float *const o = fx ? out : plain;
+				for (int i = 0; i < 512; i++) {
+					if (!fx) { bare[t][i] = o[8 * i]; if (t || i) step = fmaxf(step, fabsf(o[8 * i] - last)); last = o[8 * i]; }
+					else if (fabsf(o[8 * i] - bare[t][i]) > most) { most = fabsf(o[8 * i] - bare[t][i]); bad = t; }
+				}
+			}
+			CHECK(x->status == MS_ST_OFF);
+		}
+		if (most > 2e-4f) printf("%s: %f from the sound without the effect in period %d\n", time ? "samples" : "frequencies", (double)most, bad);
+		CHECK(most <= 2e-4f); CHECK(step < 0.04f);
+	}
 	/* a bus: 8 calls, the masks, its wet input gain before the effect; samples go into a bus on frequencies with the window (measured) */
 	for (int time = 0; time < 2; time++) {
 		fill(-1); system_of(1, 1, 1); sys.time_buses = time ? 2 : 0; stream(1, 0);
