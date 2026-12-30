@@ -58,6 +58,27 @@ The version stamped into builds is generated from the most recent
   The export proposes a file name that is not the opened file, and a grey **Export** button says why.
   Guide: `docs/tools/vag-gui.md`.
 
+- **`vagconv encode --channel left|right`: export a single channel of a stereo input.**  In
+  single-file mode writes exactly `OUT.vag` (no `_L`/`_R` suffix); with `--out-dir` writes
+  `DIR/<stem>_L.vag` or `DIR/<stem>_R.vag` so separate left and right runs build the full pair and
+  `--skip-existing` inspects only that one channel.  Bytes match the corresponding file of a full
+  stereo run with the same options; mono inputs fail by name with exit status 4 (continuing the
+  rest in a batch); the unwritten channel is neither checked nor touched.  See
+  `docs/tools/vagconv.md`.
+
+- **`vagconv`: batch `encode` and `decode` with `--out-dir DIR`.**  Convert one or more WAV/AIFF
+  or VAG files into an output folder in one command, with `--force` (`-f`) or `--skip-existing`
+  controlling existing outputs (refusing the whole batch upfront without either flag, listing the
+  first 10 existing paths and the count of any remainder).  Rejects output collisions (naming the
+  repeated input when the same input is listed twice for one output, and catching stereo/mono and
+  hard-linked outputs) and `--name` before creating `DIR`; honors `--` before dash-prefixed names
+  (including `--help`/`--version`); expands `*` and `?` in the last path component on Windows
+  (sorted, skipping directories, error on no match); stops if an input's identity cannot be
+  verified, refuses non-regular inputs by name, and continues past missing, non-regular, unreadable
+  or malformed inputs while keeping every existing input protected, printing a
+  `written, skipped, failed` summary with exit status 4 for format-only failures and 1 for I/O or
+  path failures.  See `docs/tools/vagconv.md`.
+
 - **`vagconv build`: VAG output from a `.vagproj` project file.**  A `.vagproj` file beside the
   sources names the WAV or AIFF input, output, optional VAG name (up to 16 bytes, no silent cut),
   rate and loop (`"none"`, `"file"`, `"whole"` or `{"start": N, "end": N}`), producing the same
