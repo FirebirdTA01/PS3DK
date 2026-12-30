@@ -2,7 +2,9 @@
 use std::path::{Path, PathBuf};
 
 use project_file::VagLoop;
-use crate::{encode_vag, nearest_loop_ranges, parse_sound, PcmSound, StoredLoop, VagError};
+use crate::{
+    encode_vag, encode_vag_channel, nearest_loop_ranges, parse_sound, PcmSound, StoredLoop, VagError,
+};
 
 fn format_ranges(ranges: &[(u64, u64)]) -> String {
     match ranges {
@@ -182,10 +184,50 @@ pub fn encode_sound(
     rate: Option<u32>,
     note: impl FnMut(LoopNote),
 ) -> Result<Vec<Vec<u8>>, EncodeErr> {
+    encode_sound_with_channel(input, sound, loop_spec, origin, name, rate, None, note)
+}
+
+/// One side of a stereo source.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChannelChoice {
+    Left,
+    Right,
+}
+
+/// Encode only the selected side of a stereo file, or all channels for None.
+/// Resolve the loop on the original sound so that notes are emitted once per input.
+pub fn encode_sound_with_channel(
+    input: &Path,
+    sound: &PcmSound,
+    loop_spec: Option<VagLoop>,
+    origin: LoopOrigin,
+    name: Option<&str>,
+    rate: Option<u32>,
+    channel: Option<ChannelChoice>,
+    note: impl FnMut(LoopNote),
+) -> Result<Vec<Vec<u8>>, EncodeErr> {
+    if channel.is_some() && sound.channels != 2 {
+        return Err(EncodeErr::Format(format!(
+            "{}: --channel requires a stereo input (file has {} channel)",
+            input.display(),
+            sound.channels
+        )));
+    }
     let Resolved { sample_rate, loop_range } = resolve_sound(input, sound, loop_spec, origin, rate, note)?;
     let name_str = name.unwrap_or_default();
 
-    match encode_vag(&sound.samples, sound.channels, sample_rate, name_str, loop_range) {
+    let encoded = match channel {
+        Some(side) => {
+            let index = match side {
+                ChannelChoice::Left => 0,
+                ChannelChoice::Right => 1,
+            };
+            let samples: Vec<i16> = sound.samples.chunks_exact(2).map(|pair| pair[index]).collect();
+            encode_vag_channel(&samples, sample_rate, name_str, loop_range).map(|v| vec![v])
+        }
+        None => encode_vag(&sound.samples, sound.channels, sample_rate, name_str, loop_range),
+    };
+    match encoded {
         Ok(v) => Ok(v),
         Err(VagError::LoopNotBlockAligned(_, _)) => Err(EncodeErr::Format(
             "loop range is not a multiple of 28 samples (one block)".into(),

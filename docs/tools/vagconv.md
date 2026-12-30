@@ -28,9 +28,11 @@ cargo build --release --manifest-path tools/Cargo.toml -p vagconv
 ## Usage
 
 ```
-vagconv encode IN OUT.vag [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ]
+vagconv encode IN OUT.vag [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ]
+vagconv encode --out-dir DIR [--force | --skip-existing] [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--rate HZ] IN...
 vagconv build [--out-dir DIR] [--force] PROJECT.vagproj
 vagconv decode IN.vag OUT.wav
+vagconv decode --out-dir DIR [--force | --skip-existing] IN.vag...
 vagconv info IN
 ```
 
@@ -39,6 +41,11 @@ vagconv info IN
 vagconv.exe encode music.wav music.vag
 vagconv.exe encode music.aiff music.vag --file-loop
 vagconv.exe encode drone.wav drone.vag --whole-loop
+vagconv.exe encode stereo.wav stereo_left.vag --channel left
+
+:: convert many files into an output folder
+vagconv.exe encode --out-dir build\vag --file-loop --skip-existing sfx\*.wav
+vagconv.exe decode --out-dir build\wav --force build\vag\*.vag
 
 :: build from a .vagproj project file
 vagconv.exe build music.vagproj
@@ -81,14 +88,71 @@ two files: `OUT_L.vag` and `OUT_R.vag`, the left and right channels.  A mono
 WAV is written as the one file you name.  `decode` writes a mono WAV with the
 sample rate from the VAG header.
 
+To export only one channel of a stereo input, pass `--channel left` or
+`--channel right` to `encode`:
+
+- In single-file mode, `vagconv encode IN OUT.vag --channel left` writes one
+  file at `OUT.vag` (no `_L` or `_R` suffix is added).  Because the VAG header
+  name comes only from `--name` (empty when omitted, never from the output
+  path), the output is byte-for-byte identical to the matching `_L.vag` or
+  `_R.vag` of a full stereo run with the same options.
+- With `--out-dir DIR`, `vagconv encode --out-dir DIR --channel left IN...`
+  writes `DIR/<stem>_L.vag` (or `_R.vag` for `right`), matching the full stereo
+  names so a left run and a right run produce the full pair.  `--skip-existing`
+  inspects only that one channel (the half-pair error does not apply), and the
+  other channel's file is neither checked nor touched.
+- A mono input is refused by name with exit status `4` (in `--out-dir` mode,
+  only that input fails and the remaining inputs continue).  `--channel` is
+  valid only with `encode` and accepts only `left` or `right`.
+
 ## Output files
 
 An output that is the input is refused before anything is written, also through
 a link or a hard link (and for either channel of a stereo pair).  An output
 path that names a folder (such as `new/` or `new/.`) is refused as well.  In
-`encode` and `decode`, an existing output file is replaced without a question,
-each file only when it is complete, so for a stereo pair the left file can
-already be new if the rename of the right one fails.
+single-file `encode` and `decode`, an existing output file is replaced without
+a question, each file only when it is complete, so for a stereo pair the left
+file can already be new if the rename of the right one fails.
+
+## Many files at once (`--out-dir`)
+
+Pass `--out-dir DIR` to `encode` or `decode` followed by one or more input
+files.  Each output is named from its input file stem inside `DIR`
+(`DIR/<stem>.vag`, `DIR/<stem>_L.vag` and `DIR/<stem>_R.vag` for stereo
+`encode`, or `DIR/<stem>.wav` for `decode`), producing the exact same bytes as
+a single-file run with the same options.
+
+- **Collisions and options:** Before `DIR` is created or anything is written,
+  any two inputs that would write to the same output path (including stereo
+  `a.wav` colliding with mono `a_L.wav` or hard-linked existing outputs) are
+  refused.  When the same input is listed twice for one output, the error names
+  the repeated input.  `--channel`, `--loop`, `--file-loop`, `--whole-loop` and
+  `--rate` apply to every input; `--name` is refused with `--out-dir`.  Pass
+  `--` before input names that begin with `-` (including `--help`, `--version`
+  or `--channel`).
+- **Existing files:** With neither `--force` nor `--skip-existing`, any
+  existing output refuses the whole call before anything is written (listing up
+  to 10 existing paths and the count of any remaining ones).  `--force` (`-f`)
+  replaces existing regular files while still refusing inputs and non-regular
+  files.  `--skip-existing` skips inputs whose outputs already exist; for a
+  stereo input where only one of `_L` or `_R` exists, that input fails by name
+  while the rest continue.  `--force` and `--skip-existing` cannot be combined,
+  and neither is accepted without `--out-dir`.
+- **Partial failures:** If an input cannot be inspected to verify its file
+  identity (for example a permission error other than missing), the whole call
+  stops before writing anything so no input can be overwritten.  If an input is
+  missing, not a regular file (for example a folder or FIFO), cannot be read,
+  or fails format/loop checks, it is reported by name on stderr and the
+  remaining inputs continue (every existing regular input stays protected
+  against overwrite, including corrupt ones).  A final summary line reports
+  `N written, M skipped, K failed`; exit status is `1` if any I/O, path or
+  overwrite error occurred, `4` if only format errors occurred, and `0`
+  otherwise.
+- **Wildcards on Windows:** On Windows, `*` and `?` in the last path component
+  are expanded case-insensitively and sorted by name, skipping directories (a
+  directory named directly stays an error); a pattern that matches no files is
+  refused before `DIR` is created.  On Linux the shell expands globs, so a
+  filename containing `*` or `?` is treated literally.
 
 ## Project files (`build`)
 

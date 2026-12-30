@@ -11,10 +11,14 @@
 //! Exit status: 0 success, 1 usage or I/O error, 4 format error (unsupported
 //! or malformed input).
 
+mod batch;
 mod output;
 
 use project_file::VagLoop;
-use vagconv::encoding::{describe_stored_loop, encode_sound, read_sound, stereo_path, EncodeErr, LoopNote, LoopOrigin};
+use vagconv::encoding::{
+    describe_stored_loop, encode_sound, encode_sound_with_channel, read_sound, stereo_path,
+    ChannelChoice, EncodeErr, LoopNote, LoopOrigin,
+};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use vagconv::{
@@ -23,9 +27,11 @@ use vagconv::{
 };
 
 const USAGE: &str = "usage:
-  vagconv encode IN OUT.vag [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ]
+  vagconv encode IN OUT.vag [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--name TEXT] [--rate HZ]
+  vagconv encode --out-dir DIR [--force | --skip-existing] [--channel left|right] [--loop START:END | --file-loop | --whole-loop] [--rate HZ] IN...
   vagconv build [--out-dir DIR] [--force] PROJECT.vagproj
   vagconv decode IN.vag OUT.wav
+  vagconv decode --out-dir DIR [--force | --skip-existing] IN.vag...
   vagconv info IN
 
 options:
@@ -33,10 +39,14 @@ options:
   -v, --version     print program version and exit
 
   encode:
+    --out-dir DIR        encode one or more inputs into DIR (named from each input stem)
+    -f, --force          replace existing regular output files (with --out-dir)
+    --skip-existing      skip inputs whose outputs already exist (with --out-dir)
+    --channel left|right encode only the left or right channel of a stereo input
     --loop START:END     loop range in samples; both must be multiples of 28
     --file-loop          use the loop stored in the input WAV (smpl) or AIFF (INST/MARK)
     --whole-loop         loop the entire sound (0 to length; length must be a multiple of 28)
-    --name TEXT           VAG stream name (up to 16 bytes)
+    --name TEXT           VAG stream name (up to 16 bytes; single-file mode only)
     --rate HZ             sample rate written into the VAG header
 
   build:
@@ -44,7 +54,9 @@ options:
     -f, --force          replace existing regular output files
 
   decode:
-    (no options)
+    --out-dir DIR        decode one or more VAG files into DIR (named from each input stem)
+    -f, --force          replace existing regular output files (with --out-dir)
+    --skip-existing      skip inputs whose output already exists (with --out-dir)
 
   info:
     (no options)";
@@ -74,9 +86,18 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut cmd: Option<&str> = None;
     let mut rest: Vec<String> = Vec::new();
+    let mut literal = false;
 
     for a in &args {
+        if literal {
+            rest.push(a.clone());
+            continue;
+        }
         match a.as_str() {
+            "--" => {
+                literal = true;
+                rest.push(a.clone());
+            }
             "-h" | "--help" => {
                 println!("{}", version_line());
                 println!("{USAGE}");
@@ -126,17 +147,42 @@ fn loop_note(input: &Path, origin: LoopOrigin, note: LoopNote) {
 }
 
 fn encode_cmd(args: &[String]) -> ExitCode {
-    let mut input: Option<PathBuf> = None;
-    let mut output: Option<PathBuf> = None;
+    let mut positional: Vec<PathBuf> = Vec::new();
+    let mut out_dir: Option<PathBuf> = None;
+    let mut force = false;
+    let mut skip_existing = false;
     let mut explicit_loop: Option<(u64, u64)> = None;
     let mut file_loop = false;
     let mut whole_loop = false;
     let mut name: Option<String> = None;
     let mut rate: Option<u32> = None;
+    let mut channel: Option<ChannelChoice> = None;
+    let mut literal = false;
 
     let mut i = 0;
     while i < args.len() {
-        match args[i].as_str() {
+        let arg = args[i].as_str();
+        if literal {
+            positional.push(PathBuf::from(arg));
+            i += 1;
+            continue;
+        }
+        match arg {
+            "--" => literal = true,
+            "--out-dir" => {
+                if out_dir.is_some() {
+                    return fail("encode: --out-dir given twice".into());
+                }
+                i += 1;
+                match args.get(i) {
+                    Some(dir) if !dir.is_empty() && !dir.starts_with('-') => {
+                        out_dir = Some(PathBuf::from(dir));
+                    }
+                    _ => return fail("encode: --out-dir needs a value".into()),
+                }
+            }
+            "--force" | "-f" => force = true,
+            "--skip-existing" => skip_existing = true,
             "--loop" => {
                 i += 1;
                 match args.get(i) {
@@ -178,19 +224,23 @@ fn encode_cmd(args: &[String]) -> ExitCode {
                     None => return fail("--rate needs HZ".into()),
                 }
             }
+            "--channel" => {
+                if channel.is_some() {
+                    return fail("--channel given twice".into());
+                }
+                i += 1;
+                match args.get(i).map(String::as_str) {
+                    Some("left") => channel = Some(ChannelChoice::Left),
+                    Some("right") => channel = Some(ChannelChoice::Right),
+                    Some(other) => return fail(format!("--channel must be left or right, got '{other}'")),
+                    None => return fail("--channel needs left or right".into()),
+                }
+            }
             a if a.starts_with('-') && a.len() > 1 => {
                 eprintln!("vagconv: unknown option: {a}");
                 return usage();
             }
-            a => {
-                if input.is_none() {
-                    input = Some(PathBuf::from(a));
-                } else if output.is_none() {
-                    output = Some(PathBuf::from(a));
-                } else {
-                    return fail("too many arguments".into());
-                }
-            }
+            a => positional.push(PathBuf::from(a)),
         }
         i += 1;
     }
@@ -199,21 +249,6 @@ fn encode_cmd(args: &[String]) -> ExitCode {
     if loop_modes > 1 {
         return fail("--loop, --file-loop and --whole-loop cannot be combined".into());
     }
-
-    let input = match input {
-        Some(p) => p,
-        None => return fail("encode needs input sound file and output.vag".into()),
-    };
-    let output = match output {
-        Some(p) => p,
-        None => return fail("encode needs input sound file and output.vag".into()),
-    };
-
-    let sound = match read_sound(&input) {
-        Ok(sound) => sound,
-        Err(EncodeErr::Io(why)) => return fail(why),
-        Err(EncodeErr::Format(why)) => return format_error(why),
-    };
 
     let loop_spec = if let Some((start, end)) = explicit_loop {
         Some(VagLoop::Range { start, end })
@@ -225,8 +260,58 @@ fn encode_cmd(args: &[String]) -> ExitCode {
         None
     };
 
+    if let Some(out_dir) = out_dir {
+        if force && skip_existing {
+            return fail("--force and --skip-existing cannot be combined".into());
+        }
+        if name.is_some() {
+            return fail("--name cannot be used with --out-dir".into());
+        }
+        if positional.is_empty() {
+            return fail("encode --out-dir needs at least one input file".into());
+        }
+        let mode = if force {
+            batch::ExistingMode::Force
+        } else if skip_existing {
+            batch::ExistingMode::Skip
+        } else {
+            batch::ExistingMode::Refuse
+        };
+        return batch::encode_batch(&positional, &out_dir, mode, loop_spec, rate, channel);
+    }
+
+    if force {
+        return fail("--force is only valid with --out-dir".into());
+    }
+    if skip_existing {
+        return fail("--skip-existing is only valid with --out-dir".into());
+    }
+    if positional.len() > 2 {
+        return fail("too many arguments".into());
+    }
+    if positional.len() < 2 {
+        return fail("encode needs input sound file and output.vag".into());
+    }
+    let output = positional.pop().unwrap();
+    let input = positional.pop().unwrap();
+
+    let sound = match read_sound(&input) {
+        Ok(sound) => sound,
+        Err(EncodeErr::Io(why)) => return fail(why),
+        Err(EncodeErr::Format(why)) => return format_error(why),
+    };
+
     let channels = sound.channels;
-    let channels_out = match encode_sound(&input, &sound, loop_spec, LoopOrigin::Cli, name.as_deref(), rate, |note| loop_note(&input, LoopOrigin::Cli, note)) {
+    let channels_out = match encode_sound_with_channel(
+        &input,
+        &sound,
+        loop_spec,
+        LoopOrigin::Cli,
+        name.as_deref(),
+        rate,
+        channel,
+        |note| loop_note(&input, LoopOrigin::Cli, note),
+    ) {
         Ok(v) => v,
         Err(EncodeErr::Io(why)) => return fail(why),
         Err(EncodeErr::Format(why)) => return format_error(why),
@@ -357,32 +442,76 @@ fn build(file: &Path, out_dir: Option<&Path>, force: bool) -> Result<(), EncodeE
 }
 
 fn decode_cmd(args: &[String]) -> ExitCode {
-    let mut input: Option<PathBuf> = None;
-    let mut output: Option<PathBuf> = None;
+    let mut positional: Vec<PathBuf> = Vec::new();
+    let mut out_dir: Option<PathBuf> = None;
+    let mut force = false;
+    let mut skip_existing = false;
+    let mut literal = false;
 
-    for a in args {
-        if a.starts_with('-') && a.len() > 1 {
-            eprintln!("vagconv: unknown option: {a}");
-            return usage();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if literal {
+            positional.push(PathBuf::from(arg));
+            i += 1;
+            continue;
         }
-
-        if input.is_none() {
-            input = Some(PathBuf::from(a));
-        } else if output.is_none() {
-            output = Some(PathBuf::from(a));
-        } else {
-            return fail("too many arguments".into());
+        match arg {
+            "--" => literal = true,
+            "--out-dir" => {
+                if out_dir.is_some() {
+                    return fail("decode: --out-dir given twice".into());
+                }
+                i += 1;
+                match args.get(i) {
+                    Some(dir) if !dir.is_empty() && !dir.starts_with('-') => {
+                        out_dir = Some(PathBuf::from(dir));
+                    }
+                    _ => return fail("decode: --out-dir needs a value".into()),
+                }
+            }
+            "--force" | "-f" => force = true,
+            "--skip-existing" => skip_existing = true,
+            a if a.starts_with('-') && a.len() > 1 => {
+                eprintln!("vagconv: unknown option: {a}");
+                return usage();
+            }
+            a => positional.push(PathBuf::from(a)),
         }
+        i += 1;
     }
 
-    let input = match input {
-        Some(p) => p,
-        None => return fail("decode needs input.vag and output.wav".into()),
-    };
-    let output = match output {
-        Some(p) => p,
-        None => return fail("decode needs input.vag and output.wav".into()),
-    };
+    if let Some(out_dir) = out_dir {
+        if force && skip_existing {
+            return fail("--force and --skip-existing cannot be combined".into());
+        }
+        if positional.is_empty() {
+            return fail("decode --out-dir needs at least one input file".into());
+        }
+        let mode = if force {
+            batch::ExistingMode::Force
+        } else if skip_existing {
+            batch::ExistingMode::Skip
+        } else {
+            batch::ExistingMode::Refuse
+        };
+        return batch::decode_batch(&positional, &out_dir, mode);
+    }
+
+    if force {
+        return fail("--force is only valid with --out-dir".into());
+    }
+    if skip_existing {
+        return fail("--skip-existing is only valid with --out-dir".into());
+    }
+    if positional.len() > 2 {
+        return fail("too many arguments".into());
+    }
+    if positional.len() < 2 {
+        return fail("decode needs input.vag and output.wav".into());
+    }
+    let output = positional.pop().unwrap();
+    let input = positional.pop().unwrap();
 
     let vag_data = match std::fs::read(&input) {
         Ok(d) => d,
