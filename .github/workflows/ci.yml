@@ -797,6 +797,11 @@ jobs:
               libelf-dev cmake ninja-build python3 \
               libgmp-dev libssl-dev zlib1g-dev
 
+      # A changed header builds the SPU program of ps3_add_spu_image again
+      # (Ninja and Makefiles; the host compiler stands in for spu-elf-gcc).
+      - name: Test that a changed header builds an SPU program again
+        run: bash tests/sdk/spu-image-header-rebuild-test.sh
+
       - name: Build sprx-linker
         run: make -C tools/sprx-linker
 
@@ -841,6 +846,9 @@ jobs:
       - name: Test rsx-cg-compiler --stats leaves its output unchanged
         run: |
           python3 tests/host/rsx-cg-stats-test.py --rsxcg tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test shader includes with Ninja and Make
+        run: python3 tests/host/rsx-cg-depfile-test.py --rsxcg tools/rsx-cg-compiler/build/rsx-cg-compiler
 
       # A second rsx-cg-compiler on a DIFFERENT compiler and standard library
       # (clang + libc++).  Output that depends on unordered_* iteration order,

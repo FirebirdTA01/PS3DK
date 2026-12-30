@@ -186,6 +186,7 @@ set(SRC_CONTAINER
 set(SRC_MAIN
     ${SRC_DIR}/extensions.cpp
     ${SRC_DIR}/main.cpp
+    ${SRC_DIR}/native_path.cpp
 )
 
 # --psgl-ffp-library: the fixed-function state mask -> Cg generator is

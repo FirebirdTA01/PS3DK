@@ -1166,6 +1166,10 @@ endfunction()
 # cellOvisInitializeOverlayTable and drops the overlay segments from the
 # image with cellOvisFixSpuSegments (link -lovis on the PPU too).
 #
+# A change in a header that a source includes (C, C++, .S) builds the program
+# again.  With Makefiles and a CMake before 4.0, the objects that included a
+# header that is now deleted build every time until cmake runs again.
+#
 # SOURCES paths are resolved against CMAKE_CURRENT_SOURCE_DIR.  LIBS
 # are -l-style names that exist in $PS3DEV/spu/powerpc-..-lib or
 # $PS3DK/spu/lib (e.g. simdmath, sputhread).  The SPU link command
@@ -1214,6 +1218,13 @@ if(NOT _PS3_SPU_TOOLS_PROBED)
     # Optional — only samples that embed SPU code need the SPU compiler.
 endif()
 
+# A function keeps the policies of the place where it is defined.  CMP0116 NEW:
+# CMake adapts the depfiles below to Ninja, also in a subdirectory and in a
+# project whose minimum version does not know the policy.
+cmake_policy(PUSH)
+if(POLICY CMP0116)
+    cmake_policy(SET CMP0116 NEW)
+endif()
 function(ps3_add_spu_image target)
     cmake_parse_arguments(_PSI
         "NOSTARTFILES;FREESTANDING;JOBBIN;JOBBIN_WRAP;PPU_OBJECT"  # boolean flags
@@ -1290,6 +1301,18 @@ function(ps3_add_spu_image target)
     endif()
     list(APPEND _spu_cflags "-I${PS3DK}/spu/include" ${_PSI_CFLAGS})
 
+    # Under a short 8.3 path NMake knows the objects by another name than the
+    # header lists do, and an old SPU program would stay without a message.
+    get_property(_short_path_said GLOBAL PROPERTY _PS3_SPU_SHORT_PATH_SAID)
+    if(CMAKE_GENERATOR STREQUAL "NMake Makefiles" AND NOT _short_path_said
+            AND CMAKE_CURRENT_BINARY_DIR MATCHES "~[0-9]+(\\.[^/]*)?(/|$)")
+        set_property(GLOBAL PROPERTY _PS3_SPU_SHORT_PATH_SAID TRUE)
+        message(WARNING "ps3_add_spu_image: the build folder has a short Windows name: "
+            "${CMAKE_CURRENT_BINARY_DIR}\n"
+            "With NMake, SPU programs may not be built again when a header changes. "
+            "Give the folder by its long path, or use Ninja.")
+    endif()
+
     # Compile each source -> .o via add_custom_command
     set(_spu_objs)
     foreach(src ${_PSI_SOURCES})
@@ -1305,10 +1328,20 @@ function(ps3_add_spu_image target)
             set(_spu_src_extra ${_spu_cxx_only_flags})
         endif()
         set(_out "${_spu_dir}/${_in_name}.o")
+        # The compiler lists the headers it read, and a change in one of them
+        # builds the object again.  A .s, .i or .ii is not preprocessed: no list
+        # is written, and naming one would build the object every time.
+        set(_spu_dep_flags)
+        set(_spu_depfile)
+        if(NOT _in_ext MATCHES "^\\.(s|i|ii)$")
+            set(_spu_dep_flags -MD -MF "${_out}.d" -MQ "${_out}")
+            set(_spu_depfile DEPFILE "${_out}.d")
+        endif()
         add_custom_command(
             OUTPUT "${_out}"
-            COMMAND "${PS3_SPU_GCC}" ${_spu_cflags} ${_spu_src_extra} -c "${_in}" -o "${_out}"
+            COMMAND "${PS3_SPU_GCC}" ${_spu_cflags} ${_spu_src_extra} ${_spu_dep_flags} -c "${_in}" -o "${_out}"
             DEPENDS "${_in}"
+            ${_spu_depfile}
             COMMENT "ps3-spu: ${_PSI_NAME}/${_in_name}"
             VERBATIM)
         list(APPEND _spu_objs "${_out}")
@@ -1622,6 +1655,7 @@ function(ps3_add_spu_image target)
         ps3_bin2s(${target} "${_spu_elf}")
     endif()
 endfunction()
+cmake_policy(POP)
 
 # -----------------------------------------------------------------------------
 # Cg shader compilation: .vcg / .fcg → .vpo / .fpo → bin2s-embedded
@@ -1743,6 +1777,10 @@ endif()
 # FLAGS: compiler options for this shader alone, after PS3_RSXCGC_FLAGS.
 # NAME: stem of the output and its symbols instead of the file's, so that one
 # source can be in a program more than once, built with different options.
+cmake_policy(PUSH)
+if(POLICY CMP0116)
+    cmake_policy(SET CMP0116 NEW) # Interpret depfiles in the shader's build directory.
+endif()
 function(ps3_add_cg_shader_rsxcgc target file)
     cmake_parse_arguments(PARSE_ARGV 2 _PSR "" "NAME" "FLAGS")
     if(_PSR_UNPARSED_ARGUMENTS)
@@ -1792,16 +1830,53 @@ function(ps3_add_cg_shader_rsxcgc target file)
         set(PS3_RSXCGC_FLAGS "")
     endif()
 
+    # The installed compiler may predate --depfile. Probe each executable
+    # once per configure so an SDK upgrade takes effect on reconfiguration.
+    string(SHA256 _key "${PS3_TOOL_rsxcgc}")
+    get_property(_probed GLOBAL PROPERTY "_ps3_cg_depfile_${_key}" SET)
+    if(NOT _probed)
+        execute_process(COMMAND "${PS3_TOOL_rsxcgc}" --help
+                        OUTPUT_VARIABLE _help ERROR_VARIABLE _help
+                        RESULT_VARIABLE _rc TIMEOUT 10)
+        set(_supported FALSE)
+        if(_rc STREQUAL "0" AND _help MATCHES "[ \t]--depfile[ \t]")
+            set(_supported TRUE)
+        endif()
+        set_property(GLOBAL PROPERTY "_ps3_cg_depfile_${_key}" "${_supported}")
+    endif()
+    get_property(_supported GLOBAL PROPERTY "_ps3_cg_depfile_${_key}")
+    set(_dep_flags "")
+    set(_dep_rule "")
+    if(_supported)
+        set(_dep_flags --depfile "${_compiled}.d")
+        set(_dep_rule DEPFILE "${_compiled}.d")
+    else()
+        # Only a hint for users of old SDKs. Resolution belongs to the compiler.
+        get_property(_warned GLOBAL PROPERTY _ps3_cg_include_warning)
+        if(NOT _warned)
+            file(STRINGS "${_input}" _includes LIMIT_COUNT 1
+                 REGEX "^[ \t]*#[ \t]*include([ \t<\"]|$)")
+            if(_includes)
+                message(WARNING "The shader compiler ${PS3_TOOL_rsxcgc} lacks --depfile.\n"
+                                "Changed includes will not trigger a rebuild of ${file}.\n"
+                                "Install a newer SDK and configure again.")
+                set_property(GLOBAL PROPERTY _ps3_cg_include_warning TRUE)
+            endif()
+        endif()
+    endif()
+
     add_custom_command(
         OUTPUT  "${_compiled}"
         COMMAND "${PS3_TOOL_rsxcgc}" ${PS3_RSXCGC_FLAGS} ${_PSR_FLAGS} "-p" "${_profile_arg}"
-                                      "--emit-container" "${_compiled}" "${_input}"
+                                      ${_dep_flags} "--emit-container" "${_compiled}" "${_input}"
         DEPENDS "${_input}"
+        ${_dep_rule}
         COMMENT "ps3-rsxcgc: ${_stem}${_ext} → ${_stem}.${_out_ext}"
         VERBATIM)
 
     ps3_bin2s(${target} "${_compiled}")
 endfunction()
+cmake_policy(POP)
 
 
 # ps3_add_pkg(<target> CONTENTID str

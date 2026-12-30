@@ -244,6 +244,21 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`ps3_add_spu_image` notices a changed header.** A change in a header that an SPU source includes,
+  directly or not, builds the object and the image again; before, the old SPU program stayed in the
+  SELF until its source changed or the build folder was new. Holds for C, C++ and `.S` sources, with
+  Ninja and Makefiles.
+
+- **Windows shader include paths.** The MinGW build of `rsx-cg-compiler`
+  now finds headers under names such as `Müller` when the Windows code page
+  supports the name. Previously the compiler could fail during path conversion.
+- **Shader includes now trigger a rebuild.** `ps3_add_cg_shader_rsxcgc` uses
+  `rsx-cg-compiler --depfile` to track direct and nested includes. Older
+  compilers still build. See [Tracking includes](docs/tools/rsx-cg-compiler.md#tracking-includes)
+  for the manual dependencies needed with those versions and with cgcomp.
+  On Unix the new option refuses file names ending in a backslash or containing
+  a backslash immediately before `#` because Make and Ninja read them differently.
+
 - **`pamftool mux --force` and `extract --force` no longer write over their own input.**  With the
   template or a stream as the output of `mux`, or an input in the output folder that has the name of a
   stream, the source was lost without a message.  All commands now refuse an output that is one of

@@ -15,6 +15,7 @@
 #include <iterator>
 #include <set>
 #include <iostream>
+#include "../../native_path.h"
 
 Preprocessor::Preprocessor()
 	: currentProcessingFile(""), noLineMarkers(false), keepComments(false)
@@ -2148,8 +2149,8 @@ std::string Preprocessor::findIncludeFile(const std::string& filename, bool isSy
 	if (!isSystem)
 	{
 		// First search relative to the current file
-		std::filesystem::path currentPath(currentFile);
-		searchPaths.push_back(currentPath.parent_path().string());
+		const auto currentPath = rsx_cg::nativePath(currentFile);
+		searchPaths.push_back(rsx_cg::nativeName(currentPath.parent_path()));
 	}
 
 	// Add include paths
@@ -2161,10 +2162,10 @@ std::string Preprocessor::findIncludeFile(const std::string& filename, bool isSy
 	// Search for the file
 	for (const auto& path : searchPaths)
 	{
-		std::filesystem::path fullPath = std::filesystem::path(path) / filename;
+		const auto fullPath = rsx_cg::nativePath(path) / rsx_cg::nativePath(filename);
 		if (std::filesystem::exists(fullPath))
 		{
-			return fullPath.string();
+			return rsx_cg::nativeName(fullPath);
 		}
 	}
 
