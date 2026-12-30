@@ -258,9 +258,11 @@ same_as_control() {  # <label> <tag> <stem> <control tag> <control stem> <subst>
     printf '  %-40s == control (exit 1, no artifact)\n' "$label"
 }
 EMPTY_MAIN_BODY="entry point 'main' not found"
-EMPTY_INC_BODY='Failed to read include file'
 same_as_control "on: BOM-only main"    only_on  bom_only_f.cg         empty_ctl  empty_control_f.cg         's/bom_only_f/empty_control_f/g' "$EMPTY_MAIN_BODY"
-same_as_control "on: BOM-only include" ionly_on bom_only_include_f.cg iempty_ctl empty_include_control_f.cg 's/bom_only_include_f/empty_include_control_f/g; s/inc_bom_only\.h/inc_empty.h/g' "$EMPTY_INC_BODY"
+# An empty header contributes no tokens, so both shaders still have a main.
+accept iempty_ctl off empty_include_control_f.cg
+accept ionly_on on bom_only_include_f.cg
+same_bytes ionly_on iempty_ctl "BOM-only include differs from a zero-byte header"
 
 # Profile independence.  The Vita compiler accepts a BOM where the PS3 one
 # refuses, and this compiler accepts the psp2 profile names as aliases; the
