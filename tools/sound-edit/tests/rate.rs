@@ -234,3 +234,57 @@ fn bad_numbers_are_no_panic() {
     assert_eq!(e.put_rated(new, 28, false), Err(EditError::TooLong));
     assert_eq!((e.undo_name(), e.state().rate, e.state().len()), (None, 22_050, 100));
 }
+
+#[test]
+fn editor_rate_keeps_the_original_edges() {
+    let mut e = editor(vec![vec![18003, -7000, 1300, 0, -2, 82, 31000, -30000, 735]], 44100, None);
+    e.change_rate(48000, 1, true).unwrap().unwrap();
+    assert_eq!(e.state().channels[0], [14709, -3126, -2587, 1640, 1995, -7762, 25489, 5634, -29049, 7133]);
+}
+
+#[test]
+fn periodic_filter_rejects_aliases_and_images() {
+    for (old, new, cycles, pass) in [(267, 280, 100, true), (293, 280, 123, true), (293, 280, 145, false)] {
+        let x = whole(&sine(cycles as f64, old as u32, old));
+        let y = sound_edit::resample_loop(&x, 1, 0..old, 0..new).unwrap();
+        let reference = sine(cycles as f64, new as u32, new);
+        let residual = y.iter().zip(reference).map(|(&got, want)| {
+            (f64::from(got) - if pass { want } else { 0.0 }).powi(2)
+        }).sum::<f64>() / new as f64;
+        let db = 10.0 * (residual / 2e8).log10();
+        println!("{old} -> {new}, {cycles} cycles: {db:.2} dB");
+        assert!(db <= -80.0);
+    }
+}
+
+#[test]
+fn loop_reads_across_both_seams_but_never_the_tail() {
+    let x = whole(&sine(23.0, 281, 281));
+    let mut pcm = vec![1234; 101];
+    pcm.extend(&x);
+    pcm.extend([32767; 200]);
+    let y = sound_edit::resample_loop(&pcm, 1, 101..382, 112..392).unwrap();
+    let only = sound_edit::resample_loop(&x, 1, 0..281, 0..280).unwrap();
+    assert_eq!(&y[112..], only);
+    assert_eq!(&y[..11], &[0; 11]);
+    pcm.truncate(382);
+    assert_eq!(y, sound_edit::resample_loop(&pcm, 1, 101..382, 112..392).unwrap());
+    let stereo = x.iter().flat_map(|&s| [s, -s]).collect::<Vec<_>>();
+    let pair = sound_edit::resample_loop(&stereo, 2, 0..281, 0..280).unwrap();
+    assert_eq!(pair, only.iter().flat_map(|&s| [s, -s]).collect::<Vec<_>>());
+}
+
+#[test]
+fn intro_looks_into_a_short_loop_and_wraps_at_its_end() {
+    // The filter extends farther than this loop. A tap from the intro
+    // that would land in the tail must read a second turn of the loop.
+    let mut pcm = vec![0; 12 + 29];
+    pcm[12] = 30000;
+    fn fit(v: &[i16]) -> Vec<i16> {
+        sound_edit::resample_loop(v, 1, 12..41, 28..56).unwrap()
+    }
+    let without_tail = fit(&pcm);
+    assert_ne!(without_tail[27], 0);
+    pcm.extend([30000; 80]);
+    assert_eq!(&fit(&pcm)[..28], &without_tail[..28]);
+}

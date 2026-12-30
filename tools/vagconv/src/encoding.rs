@@ -15,7 +15,7 @@ fn format_ranges(ranges: &[(u64, u64)]) -> String {
     }
 }
 
-fn validate_loop_range(start: u64, end: u64, frames: u64) -> Result<(u64, u64), String> {
+fn validate_loop_range(start: u64, end: u64, frames: u64, exact: bool) -> Result<(u64, u64), String> {
     if frames < 28 {
         return Err(format!(
             "the sound is shorter than 28 samples ({frames} samples); a loop needs at least 28 samples (one block)"
@@ -35,7 +35,7 @@ fn validate_loop_range(start: u64, end: u64, frames: u64) -> Result<(u64, u64), 
             format_ranges(&near)
         ));
     }
-    if start % 28 != 0 || end % 28 != 0 {
+    if !exact && (start % 28 != 0 || end % 28 != 0) {
         let near = nearest_loop_ranges(start, end, frames);
         return Err(format!(
             "loop range {start}:{end} is not a multiple of 28 samples (one block); nearest valid: {}",
@@ -98,6 +98,18 @@ pub fn resolve_sound(
     loop_spec: Option<VagLoop>,
     origin: LoopOrigin,
     rate: Option<u32>,
+    note: impl FnMut(LoopNote),
+) -> Result<Resolved, EncodeErr> {
+    resolve_input(input, sound, loop_spec, origin, rate, false, note)
+}
+
+fn resolve_input(
+    input: &Path,
+    sound: &PcmSound,
+    loop_spec: Option<VagLoop>,
+    origin: LoopOrigin,
+    rate: Option<u32>,
+    exact: bool,
     mut note: impl FnMut(LoopNote),
 ) -> Result<Resolved, EncodeErr> {
     // An empty sound (0 samples) has no sound to encode.
@@ -117,7 +129,7 @@ pub fn resolve_sound(
     };
     let loop_range = match loop_spec {
         Some(VagLoop::Range { start, end }) => Some(
-            validate_loop_range(start, end, frames)
+            validate_loop_range(start, end, frames, exact)
                 .map_err(|why| EncodeErr::Format(format!("{entry}{why}")))?,
         ),
         Some(VagLoop::Whole) => {
@@ -126,7 +138,7 @@ pub fn resolve_sound(
                     "{whole} needs at least 28 samples (one block), file has {frames}"
                 )));
             }
-            if frames % 28 != 0 {
+            if !exact && frames % 28 != 0 {
                 let below = (frames / 28) * 28;
                 return Err(EncodeErr::Format(format!(
                     "{whole}: sound length {frames} is not a multiple of 28 samples (one block); cut it to {below} samples"
@@ -141,7 +153,7 @@ pub fn resolve_sound(
                 Some(StoredLoop::Unsupported(why)) => return Err(problem(why)),
                 Some(StoredLoop::Forward { start, end, limited_repeats }) => (*start, *end, *limited_repeats),
             };
-            let checked = validate_loop_range(start, end, frames).map_err(|why| problem(&why))?;
+            let checked = validate_loop_range(start, end, frames, exact).map_err(|why| problem(&why))?;
             if let Some(n) = repeats {
                 note(LoopNote::Limited(n));
             }
@@ -159,6 +171,11 @@ pub fn resolve_sound(
     let sample_rate = rate.unwrap_or(sound.sample_rate);
     // The effective rate must be valid: not 0, and rate * channels * 2 must
     // fit 32 bits.  This covers the file's own rate and --rate / "rate" alike.
+    check_rate(input, sample_rate, channels)?;
+    Ok(Resolved { sample_rate, loop_range })
+}
+
+fn check_rate(input: &Path, sample_rate: u32, channels: u16) -> Result<(), EncodeErr> {
     let valid_rate = sample_rate != 0
         && (sample_rate as u64)
             .checked_mul(channels as u64)
@@ -171,7 +188,7 @@ pub fn resolve_sound(
             input.display()
         )));
     }
-    Ok(Resolved { sample_rate, loop_range })
+    Ok(())
 }
 
 /// Encode one file per channel, using the settings accepted by the editor and the CLI.
@@ -206,6 +223,12 @@ pub fn encode_sound_with_channel(
     channel: Option<ChannelChoice>,
     note: impl FnMut(LoopNote),
 ) -> Result<Vec<Vec<u8>>, EncodeErr> {
+    check_channel(input, sound, channel)?;
+    let settings = resolve_sound(input, sound, loop_spec, origin, rate, note)?;
+    encode_resolved(&sound.samples, sound.channels, settings, name, channel)
+}
+
+fn check_channel(input: &Path, sound: &PcmSound, channel: Option<ChannelChoice>) -> Result<(), EncodeErr> {
     if channel.is_some() && sound.channels != 2 {
         return Err(EncodeErr::Format(format!(
             "{}: --channel requires a stereo input (file has {} channel)",
@@ -213,7 +236,16 @@ pub fn encode_sound_with_channel(
             sound.channels
         )));
     }
-    let Resolved { sample_rate, loop_range } = resolve_sound(input, sound, loop_spec, origin, rate, note)?;
+    Ok(())
+}
+
+fn encode_resolved(
+    samples: &[i16],
+    channels: u16,
+    Resolved { sample_rate, loop_range }: Resolved,
+    name: Option<&str>,
+    channel: Option<ChannelChoice>,
+) -> Result<Vec<Vec<u8>>, EncodeErr> {
     let name_str = name.unwrap_or_default();
 
     let encoded = match channel {
@@ -222,10 +254,10 @@ pub fn encode_sound_with_channel(
                 ChannelChoice::Left => 0,
                 ChannelChoice::Right => 1,
             };
-            let samples: Vec<i16> = sound.samples.chunks_exact(2).map(|pair| pair[index]).collect();
+            let samples: Vec<i16> = samples.chunks_exact(2).map(|pair| pair[index]).collect();
             encode_vag_channel(&samples, sample_rate, name_str, loop_range).map(|v| vec![v])
         }
-        None => encode_vag(&sound.samples, sound.channels, sample_rate, name_str, loop_range),
+        None => encode_vag(samples, channels, sample_rate, name_str, loop_range),
     };
     match encoded {
         Ok(v) => Ok(v),
@@ -271,4 +303,92 @@ pub fn output_names(output: &str, channels: u16) -> Vec<String> {
     } else {
         vec![output.to_owned()]
     }
+}
+
+/// One fit for the input. Both ranges are in frames per channel with an exclusive end.
+#[derive(Debug)]
+pub struct LoopFit {
+    pub source: (u64, u64),
+    pub target: (u64, u64),
+    pub input_rate: u32,
+    pub rate: u32,
+    pub cents: f64,
+    pub padding: u64,
+    pub omitted: u64,
+}
+
+impl std::fmt::Display for LoopFit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} -> {} Hz, [{}, {}) -> [{}, {}), {} leading silent frames, {} omitted after loop, {:+.4} cents",
+            self.input_rate, self.rate, self.source.0, self.source.1, self.target.0, self.target.1,
+            self.padding, self.omitted, self.cents)?;
+        if self.input_rate <= 48000 && self.rate > 48000 {
+            write!(f, " (players with a 48000 Hz limit cannot use this rate)")?;
+        }
+        Ok(())
+    }
+}
+
+fn fit_loop((start, end): (u64, u64), frames: u64, input_rate: u32) -> Result<LoopFit, EncodeErr> {
+    let length = end - start;
+    if length < 28 {
+        return Err(EncodeErr::Format(format!("a loop needs at least 28 samples, got {length}")));
+    }
+    let below = length / 28 * 28;
+    let above = below + 28;
+    let fitted = if length - below < above - length { below } else { above };
+    if fitted.abs_diff(length) * 20 > length {
+        let rounds = (2..=28).find(|n| n * (length % 28) % 28 == 0).unwrap();
+        return Err(EncodeErr::Format(format!(
+            "fitting {length} frames would change the rate by more than 5% (nearest lengths {below} and {above}). Repeat the loop {rounds} times in the source to fit without resampling"
+        )));
+    }
+    // Keep the sampling grid independent of rounding to whole Hz.
+    let scaled = u128::from(input_rate) * u128::from(fitted);
+    let rate = u32::try_from((scaled + u128::from(length / 2)) / u128::from(length))
+        .map_err(|_| EncodeErr::Format("loop rate exceeds the VAG header".into()))?;
+    let cents = 1200.0 * (f64::from(rate) * length as f64 / scaled as f64).log2();
+    if cents.abs() > 1.0 {
+        return Err(EncodeErr::Format(format!(
+            "rounding the loop rate to {rate} Hz changes pitch by {cents:.3} cents (limit 1 cent)"
+        )));
+    }
+    let intro = (u128::from(start) * u128::from(fitted)).div_ceil(u128::from(length));
+    let first = intro.next_multiple_of(28);
+    let last = first + u128::from(fitted);
+    if (last / 28 + 1) * 16 > u128::from(u32::MAX) || last > usize::MAX as u128 {
+        return Err(EncodeErr::Format("fitted loop is too large for a VAG file".into()));
+    }
+    Ok(LoopFit {
+        source: (start, end), target: (first as u64, last as u64), input_rate, rate, cents,
+        padding: (first - intro) as u64, omitted: frames - end,
+    })
+}
+
+/// Fit an explicit, stored or whole loop without changing the ordinary encoder.
+pub fn encode_exact_loop(
+    input: &Path,
+    sound: &PcmSound,
+    spec: VagLoop,
+    name: Option<&str>,
+    channel: Option<ChannelChoice>,
+    note: impl FnMut(LoopNote),
+) -> Result<(Vec<Vec<u8>>, LoopFit), EncodeErr> {
+    check_channel(input, sound, channel)?;
+    let resolved = resolve_input(input, sound, Some(spec), LoopOrigin::Cli, None, true, note)?;
+    let source = resolved.loop_range.ok_or_else(|| EncodeErr::Format("exact loop needs a loop".into()))?;
+    let channels = usize::from(sound.channels);
+    let fit = fit_loop(source, (sound.samples.len() / channels) as u64, resolved.sample_rate)?;
+    check_rate(input, fit.rate, sound.channels)?;
+    let adjusted;
+    let samples = if fit.target == source {
+        &sound.samples
+    } else {
+        adjusted = sound_edit::resample_loop(&sound.samples, channels, source.0 as usize..source.1 as usize,
+            fit.target.0 as usize..fit.target.1 as usize)
+            .ok_or_else(|| EncodeErr::Format("cannot fit the loop into the output sound".into()))?;
+        &adjusted
+    };
+    let settings = Resolved { sample_rate: fit.rate, loop_range: Some(fit.target) };
+    Ok((encode_resolved(samples, sound.channels, settings, name, channel)?, fit))
 }

@@ -3333,6 +3333,7 @@ dependencies = [
  "project-file",
  "ps3dk-version",
  "same-file",
+ "sound-edit",
  "thiserror 1.0.69",
 ]
 
