@@ -16,6 +16,24 @@ The toolchain itself runs on both Linux and Windows. The Windows-hosted `.exe`
 binaries are cross-built from Linux with `--host=x86_64-w64-mingw32` and a
 MinGW-w64 toolchain, and every release ships them in the Windows SDK zip.
 
+## Running the Linux packages of a release
+
+The Linux host tools and the `ps3dev-ppu` / `ps3dev-spu` tarballs need Ubuntu
+24.04 or a system at least as new (glibc 2.39, libstdc++ of GCC 14). GDB and
+some host tools also need libraries that a small installation may lack:
+
+```bash
+sudo apt install -y libasound2t64 libelf1t64 libexpat1 libgmp10 liblzma5 \
+    libmpfr6 libncursesw6 libreadline8t64 libssl3t64 libstdc++6 libtinfo6 \
+    libxxhash0 libzstd1 zlib1g
+```
+
+The tools with a window (`sfo-gui`, `pamf-gui`, `vag-gui`, `xmb-media`,
+`ps3dk-prof-viewer`) load the libraries of the desktop as well; a system
+without one needs `libegl1 libgl1 libx11-6 libx11-xcb1 libxcursor1 libxi6
+libxkbcommon0 libxkbcommon-x11-0` and, for Wayland, `libwayland-client0
+libwayland-egl1`.
+
 ## Host dependencies
 
 Debian / Ubuntu (`apt`):

@@ -107,7 +107,10 @@ jobs:
   build-host-tools-linux:
     name: Build host tools (linux x86_64)
     needs: verify-version
-    runs-on: ubuntu-26.04
+    # 24.04, not the newest: a program needs at least the glibc and the libraries
+    # of the system that built it, and docs/building.md names 24.04.  The jobs
+    # that make Windows programs stay on 26.04 (their mingw-w64 compiler).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
@@ -148,7 +151,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             tools/target
-          key: cargo-release-${{ runner.os }}-${{ hashFiles('tools/Cargo.lock') }}
+          # tools/target holds finished programs: never take those of another system
+          key: cargo-release-ubuntu-24.04-${{ hashFiles('tools/Cargo.lock') }}
 
       - name: Build Rust workspace (release)
         working-directory: tools
@@ -322,6 +326,16 @@ jobs:
             --prefix "$RUNNER_TEMP" \
             --prefix "$HOME/ps3tc" \
             --prefix "$HOME/.cargo"
+
+      # ldd on this runner cannot fail, it is the system that built the programs.
+      - name: Every program of the Linux tools needs only what Ubuntu 24.04 has
+        run: python3 -I scripts/check-linux-host-abi.py "$RUNNER_TEMP/leakscan-linux-extract"
+
+      - name: Start the Linux tools on a clean Ubuntu 24.04
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/leakscan-linux-extract:/package:ro" \
+              -v "$PWD/scripts:/scripts:ro" ubuntu:24.04 \
+              bash /scripts/linux-clean-start.sh --install /package
 
       - uses: actions/upload-artifact@v6
         with:
@@ -547,7 +561,10 @@ jobs:
     name: Build native PPU toolchain (linux)
     if: github.event_name == 'push' || github.event.inputs.run_toolchain_windows == 'true'
     needs: verify-version
-    runs-on: ubuntu-26.04
+    # 24.04, not the newest: a program needs at least the glibc and the libraries
+    # of the system that built it, and docs/building.md names 24.04.  The jobs
+    # that make Windows programs stay on 26.04 (their mingw-w64 compiler).
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v5
@@ -586,10 +603,10 @@ jobs:
           # run_number bakes uniqueness into the save key so each run
           # writes a fresh cache; restore-keys pulls the latest matching
           # prefix at restore time.
-          key: ccache-ppu-${{ hashFiles('scripts/build-ppu-toolchain.sh', 'patches/ppu/**') }}-${{ github.run_number }}
+          key: ccache-ppu-ubuntu-24.04-${{ hashFiles('scripts/build-ppu-toolchain.sh', 'patches/ppu/**') }}-${{ github.run_number }}
           restore-keys: |
-            ccache-ppu-${{ hashFiles('scripts/build-ppu-toolchain.sh', 'patches/ppu/**') }}-
-            ccache-ppu-
+            ccache-ppu-ubuntu-24.04-${{ hashFiles('scripts/build-ppu-toolchain.sh', 'patches/ppu/**') }}-
+            ccache-ppu-ubuntu-24.04-
 
       - name: Configure ccache
         run: |
@@ -647,6 +664,16 @@ jobs:
             --prefix "$RUNNER_TEMP" \
             --prefix "$HOME/ps3tc"
 
+      # ldd on this runner cannot fail, it is the system that built the programs.
+      - name: Every program of the PPU toolchain needs only what Ubuntu 24.04 has
+        run: python3 -I scripts/check-linux-host-abi.py "$RUNNER_TEMP/leakscan-ppu-extract"
+
+      - name: Start the PPU toolchain on a clean Ubuntu 24.04
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/leakscan-ppu-extract:/package:ro" \
+              -v "$PWD/scripts:/scripts:ro" ubuntu:24.04 \
+              bash /scripts/linux-clean-start.sh --install /package
+
       - uses: actions/upload-artifact@v6
         with:
           name: ps3dev-ppu-native
@@ -657,7 +684,10 @@ jobs:
     name: Build native SPU toolchain (linux)
     if: github.event_name == 'push' || github.event.inputs.run_toolchain_windows == 'true'
     needs: verify-version
-    runs-on: ubuntu-26.04
+    # 24.04, not the newest: a program needs at least the glibc and the libraries
+    # of the system that built it, and docs/building.md names 24.04.  The jobs
+    # that make Windows programs stay on 26.04 (their mingw-w64 compiler).
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
@@ -693,10 +723,10 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.ccache
-          key: ccache-spu-${{ hashFiles('scripts/build-spu-toolchain.sh', 'patches/spu/**') }}-${{ github.run_number }}
+          key: ccache-spu-ubuntu-24.04-${{ hashFiles('scripts/build-spu-toolchain.sh', 'patches/spu/**') }}-${{ github.run_number }}
           restore-keys: |
-            ccache-spu-${{ hashFiles('scripts/build-spu-toolchain.sh', 'patches/spu/**') }}-
-            ccache-spu-
+            ccache-spu-ubuntu-24.04-${{ hashFiles('scripts/build-spu-toolchain.sh', 'patches/spu/**') }}-
+            ccache-spu-ubuntu-24.04-
 
       - name: Configure ccache
         run: |
@@ -744,6 +774,16 @@ jobs:
             --prefix "$PS3_BUILD_ROOT" \
             --prefix "$RUNNER_TEMP" \
             --prefix "$HOME/ps3tc"
+
+      # ldd on this runner cannot fail, it is the system that built the programs.
+      - name: Every program of the SPU toolchain needs only what Ubuntu 24.04 has
+        run: python3 -I scripts/check-linux-host-abi.py "$RUNNER_TEMP/leakscan-spu-extract"
+
+      - name: Start the SPU toolchain on a clean Ubuntu 24.04
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/leakscan-spu-extract:/package:ro" \
+              -v "$PWD/scripts:/scripts:ro" ubuntu:24.04 \
+              bash /scripts/linux-clean-start.sh --install /package
 
       - uses: actions/upload-artifact@v6
         with:

@@ -1886,6 +1886,9 @@ jobs:
       # release.yml installs one exact Rust (dtolnay ref = scripts/ci-pin-rust.sh) and checks it per job.
       - name: Test the release Rust pin
         run: bash tests/host/ci-pin-rust-test.sh
+      # Every program of the Linux packages must start on Ubuntu 24.04 (scripts/check-linux-host-abi.py, release.yml).
+      - name: Test the gate for the Linux packages
+        run: bash tests/host/linux-host-abi-test.sh
 
       # Skips without PS3DEV or on GCC 12; gcc-16.x 0074 gives the installed
       # libgcc the lock-free FDE registry in both multilibs.

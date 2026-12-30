@@ -301,6 +301,7 @@ The version stamped into builds is generated from the most recent
 ### Fixed
 
 - **The Linux GDB no longer needs the Python library of the machine that built it.**  The packaged one did not start without `libpython3.14`.
+- **`ps3dk-prof-viewer`, `sfo-gui` and `xmb-media` of the Linux package start on Ubuntu 24.04 again.**  They needed a newer glibc, and so did GDB.  The libraries the Linux packages need are in [docs/building.md](docs/building.md#running-the-linux-packages-of-a-release).
 - **`libmstream`: `cellMSStreamPlay` and `cellMSStreamSetFirstRead` on a stream that is playing** work as on
   the platform.  `Play` had no effect but a fade-in; now it starts the buffer again.  `SetFirstRead` started
   the new buffer at its beginning with a hard cut, which could be heard as a click; now it goes on at the
