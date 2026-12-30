@@ -34,7 +34,10 @@ log="$work/test_02_add.log"
 err="${log%.log}.err"
 (
     ulimit -v "${PS3TC_SHADER_TEST_VMEM_KB:-262144}"
-    timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "$compiler" \
+    # The scheduler runs before the steps that join equal operations and move
+    # writes; with them the ADD reads the register it writes, and counts here
+    # as a writer of its own operand.
+    RSX_FP_JOIN_LANES=0 RSX_FP_JOIN_MOVE=0 timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "$compiler" \
         -p sce_fp_rsx "$src"
 ) >"$log" 2>"$err" || {
     tail -n 30 "$err" >&2

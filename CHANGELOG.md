@@ -141,6 +141,36 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: full and half values share a fragment register.**  A half register lies in two of the four
+  lanes of a full one (H0.xy in R0.x, H0.zw in R0.y, H1.xy in R0.z, H1.zw in R0.w).  The compiler kept all four
+  lanes free for it and now only those it uses: 16 `float3` and 16 `half2` values need 18 registers instead of 22.
+- **`rsx-cg-compiler`: fragment programs that end with a conditional colour need fewer registers.**  When the last
+  colour was written and then written again under a condition (`if (c) r = z; return r;`), the step that saves
+  registers gave up on the whole program.  Of 1021 test programs 31 need fewer registers now, for example 24 instead
+  of 30.  The step also tries again with a value first that found no place.
+
+- **`rsx-cg-compiler`: two small vectors share a register in fragment programs with many registers.**  The last
+  register step moved single numbers into free parts of registers; when a program stays above 17 registers it now
+  moves values of two and three parts as well.  20 of 1021 test programs changed; a program that keeps 36 `float2`
+  values needs 19 registers instead of 37.  Equal texture reads are also merged when that costs a register but is
+  at least 5 percent faster by the measured cost of registers.
+
+- **`rsx-cg-compiler`: fragment programs that read a texture at `uv + d * k` and `uv - d * k` are shorter.**  The
+  product was kept in a register for all adds that read it; now each add takes it as one MAD when the program
+  then needs no more instructions and registers.  54 of 1021 test programs changed, by up to 52 instructions.
+  `RSX_FP_SPLIT_PRODUCTS=0` leaves the step out.
+
+- **`rsx-cg-compiler`: comparison results take half the registers.**  In a fragment program above 17
+  registers, values that are always whole numbers up to 2048, mostly the 0 or 1 of a comparison, now
+  live in half registers, two to a full one, when the program needs fewer registers that way.  35 of
+  1767 test programs change, from 678 registers to 591 together.  All 35 give the same values.  The
+  time on the PS3 is not measured yet.
+- **`rsx-cg-compiler`: more operations that do nothing are removed by default.**  The compiler now also
+  builds a fragment program as with `--simplify-all`, and takes that build when its estimated time is
+  at least 4 percent lower (10 percent when more of its instructions read several registers), it saves
+  more than one instruction and it has more than 8 cycles for each texture read.  20 of 1767 test
+  programs change, from 7627 instructions to 6974 together, most of them upscalers.  All 20 give the
+  same values.  `--simplify-all` still takes that build always.
 - **`rsx-cg-compiler`: what `-O0` and `-O4` do is described as it is.**  The documentation and
   `--help` called `-O4` the level for optimisations that are not safe by default.  It is kept for
   searches that cost compile time and gives the default program today; the documentation says when

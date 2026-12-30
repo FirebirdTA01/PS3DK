@@ -67,7 +67,7 @@ uint32_t swapHalves(uint32_t w) { return (w >> 16) | (w << 16); }
 int failures = 0, programs = 0;
 // The join round alone; true when it gives a program back, that is when it
 // changed something.
-bool changes(Program p, int steps)
+bool changes(Program p, int steps, bool move)
 {
     p.words[p.last] |= NVFX_FP_OP_PROGRAM_END;
     std::vector<uint32_t> disk;
@@ -75,28 +75,47 @@ bool changes(Program p, int steps)
     FpAttributes attrs;
     attrs.registerCount = 4;
     attrs.outputRegisters.push_back({0, false, 0xF});
-    return removeFragmentCopies(disk, attrs, false, steps).has_value();
+    return removeFragmentCopies(disk, attrs, false, steps, move).has_value();
 }
 // `steps`: 1 the copies, 2 the joins, 8 with 32 the division, 16 the blend.
-void expect(const char* name, const Program& p, bool taken, int steps = 2)
+void expect(const char* name, const Program& p, bool taken, int steps = 2, bool move = false)
 {
-    const bool ok = changes(p, steps) == taken;
+    const bool ok = changes(p, steps, move) == taken;
     std::cout << (ok ? "ok   " : "FAIL ") << name << (taken ? ": changed" : ": stays") << (ok ? "" : taken ? " (it stayed)" : " (it was changed)") << '\n';
     failures += !ok;
     ++programs;
 }
-// The two products of the cases; `between` goes between them.
-Program inLoop(bool between, int test)
+// The two products of the cases; `between` goes between them.  `exchanged`:
+// the first has its factors the other way round, so the pair joins only
+// after an exchange of operands.
+Program inLoop(bool between, int test, bool exchanged = false)
 {
     Program p;
     p.add(MOV, 3, X, B, in("w"));                       // 0  R3.x = b.w
     p.add(MOV, 0, X | Y | Z | W, B, in("w"));           // 1  R0 = b.w
     p.loop(between ? 7 : 6);                            // 2
-    p.add(MUL, 2, X, A, in("x"), r(3, "x"));            // 3  R2.x = a.x * R3.x
+    if (exchanged) p.add(MUL, 2, X, A, r(3, "x"), in("x"));          // 3  R2.x = R3.x * a.x
+    else p.add(MUL, 2, X, A, in("x"), r(3, "x"));       // 3  R2.x = a.x * R3.x
     if (between) p.add(MOV, 3, X, B, in("x"), r(0, "xyzw"), test);   // 4  R3.x = b.x, under the test or always
     p.add(MUL, 2, Y, A, in("y"), r(3, "x"));            //    R2.y = a.y * R3.x
     p.add(ADD, 0, X | Y | Z | W, 0, r(0, "xyzw"), r(2, "xyxy"));     //    R0 += R2.xyxy, the last of the loop
     p.add(ADD, 0, X | Y | Z | W, 0, r(0, "xyzw"), r(0, "xyzw"));     //    behind the loop
+    return p;
+}
+// Two products into the same lane R2.x, each with a reader of its own: the
+// pair joins only when the later one moves to a free lane.
+Program sameLane(bool between)
+{
+    Program p;
+    p.add(MOV, 3, X, B, in("w"));                       // 0  R3.x = b.w
+    p.add(MOV, 0, X | Y | Z | W, B, in("w"));           // 1  R0 = b.w
+    p.loop(between ? 8 : 7);                            // 2
+    p.add(MUL, 2, X, A, in("x"), r(3, "x"));            // 3  R2.x = a.x * R3.x
+    p.add(ADD, 0, X, 0, r(0, "x"), r(2, "x"));          // 4  R0.x += R2.x
+    if (between) p.add(MOV, 3, X, B, in("x"), r(0, "xyzw"), NVFX_FP_OP_COND_NE);   // 5  R3.x = b.x under a test
+    p.add(MUL, 2, X, A, in("y"), r(3, "x"));            //    R2.x = a.y * R3.x
+    p.add(ADD, 0, Y, 0, r(0, "y"), r(2, "x"));          //    R0.y += R2.x, the last of the loop
+    p.add(ADD, 0, X | Y | Z | W, 0, r(0, "xyzw"), r(0, "xyzw"));   //    behind the loop
     return p;
 }
 // One instruction `first`, R3.x written under a test behind it when `between`,
@@ -151,6 +170,24 @@ int main()
         p.add(ADD, 0, X | Y | Z | W, 0, r(0, "x"), r(2, "xyxy"));   // 7
         expect("3 the second stands behind the end of the loop", p, false);
     }
+    // 8 and 9: the same two faults behind an exchange of operands and behind
+    // a move to a free lane.
+    expect("8 exchange: two products with the factors the other way round", inLoop(false, 0, true), true);
+    expect("8b exchange: a write under a test to their source between them", inLoop(true, NVFX_FP_OP_COND_NE, true), false);
+    {
+        Program p;
+        p.add(MOV, 0, X, B, in("x"));
+        p.add(MOV, 3, X, B, in("y"));
+        p.add(MOV, 2, Y, B, in("z"));
+        p.loop(6);
+        p.add(ADD, 0, X, 0, r(0, "x"), r(2, "y"));
+        p.add(MUL, 2, X, A, r(3, "x"), in("x"));         // the last of the loop, factors the other way round
+        p.add(MUL, 2, Y, A, in("y"), r(3, "x"));         // behind the loop
+        p.add(ADD, 0, X | Y | Z | W, 0, r(0, "x"), r(2, "xyxy"));
+        expect("8c exchange: the second stands behind the end of the loop", p, false);
+    }
+    expect("9 move: two products into one lane, each with its reader", sameLane(false), true, 2, true);
+    expect("9b move: a write under a test to their source between them", sameLane(true), false, 2, true);
     // 4 to 7: the other places that ask whether a cell holds the same value at
     // two instructions.  The reader would read the cell behind the write.
     expect("4 forward: a copy and its reader", around('f', false), true, 1);

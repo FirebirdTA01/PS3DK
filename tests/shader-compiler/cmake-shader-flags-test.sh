@@ -9,9 +9,12 @@ compiler=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 native() { if command -v cygpath > /dev/null; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 
+# The texture reads keep the default from taking the --simplify-all build by
+# itself: it does so only with more than 8 cycles for each read.
 {
     echo 'float4 f(float4 c, uniform float s, uniform float a) { return (c * s + a) * c.yzwx; }'
-    echo 'float4 main(float4 c : COLOR) : COLOR {'
+    echo 'float4 main(float4 c : COLOR, float2 t : TEXCOORD0, uniform sampler2D s) : COLOR {'
+    for i in 1 2 3 4; do echo "    c += tex2D(s, t * $i.5);"; done
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do echo '    c = f(c, 1.0, 0.0);'; done
     echo '    return c; }'
 } > "$work/many.fcg"

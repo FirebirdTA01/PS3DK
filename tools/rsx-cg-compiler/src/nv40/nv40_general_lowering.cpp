@@ -21,6 +21,7 @@
 // Before the nv40 headers: nvfx_shader.h defines a function-like
 // `abs` macro that poisons <cmath> if the standard header is included
 // after it (std::isfinite is used by the CF-1a finite-arm check).
+#include <chrono>
 #include <cmath>
 
 #include "nv40_fp_assembler.h"
@@ -43,6 +44,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -191,7 +193,14 @@ enum class VOp
     // barriers: nothing moves into, out of or across a region boundary.
     LoopBegin,
     Brk,
-    LoopEnd
+    LoopEnd,
+    // A real IF (shader-compiler-branches.md), made by formFragmentIfBlocks
+    // and by nothing else.  IfBegin is Brk's shape: it loads the condition
+    // register from srcs[0] and tests it.  Without an IfElse the test skips to
+    // the IfEnd.
+    IfBegin,
+    IfElse,
+    IfEnd
 };
 
 enum class VSrcKind
@@ -204,6 +213,14 @@ enum class VSrcKind
 };
 
 static const char* vOpName(VOp op);
+
+// The borders of a hardware region.  No pass moves, joins or forwards an
+// instruction across one; ask here, so that a new kind reaches every pass.
+static bool isRegionBoundary(VOp op)
+{
+    return op == VOp::LoopBegin || op == VOp::Brk || op == VOp::LoopEnd ||
+           op == VOp::IfBegin || op == VOp::IfElse || op == VOp::IfEnd;
+}
 
 struct VSrc
 {
@@ -288,6 +305,14 @@ struct VInstr
     // (shareFragmentSelectConditions) - so the select has no condition
     // operand and emits no condition-code MOV.
     bool selCcPreset = false;
+    // For formFragmentIfBlocks only.  joinCond: a SelPred that came from a
+    // select of the IR, the value of its condition; branch: the branch of the
+    // source that it joins, if any.  arms: a texture read or a derivative, its
+    // place in branchArms_.  Only an index: several passes move an instruction
+    // onto itself, which empties a vector.
+    IRValueID joinCond = InvalidIRValue;
+    int branch = 0;
+    int arms = -1;
 };
 
 // Lane-packing slice 1 (infrastructure): a value's physical home in one R slot.
@@ -744,8 +769,24 @@ public:
 
     // -O4: pack scalar temporaries four to a register in every fragment
     // program, not only in one that is over the register budget.
+    void setSplitProducts(bool on, bool shareInputs) { splitProducts_ = on; shareInputCopies_ = shareInputs; }
+    bool productSplit() const { return productSplit_; }
     void setPackScalarsAlways(bool always) { packScalarsAlways_ = always; }
+    // joinFragmentLaneOperations: whether it changes the program (otherwise it
+    // only looks for a first pair), how far apart a pair may be, and how many
+    // pairs it found.
+    void setJoinLanes(bool join, size_t distance) { joinLanes_ = join; joinLaneDistance_ = distance; }
+    int joinedLanePairs() const { return joinedLanePairs_; }
+    void setJoinLaneReasons(std::map<std::string, int>* reasons) { joinReasons_ = reasons; }
     void setKeepLoweredOrder(bool keep) { keepLoweredOrder_ = keep; }
+    // Real IF blocks: CompileOptions::ifBlocks, and whether a texture read
+    // can end the pixel although nothing reads its result.
+    void setIfBlocks(int mode, bool readsHaveEffect)
+    {
+        ifBlocks_ = mode;
+        readsHaveEffect_ = readsHaveEffect;
+    }
+    int ifBlocksFormed() const { return ifBlocksFormed_; }
     // Order the fragment program so that few values are live at once
     // (orderForFewLive) instead of by latency.
     void setOrderForFewLive(bool few, bool keepReads)
@@ -786,6 +827,7 @@ public:
                 lowerInstruction(*instPtr);
                 lowered_.insert(instPtr.get());
                 markHalfComputation(*instPtr, beforeLower);
+                if (ifBlocks_ != 0) noteBranches(*instPtr, beforeLower);
             }
         }
         if (mergedReturnSelect_)
@@ -800,14 +842,17 @@ public:
         writeFragmentLaneCopiesDirectly();
         dropDeadTempWrites();
         fuseVertexMulAdd();
+        if (shareInputCopies_ && productSplit_) shareMadInputs();
         packVertexLaneCopies();
         legalizeInputOperands();
+        formFragmentIfBlocks();
         renumberSourceIndices();
         applyOrderingPass();
         foldVertexHomogeneousDots();
         writeVertexOutputsDirectly();
         shareFragmentSelectConditions();
         fuseFragmentSelectConditions();
+        joinedLanePairs_ = joinFragmentLaneOperations(joinLanes_, joinLaneDistance_);
         packFragmentScalarsWhenOverBudget();
         preferPinnedSlotForCopiedTemps();
         allocatePhysicalTemps();
@@ -821,10 +866,18 @@ private:
     // COLOR0 is declared half, so every writer of it belongs in H0 rather
     // than R0.  Set in the constructor; read by lowerStoreOutput.
     bool halfColourBank_ = false;
+    int ifBlocks_ = 0;
+    bool readsHaveEffect_ = false;
+    int ifBlocksFormed_ = 0;
+    std::vector<std::vector<std::pair<int, bool>>> branchArms_;   // VInstr::arms: the stamps of the IR
     const IRFunction& entry_;
     const IRModule& module_;
     VirtualProgram program_;
     int nextVReg_ = 0;
+    // Whether an add may take a product that other adds read too, whether MADs
+    // then share the copy of an input, and whether there is such a product
+    // (fuseVertexMulAdd).
+    bool splitProducts_ = false, shareInputCopies_ = false, productSplit_ = false;
     std::unordered_map<IRValueID, unsigned> useCount_;
     std::unordered_map<IRValueID, unsigned> nonTermUseCount_;
     // Every instruction that names a value as an operand (once per operand),
@@ -940,7 +993,7 @@ private:
         }
         for (size_t j = rec.at.front(); j < code.size(); ++j) {
             const VInstr& w = code[j];
-            if (w.op == VOp::LoopBegin || w.op == VOp::LoopEnd || w.op == VOp::Brk)
+            if (isRegionBoundary(w.op))
                 return false;
             if (!w.dst.none && !w.dst.output && !w.dst.address && w.dst.index == rec.vreg &&
                 std::find(rec.at.begin(), rec.at.end(), j) == rec.at.end())
@@ -1772,6 +1825,229 @@ private:
             program_.instrs[ranked[seq].index].sourceIndex = static_cast<int>(seq);
     }
 
+    // What formFragmentIfBlocks needs to know of the IR.
+    void noteBranches(const IRInstruction& inst, size_t from)
+    {
+        for (size_t i = from; i < program_.instrs.size(); ++i) {
+            VInstr& vi = program_.instrs[i];
+            if (readsNeighbours(vi.op) && !inst.arms.empty()) {
+                vi.arms = static_cast<int>(branchArms_.size());
+                branchArms_.push_back(inst.arms);
+            }
+            if (vi.op == VOp::SelPred && inst.op == IROp::Select) {
+                vi.joinCond = inst.operands[0];
+                vi.branch = inst.branch;
+            }
+        }
+    }
+
+    // Every texture read and derivative: an implicit level of detail comes from
+    // the pixels next to this one.
+    static bool readsNeighbours(VOp op)
+    {
+        return op == VOp::Tex || op == VOp::Txp || op == VOp::TexBias || op == VOp::TexLod ||
+               op == VOp::TexGrad || op == VOp::Ddx || op == VOp::Ddy;
+    }
+
+    // Forms real IF blocks from the predicated selects of one condition
+    // (docs/design/shader-compiler-branches.md, section 3).  A calculation
+    // moves into an arm when everything that depends on it is in that arm.
+    void formFragmentIfBlocks()
+    {
+        if (ifBlocks_ == 0 || profile_ != GeneralProfile::Fragment) return;
+        for (const VInstr& vi : program_.instrs)
+            if (isRegionBoundary(vi.op)) return;      // no block around or inside a loop yet
+        // From the end: the join of an outer branch comes after those inside it.
+        for (size_t last = program_.instrs.size(); last-- > 0;)
+            if (isJoin(program_.instrs[last]))
+                if (const size_t added = formIfBlock(last)) {
+                    ++ifBlocksFormed_;
+                    last += added;                    // the arms may hold blocks of their own
+                }
+    }
+
+    static bool isJoin(const VInstr& vi)
+    {
+        return vi.op == VOp::SelPred && vi.joinCond != InvalidIRValue && !vi.selPerLane && !vi.selCcPreset &&
+               vi.predicate == 0 && !vi.ccUpdate && !vi.dst.none && !vi.dst.output && !vi.dst.address;
+    }
+
+    static bool sameSource(const VSrc& a, const VSrc& b)
+    {
+        return a.kind == b.kind && a.index == b.index && a.fp16 == b.fp16 && a.neg == b.neg && a.abs == b.abs &&
+               a.swizzle == b.swizzle && a.literal == b.literal;
+    }
+
+    // Operations of the source: a fused multiply-add is two, a copy is none
+    // (most are loads of an input or a constant that go into their reader).
+    static int branchWork(const VInstr& vi)
+    {
+        if (vi.op == VOp::Mov) return 0;
+        return vi.op == VOp::Mad || vi.op == VOp::SelPred || vi.op == VOp::Ftoi ? 2 : 1;
+    }
+
+    // The block of the selects that can stand where `last` stands.  Returns how
+    // many instructions longer the program is up to the end of the block, or 0
+    // if there is no block.
+    size_t formIfBlock(size_t last)
+    {
+        auto& code = program_.instrs;
+        const VSrc cond = code[last].srcs[0];
+        const auto writesTemp = [](const VInstr& vi) { return !vi.dst.none && !vi.dst.output && !vi.dst.address; };
+        const auto reads = [](const VInstr& vi, int reg) {
+            return std::any_of(vi.srcs.begin(), vi.srcs.end(),
+                               [&](const VSrc& s) { return s.kind == VSrcKind::Temp && s.index == reg; });
+        };
+        // b must stay behind a: read after write, write after read or write.
+        const auto depends = [&](const VInstr& a, const VInstr& b) {
+            if (writesTemp(a) && (reads(b, a.dst.index) || (writesTemp(b) && b.dst.index == a.dst.index))) return true;
+            return writesTemp(b) && reads(a, b.dst.index);
+        };
+
+        size_t begin = last;
+        while (begin > 0 && !isRegionBoundary(code[begin - 1].op)) --begin;
+
+        // 1. The selects of the join.
+        std::vector<size_t> joins{last};
+        for (size_t i = last; i-- > begin;) {
+            const VInstr& vi = code[i];
+            // The condition must be the same value for all of them.
+            if (cond.kind == VSrcKind::Temp && writesTemp(vi) && vi.dst.index == cond.index) break;
+            if (!isJoin(vi) || vi.joinCond != code[last].joinCond || !sameSource(vi.srcs[0], cond)) continue;
+            bool free = true;
+            for (size_t j = i + 1; j <= last && free; ++j) free = !depends(vi, code[j]);
+            if (free) joins.push_back(i);
+        }
+        std::reverse(joins.begin(), joins.end());
+        // Each result is a register that nothing used before.
+        for (size_t i = 0; i < joins.size();) {
+            const int reg = code[joins[i]].dst.index;
+            bool fresh = !(cond.kind == VSrcKind::Temp && cond.index == reg);
+            for (size_t j = 0; j <= last && fresh; ++j)
+                fresh = !(reads(code[j], reg) || (j != joins[i] && writesTemp(code[j]) && code[j].dst.index == reg));
+            if (fresh) ++i;
+            else joins.erase(joins.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        if (joins.empty() || joins.back() != last) return 0;
+
+        // 2. The arms, backwards: all that depends on an instruction comes after it.
+        enum : char { Outside, True, False, Join };
+        std::vector<char> place(code.size(), Outside);
+        std::set<int> branches;
+        for (const size_t j : joins) {
+            place[j] = Join;
+            if (code[j].branch != 0) branches.insert(code[j].branch);
+        }
+        bool killBehind = false;
+        std::array<int, 4> work{}, count{};
+        for (size_t i = last; i-- > begin;) {
+            const VInstr& vi = code[i];
+            if (place[i] == Join) continue;
+            if (vi.op == VOp::Kil) { killBehind = true; continue; }
+            if (!writesTemp(vi) || vi.ccUpdate || vi.predicate != 0 || vi.dst.outputPin || vi.stubCoIssuePartner ||
+                vi.stubFenceBefore || vi.stubFenceBrBefore)
+                continue;
+            char side = Outside;
+            bool ok = true, read = false;
+            for (size_t j = i + 1; j < code.size() && ok; ++j) {
+                if (!depends(vi, code[j])) continue;
+                const bool reader = reads(code[j], vi.dst.index);
+                if (j > last) { ok = !reader; continue; }     // a later write stays behind it
+                char where = place[j];
+                if (where == Join) {
+                    const auto from = [&](int n) {
+                        const VSrc& s = code[j].srcs[n];
+                        return s.kind == VSrcKind::Temp && s.index == vi.dst.index;
+                    };
+                    where = from(0) || from(1) == from(2) ? Outside : from(1) ? True : False;
+                }
+                ok = where != Outside && (side == Outside || side == where);
+                side = where;
+                read = read || reader;
+            }
+            if (!ok || !read) continue;
+            if (readsNeighbours(vi.op) &&
+                (readsHaveEffect_ || killBehind || vi.arms < 0 ||
+                 std::none_of(branchArms_[static_cast<size_t>(vi.arms)].begin(),
+                              branchArms_[static_cast<size_t>(vi.arms)].end(), [&](const std::pair<int, bool>& arm) {
+                     return branches.count(arm.first) != 0 && arm.second == (side == True);
+                 })))
+                continue;
+            place[i] = side;
+            work[side] += branchWork(vi);
+            ++count[side];
+        }
+        if (count[True] + count[False] == 0) return 0;
+
+        // 3. Does it pay?  The limit of the established compiler for now; the cost
+        // of an IF on the PS3 is not measured yet.
+        constexpr int kLeastWork = 40;
+        if (ifBlocks_ < 2 && work[True] + work[False] < kLeastWork) return 0;
+
+        // 4. Write it.  An output is not written inside a block: such a join goes
+        // to a register of its own, which is copied behind the end.
+        std::vector<VInstr> stores;
+        for (const size_t j : joins) {
+            if (!code[j].dst.outputPin) continue;
+            VInstr store;
+            store.dst = code[j].dst;
+            store.srcs[0].kind = VSrcKind::Temp;
+            store.srcs[0].index = nextVReg_++;
+            store.srcs[0].fp16 = code[j].dst.fp16;
+            if (code[j].dst.fp16) program_.vregToFp16[store.srcs[0].index] = true;
+            code[j].dst.index = store.srcs[0].index;
+            code[j].dst.outputPin = false;
+            code[j].dst.preferredPhys = -1;
+            stores.push_back(store);
+        }
+        const bool both = count[True] != 0 && count[False] != 0;
+        const char first = count[True] != 0 ? True : False, second = first == True ? False : True;
+        std::vector<VInstr> out;
+        const auto put = [&](char side) {
+            for (size_t i = begin; i < last; ++i)
+                if (place[i] == side) out.push_back(code[i]);
+        };
+        const auto take = [&](char side) {
+            for (const size_t j : joins) {
+                // Only what the emission of a select uses: it does not round a
+                // half value that lies in a full register, so this does not.
+                VInstr mov;
+                mov.dst = code[j].dst;
+                mov.sat = code[j].sat;
+                mov.srcs[0] = code[j].srcs[side == True ? 1 : 2];
+                out.push_back(mov);
+            }
+        };
+        const auto marker = [&](VOp op) {
+            VInstr m;
+            m.op = op;
+            m.dst.none = true;
+            m.dst.index = -1;
+            m.dst.writemask = op == VOp::IfBegin ? 0x1 : 0;
+            if (op == VOp::IfBegin) {
+                m.srcs[0] = cond;
+                m.killTestEq = first == False;
+            }
+            out.push_back(m);
+        };
+        put(Outside);
+        if (!both) take(second);
+        marker(VOp::IfBegin);
+        put(first);
+        take(first);
+        if (both) {
+            marker(VOp::IfElse);
+            put(second);
+            take(second);
+        }
+        marker(VOp::IfEnd);
+        out.insert(out.end(), stores.begin(), stores.end());
+        const size_t was = last + 1 - begin, now = out.size();
+        code.erase(code.begin() + static_cast<std::ptrdiff_t>(begin), code.begin() + static_cast<std::ptrdiff_t>(last + 1));
+        code.insert(code.begin() + static_cast<std::ptrdiff_t>(begin), out.begin(), out.end());
+        return now - was;
+    }
+
     void applyOrderingPass()
     {
         if ((profile_ != GeneralProfile::Vertex &&
@@ -1934,7 +2210,8 @@ private:
 
         const auto readsConditionRegister = [](const VInstr& vi) {
             return vi.predicate != 0 || vi.op == VOp::Kil ||
-                   vi.op == VOp::Ftoi || vi.op == VOp::SelPred || vi.op == VOp::Brk;
+                   vi.op == VOp::Ftoi || vi.op == VOp::SelPred || vi.op == VOp::Brk ||
+                   vi.op == VOp::IfBegin;
         };
         const auto writesConditionRegister = [](const VInstr& vi) {
             return vi.ccUpdate || vi.op == VOp::Kil ||
@@ -1946,11 +2223,27 @@ private:
             size_t lastBarrier = n;
             for (size_t i = 0; i < n; ++i) {
                 const VOp op = program_.instrs[i].op;
-                const bool barrier = op == VOp::LoopBegin || op == VOp::Brk || op == VOp::LoopEnd;
+                const bool barrier = isRegionBoundary(op);
                 if (lastBarrier != n) link(lastBarrier, i);
                 if (barrier) {
                     for (size_t j = (lastBarrier == n ? 0 : lastBarrier); j < i; ++j) link(j, i);
                     lastBarrier = i;
+                }
+            }
+        }
+        // With IF blocks a texture read or a derivative stays on its side of
+        // each discard (shader-compiler-branches.md, section 4).  Programs
+        // without blocks keep the order they have always had.
+        if (ifBlocksFormed_ != 0) {
+            size_t lastKill = n;
+            for (size_t i = 0; i < n; ++i) {
+                const VOp op = program_.instrs[i].op;
+                if (op == VOp::Kil) {
+                    for (size_t j = lastKill == n ? 0 : lastKill; j < i; ++j)
+                        if (readsNeighbours(program_.instrs[j].op)) link(j, i);
+                    lastKill = i;
+                } else if (lastKill != n && readsNeighbours(op)) {
+                    link(lastKill, i);
                 }
             }
         }
@@ -5166,7 +5459,7 @@ private:
             d.predicate != 0 || d.stubCoIssuePartner || d.op == VOp::SelPred)
             return false;
         for (size_t i = def + 1; i < code.size(); ++i) {
-            if (code[i].op == VOp::Brk || code[i].op == VOp::LoopBegin || code[i].op == VOp::LoopEnd)
+            if (isRegionBoundary(code[i].op))
                 return false;
             for (const VSrc& src : code[i].srcs)
                 if (src.kind == VSrcKind::Temp && src.index == carry) return false;
@@ -11713,7 +12006,7 @@ private:
             return !vi.dst.none && !vi.dst.output && !vi.dst.address && vi.dst.index == reg;
         };
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd;
+            return isRegionBoundary(vi.op);
         };
         bool changed = true;
         while (changed) {
@@ -11832,7 +12125,7 @@ private:
             return !vi.dst.none && !vi.dst.output && !vi.dst.address && vi.dst.index == reg;
         };
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            return isRegionBoundary(vi.op) ||
                    vi.op == VOp::Kil;
         };
         bool changed = true;
@@ -12064,7 +12357,7 @@ private:
                 // (the producer now writes it earlier), and no loop or kill.
                 for (size_t j = pi + 1; j < mi && ok; ++j) {
                     const VInstr& w = code[j];
-                    if (w.op == VOp::LoopBegin || w.op == VOp::Brk || w.op == VOp::LoopEnd ||
+                    if (isRegionBoundary(w.op) ||
                         w.op == VOp::Kil || sameDst(w.dst, m.dst))
                         ok = false;
                     if (!m.dst.output)
@@ -12118,7 +12411,7 @@ private:
     {
         auto& code = program_.instrs;
         for (const VInstr& vi : code)
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd)
+            if (isRegionBoundary(vi.op))
                 return;
         // Fragment programs only: every changed fragment program is judged
         // by value, and no such screen covers vertex programs yet.
@@ -12372,7 +12665,7 @@ private:
             for (size_t k = pi + 1; k < last && ok; ++k) {
                 if (std::find(group.begin(), group.end(), k) != group.end()) continue;
                 const VInstr& w = code[k];
-                if (w.op == VOp::LoopBegin || w.op == VOp::Brk || w.op == VOp::LoopEnd ||
+                if (isRegionBoundary(w.op) ||
                     w.op == VOp::Kil)
                     ok = false;
                 if (tempDst(w.dst) && w.dst.index == m.dst.index &&
@@ -12456,7 +12749,7 @@ private:
         if (!bcast && !componentwiseOp(p.op)) return false;
         for (size_t k = pi + 1; k < mi; ++k) {
             const VInstr& vi = code[k];
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            if (isRegionBoundary(vi.op) ||
                 vi.op == VOp::Kil)
                 return false;
             for (size_t n = 0; n < vi.srcs.size(); ++n) {
@@ -12489,7 +12782,7 @@ private:
             return !d.none && !d.output && !d.address;
         };
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            return isRegionBoundary(vi.op) ||
                    vi.op == VOp::Kil;
         };
         bool changed = true;
@@ -12654,104 +12947,196 @@ private:
         if (profile_ != GeneralProfile::Vertex && !fragment) return;
         auto& code = program_.instrs;
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            return isRegionBoundary(vi.op) ||
                    vi.op == VOp::Kil;
         };
         // Those that tryFuseAddWithMul made.
         if (fragment)
             for (VInstr& vi : code)
                 if (vi.op == VOp::Mad) mergeLiterals(vi);
+        // The add at i, whose operand k is a product that nothing else writes, as
+        // one MAD.  j is where the product is made.
+        const auto fuse = [&](size_t i, int k, size_t& j, VInstr& mad) {
+            const VInstr& add = code[i];
+            const VSrc& p = add.srcs[k];
+            const int mask = add.dst.writemask;
+            bool identity = true;
+            for (int l = 0; l < 4; ++l)
+                if ((mask & (1 << l)) && p.swizzle[l] != l) identity = false;
+            // Fragment: the add may read the product through a swizzle
+            // (`c.y = a - k * b` adds a product computed in lane x
+            // into lane y).  MUL is componentwise, so the MAD reads
+            // the product's operands through the same swizzle.
+            if (!identity && !fragment) return false;
+            j = i;
+            while (j-- > 0)
+                if (!code[j].dst.none && !code[j].dst.output && !code[j].dst.address &&
+                    code[j].dst.index == p.index)
+                    break;
+            if (j >= i) return false;
+            const VInstr& mul = code[j];
+            int productLanes = 0;
+            for (int l = 0; l < 4; ++l)
+                if (mask & (1 << l)) productLanes |= 1 << (p.swizzle[l] & 3);
+            if (mul.op != VOp::Mul || mul.sat || mul.predicate != 0 || mul.ccUpdate ||
+                (mul.dst.writemask & productLanes) != productLanes)
+                return false;
+            if (fragment && (mul.fpScale != 0 ||
+                             mul.fpPrecisionOverride != add.fpPrecisionOverride || add.predicate != 0 ||
+                             add.ccUpdate || mul.dst.fp16 != add.dst.fp16 ||
+                             mul.scalarSourceDemandMask != 0))
+                return false;
+            for (size_t m = j + 1; m < i; ++m) {
+                const VInstr& mid = code[m];
+                if (barrier(mid)) return false;
+                for (const VSrc& s : mul.srcs) {
+                    if (s.kind == VSrcKind::Temp && !mid.dst.none && !mid.dst.output &&
+                        !mid.dst.address && mid.dst.index == s.index)
+                        return false;
+                    if (s.relative && mid.dst.address) return false;
+                }
+            }
+            const VSrc& other = add.srcs[1 - k];
+            std::set<int> inputs;
+            int constants = 0;
+            for (const VSrc* s : {&mul.srcs[0], &mul.srcs[1], &other}) {
+                if (s->kind == VSrcKind::Input) inputs.insert(s->index);
+                if (s->kind == VSrcKind::Uniform || s->kind == VSrcKind::Literal) ++constants;
+            }
+            if (inputs.size() > 1) return false;
+            mad = add;
+            mad.op = VOp::Mad;
+            mad.srcs[0] = mul.srcs[0];
+            mad.srcs[1] = mul.srcs[1];
+            mad.srcs[2] = other;
+            if (!identity) {
+                int firstLane = 0;
+                while (!(mask & (1 << firstLane))) ++firstLane;
+                for (int n = 0; n < 2; ++n) {
+                    const auto from = mul.srcs[n].swizzle;
+                    for (int l = 0; l < 4; ++l) {
+                        const int lane = (mask & (1 << l)) ? l : firstLane;
+                        mad.srcs[n].swizzle[l] = from[p.swizzle[lane] & 3];
+                    }
+                }
+            }
+            if (p.neg) mad.srcs[0].neg = !mad.srcs[0].neg;
+            // Fragment only: two literals share the one block.
+            return constants <= 1 || (fragment && constants == 2 && mergeLiterals(mad));
+        };
         bool changed = true;
         while (changed) {
             changed = false;
             std::unordered_map<int, int> reads, writes;
-            for (const VInstr& vi : code) {
+            std::unordered_map<int, size_t> firstRead;
+            for (size_t i = 0; i < code.size(); ++i) {
+                const VInstr& vi = code[i];
                 for (const VSrc& s : vi.srcs)
-                    if (s.kind == VSrcKind::Temp) ++reads[s.index];
+                    if (s.kind == VSrcKind::Temp) {
+                        ++reads[s.index];
+                        firstRead.emplace(s.index, i);
+                    }
                 if (!vi.dst.none && !vi.dst.output && !vi.dst.address) ++writes[vi.dst.index];
             }
             for (size_t i = 0; i < code.size() && !changed; ++i) {
-                VInstr& add = code[i];
-                if (add.op != VOp::Add) continue;
+                if (code[i].op != VOp::Add) continue;
                 for (int k = 0; k < 2 && !changed; ++k) {
-                    const VSrc& p = add.srcs[k];
-                    if (p.kind != VSrcKind::Temp || p.abs || reads[p.index] != 1 ||
-                        writes[p.index] != 1)
+                    const VSrc p = code[i].srcs[k];
+                    if (p.kind != VSrcKind::Temp || p.abs || writes[p.index] != 1) continue;
+                    size_t j = 0;
+                    VInstr mad;
+                    if (reads[p.index] == 1) {
+                        if (!fuse(i, k, j, mad)) continue;
+                        code[i] = mad;
+                        code.erase(code.begin() + static_cast<std::ptrdiff_t>(j));
+                        changed = true;
                         continue;
-                    const int mask = add.dst.writemask;
-                    bool identity = true;
-                    for (int l = 0; l < 4; ++l)
-                        if ((mask & (1 << l)) && p.swizzle[l] != l) identity = false;
-                    // Fragment: the add may read the product through a swizzle
-                    // (`c.y = a - k * b` adds a product computed in lane x
-                    // into lane y).  MUL is componentwise, so the MAD reads
-                    // the product's operands through the same swizzle.
-                    if (!identity && !fragment) continue;
-                    size_t j = i;
-                    while (j-- > 0)
-                        if (!code[j].dst.none && !code[j].dst.output && !code[j].dst.address &&
-                            code[j].dst.index == p.index)
-                            break;
-                    if (j >= i) continue;
-                    const VInstr& mul = code[j];
-                    int productLanes = 0;
-                    for (int l = 0; l < 4; ++l)
-                        if (mask & (1 << l)) productLanes |= 1 << (p.swizzle[l] & 3);
-                    if (mul.op != VOp::Mul || mul.sat || mul.predicate != 0 || mul.ccUpdate ||
-                        (mul.dst.writemask & productLanes) != productLanes)
+                    }
+                    // All its reads are looked at once, from the first.
+                    if (!fragment || firstRead[p.index] != i || (productSplit_ && !splitProducts_) ||
+                        !fuse(i, k, j, mad))
                         continue;
-                    if (fragment && (mul.fpScale != 0 ||
-                                     mul.fpPrecisionOverride != add.fpPrecisionOverride || add.predicate != 0 ||
-                                     add.ccUpdate || mul.dst.fp16 != add.dst.fp16 ||
-                                     mul.scalarSourceDemandMask != 0))
-                        continue;
-                    bool blocked = false;
-                    for (size_t m = j + 1; m < i && !blocked; ++m) {
-                        const VInstr& mid = code[m];
-                        if (barrier(mid)) blocked = true;
-                        for (const VSrc& s : mul.srcs) {
-                            if (s.kind == VSrcKind::Temp && !mid.dst.none && !mid.dst.output &&
-                                !mid.dst.address && mid.dst.index == s.index)
-                                blocked = true;
-                            if (s.relative && mid.dst.address) blocked = true;
-                        }
+                    // A product of a constant that several adds read: v * c is
+                    // not kept for them if each can compute it itself.
+                    const auto constant = [](const VSrc& s) {
+                        return s.kind == VSrcKind::Uniform || s.kind == VSrcKind::Literal;
+                    };
+                    if (!constant(code[j].srcs[0]) && !constant(code[j].srcs[1])) continue;
+                    // The MAD of a half does not round the product.
+                    if (code[j].dst.fp16 || code[j].fpPrecisionOverride >= 0) continue;
+                    std::vector<std::pair<size_t, VInstr>> fused{{i, mad}};
+                    for (size_t m = i + 1; m < code.size(); ++m) {
+                        size_t from = 0;
+                        const bool first = code[m].srcs[0].kind == VSrcKind::Temp && code[m].srcs[0].index == p.index;
+                        const bool second = code[m].srcs[1].kind == VSrcKind::Temp && code[m].srcs[1].index == p.index;
+                        if (code[m].op == VOp::Add && first != second && !code[m].srcs[first ? 0 : 1].abs &&
+                            fuse(m, first ? 0 : 1, from, mad) && from == j)
+                            fused.emplace_back(m, mad);
                     }
-                    if (blocked) continue;
-                    const VSrc& other = add.srcs[1 - k];
-                    std::set<int> inputs;
-                    int constants = 0;
-                    for (const VSrc* s : {&mul.srcs[0], &mul.srcs[1], &other}) {
-                        if (s->kind == VSrcKind::Input) inputs.insert(s->index);
-                        if (s->kind == VSrcKind::Uniform || s->kind == VSrcKind::Literal) ++constants;
-                    }
-                    if (inputs.size() > 1) continue;
-                    VInstr mad = add;
-                    mad.op = VOp::Mad;
-                    mad.srcs[0] = mul.srcs[0];
-                    mad.srcs[1] = mul.srcs[1];
-                    mad.srcs[2] = other;
-                    if (!identity) {
-                        int firstLane = 0;
-                        while (!(mask & (1 << firstLane))) ++firstLane;
-                        for (int n = 0; n < 2; ++n) {
-                            const auto from = mul.srcs[n].swizzle;
-                            for (int l = 0; l < 4; ++l) {
-                                const int lane = (mask & (1 << l)) ? l : firstLane;
-                                mad.srcs[n].swizzle[l] = from[p.swizzle[lane] & 3];
-                            }
-                        }
-                    }
-                    if (p.neg) mad.srcs[0].neg = !mad.srcs[0].neg;
-                    if (constants > 1) {
-                        // Fragment only: two literals share the one block.
-                        if (!fragment || constants != 2) continue;
-                        if (!mergeLiterals(mad)) continue;
-                    }
-                    add = mad;
+                    if (static_cast<int>(fused.size()) != reads[p.index]) continue;
+                    productSplit_ = true;
+                    if (!splitProducts_) continue;
+                    for (const auto& [at, whole] : fused) code[at] = whole;
                     code.erase(code.begin() + static_cast<std::ptrdiff_t>(j));
                     changed = true;
                 }
             }
+        }
+    }
+
+    // A MAD reads an input through a copy.  One copy for all MADs that read the
+    // input between two loop or kill instructions, in front of the first.
+    void shareMadInputs()
+    {
+        auto& code = program_.instrs;
+        const auto barrier = [](const VInstr& vi) {
+            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd || vi.op == VOp::Kil;
+        };
+        struct Copy { size_t at = 0; int mask = 0, mads = 0, reg = -1; };
+        for (size_t begin = 0; begin < code.size(); ++begin) {
+            size_t end = begin;
+            std::map<int, Copy> copies;
+            const auto each = [&](auto&& what) {
+                for (size_t i = begin; i < end; ++i)
+                    if (effectiveOp(code[i]) == VOp::Mad)
+                        for (size_t k = 0; k < code[i].srcs.size(); ++k) {
+                            const VSrc& s = code[i].srcs[k];
+                            if (s.kind == VSrcKind::Input && !s.relative && !isHalfPrecisionFragmentInput(s))
+                                what(i, k);
+                        }
+            };
+            while (end < code.size() && !barrier(code[end])) ++end;
+            each([&](size_t i, size_t k) {
+                Copy& c = copies[code[i].srcs[k].index];
+                if (c.mads++ == 0) c.at = i;
+                c.mask |= inputLanesRead(code[i], k);
+            });
+            std::multimap<size_t, VInstr> movs;
+            for (auto& [input, c] : copies) {
+                if (c.mads < 2) continue;
+                VInstr mov;
+                mov.op = VOp::Mov;
+                mov.dst.index = c.reg = newVReg();
+                mov.dst.writemask = c.mask;
+                program_.vregToFp16[c.reg] = false;
+                mov.srcs[0].kind = VSrcKind::Input;
+                mov.srcs[0].index = input;
+                mov.srcs[0].swizzle = {0, 1, 2, 3};
+                movs.emplace(c.at, mov);
+            }
+            each([&](size_t i, size_t k) {
+                VSrc& s = code[i].srcs[k];
+                const Copy& c = copies[s.index];
+                if (c.reg < 0) return;
+                VSrc t = tempSrc(c.reg);
+                t.swizzle = s.swizzle;
+                t.neg = s.neg;
+                t.abs = s.abs;
+                s = t;
+            });
+            for (auto it = movs.rbegin(); it != movs.rend(); ++it)
+                code.insert(code.begin() + static_cast<std::ptrdiff_t>(it->first), it->second);
+            begin = end + movs.size();
         }
     }
 
@@ -13108,7 +13493,11 @@ private:
     {
         const bool fragment = profile_ == GeneralProfile::Fragment;
         auto& code = program_.instrs;
-        const auto selfMove = [fragment](const VInstr& vi) {
+        // With IF blocks the copy into an output stays: the write it would hand
+        // the mark of the output to can stand in one arm only.
+        const bool blocks = ifBlocksFormed_ != 0;
+        const auto selfMove = [fragment, blocks](const VInstr& vi) {
+            if (blocks && vi.dst.outputPin) return false;
             if (vi.op != VOp::Mov || vi.dst.none || vi.dst.output || vi.dst.address ||
                 vi.sat || vi.ccUpdate || vi.predicate != 0 || vi.stubCoIssuePartner ||
                 vi.stubFenceBefore || vi.stubFenceBrBefore)
@@ -13173,6 +13562,7 @@ private:
                 for (int l = 0; l < 4; ++l)
                     if (copy->dst.writemask & (1 << l)) read |= 1 << copy->srcs[0].swizzle[l];
             while (at-- > 0) {
+                if (ifBlocksFormed_ != 0 && isRegionBoundary(code[at].op)) return false;
                 const VDst& d = code[at].dst;
                 if (!d.none && !d.address && !d.output && d.fp16 == b.srcs[0].fp16 &&
                     d.phys == b.srcs[0].phys && (d.writemask & read))
@@ -13238,7 +13628,7 @@ private:
         if (profile_ != GeneralProfile::Vertex) return;
         auto& code = program_.instrs;
         for (const VInstr& vi : code)
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::LoopEnd || vi.op == VOp::Brk) return;
+            if (isRegionBoundary(vi.op)) return;
         const auto writesTemp = [](const VInstr& vi, int reg) {
             return !vi.dst.none && !vi.dst.output && !vi.dst.address && vi.dst.index == reg;
         };
@@ -13345,7 +13735,7 @@ private:
         if (profile_ != GeneralProfile::Vertex) return;
         auto& code = program_.instrs;
         for (const VInstr& vi : code)
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::LoopEnd || vi.op == VOp::Brk) return;
+            if (isRegionBoundary(vi.op)) return;
         for (size_t mi = 0; mi < code.size(); ++mi) {
             const VInstr mov = code[mi];
             const VSrc& s = mov.srcs[0];
@@ -13426,10 +13816,184 @@ private:
     // iteration from outside it, or from the iteration before, keeps its lane
     // for the whole loop.
     bool packScalarsAlways_ = false;
+    bool joinLanes_ = false;
+    size_t joinLaneDistance_ = 48;
+    int joinedLanePairs_ = 0;
+    std::map<std::string, int>* joinReasons_ = nullptr;
     bool keepLoweredOrder_ = false;
     bool orderForFewLive_ = false;
     bool keepReads_ = false;
     bool loweredOrderFewerLive_ = false;
+    // FP: two instructions that do the same operation on one lane each
+    // become one instruction on two lanes:
+    //     MUL H1.x, H5.x, H7.x;  ...;  MUL H2.x, H5.w, H7.y
+    // is  MUL H9.xy, H5.xwww, H7.xyyy
+    // with the readers of H1.x and H2.x reading H9.x and H9.y.  The second
+    // instruction moves up to the first, so nothing between them may write
+    // what it reads or read what it writes, and no region border may lie
+    // between them.  Each operand slot has to name one register for both
+    // lanes (the same temporary, input or constant; a joined pair counts,
+    // which lets a chain join from the top), with the same negate and
+    // absolute value.  Operands are swapped only where the order cannot
+    // change a value: never for MIN and MAX (a NaN on one side).  No copy is
+    // ever added.  Runs on the virtual program, before scalar packing and
+    // register allocation, where the lanes are still free.  With apply ==
+    // false it only counts whether a first pair exists.
+    int joinFragmentLaneOperations(bool apply, size_t distance)
+    {
+        if (profile_ != GeneralProfile::Fragment) return 0;
+        return joinLaneOperations(program_.instrs, program_.vregToFp16, nextVReg_, apply, distance, joinReasons_);
+    }
+
+public:
+    // The step itself, on a list of instructions alone, so that it can be
+    // tried on lists made by hand (tests/fp_join_lanes_unit_test.cpp).
+    static int joinLaneOperations(std::vector<VInstr>& code, std::unordered_map<int, bool>& vregToFp16,
+                                  int& nextVReg, bool apply, size_t distance,
+                                  std::map<std::string, int>* joinReasons_)
+    {
+        const auto tempDst = [](const VDst& d) { return !d.none && !d.output && !d.address; };
+        const auto joinable = [](VOp op) {
+            return op == VOp::Mov || op == VOp::Add || op == VOp::Mul || op == VOp::Mad ||
+                   op == VOp::Min || op == VOp::Max || op == VOp::Sge || op == VOp::Slt ||
+                   op == VOp::Sgt || op == VOp::Sle || op == VOp::Seq || op == VOp::Sne;
+        };
+        struct Info { int writes = 0; int mask = 0; bool movable = true; };
+        std::unordered_map<int, Info> info;
+        for (const VInstr& vi : code) {
+            for (size_t n = 0; n < vi.srcs.size(); ++n) {
+                const VSrc& s = vi.srcs[n];
+                if (s.kind != VSrcKind::Temp) continue;
+                Info& r = info[s.index];
+                if (vi.op == VOp::Kil) r.movable = false;
+                const int req = requiredSourceMask(vi, n);
+                for (int l = 0; l < 4; ++l)
+                    if ((req & (1 << l)) && s.swizzle[l] != 0) r.movable = false;
+            }
+            if (!tempDst(vi.dst)) continue;
+            Info& w = info[vi.dst.index];
+            ++w.writes;
+            w.mask |= vi.dst.writemask;
+        }
+        const auto candidate = [&](const VInstr& vi) {
+            if (!joinable(vi.op) || !tempDst(vi.dst) || vi.dst.writemask != 0x1) return false;
+            if (vi.dst.preferredPhys >= 0 || vi.dst.outputPin || vi.ccUpdate || vi.predicate != 0 ||
+                vi.selPerLane || vi.selCcPreset || vi.stubCoIssuePartner || vi.stubFenceBefore ||
+                vi.stubFenceBrBefore || vi.scalarSourceDemandMask != 0 || vi.preservePartialOutputMask ||
+                vi.branch != 0 || vi.arms >= 0)
+                return false;
+            for (const VSrc& s : vi.srcs)
+                if (s.kind != VSrcKind::None && s.relative) return false;
+            const auto it = info.find(vi.dst.index);
+            return it != info.end() && it->second.writes == 1 && it->second.mask == 0x1 && it->second.movable;
+        };
+        const auto oneRegister = [](const VSrc& a, const VSrc& b) {
+            if (a.kind != b.kind || a.neg != b.neg || a.abs != b.abs || a.fp16 != b.fp16) return false;
+            if (a.kind == VSrcKind::None) return true;
+            if (a.kind == VSrcKind::Literal)
+                return a.literal == b.literal && a.literalLanes == b.literalLanes && a.swizzle[0] == b.swizzle[0];
+            return a.index == b.index && a.embeddedUniform == b.embeddedUniform;
+        };
+        const auto sameShape = [](const VInstr& a, const VInstr& b) {
+            return a.op == b.op && a.dst.fp16 == b.dst.fp16 && a.sat == b.sat && a.fpScale == b.fpScale &&
+                   a.fpPrecisionOverride == b.fpPrecisionOverride && a.disablePc == b.disablePc;
+        };
+        // For the report only: why an instruction that writes one lane found
+        // no partner, judged at the nearest later instruction of its kind.
+        const auto oneLane = [&](const VInstr& vi) {
+            return joinable(vi.op) && tempDst(vi.dst) && vi.dst.writemask == 0x1;
+        };
+        const auto notCandidate = [&](const VInstr& vi) -> const char* {
+            const auto it = info.find(vi.dst.index);
+            if (it != info.end() && it->second.writes > 1)
+                return it->second.mask == 0x1 ? "several writes of lane x only" : "several writes, other lanes too";
+            if (it != info.end() && !it->second.movable) return "a reader takes another lane, or a kill reads it";
+            return "pinned, conditional or marked";
+        };
+        const auto note = [&](const char* why) { if (joinReasons_) ++(*joinReasons_)[why]; };
+        int joined = 0;
+        for (size_t i = 0; i < code.size(); ++i) {
+            if (!candidate(code[i])) {
+                if (joinReasons_ && oneLane(code[i])) note(notCandidate(code[i]));
+                // Writes of one lane other than x are no candidates at all so
+                // far; the report counts them, or it would name a small part
+                // of what stays alone.
+                const int m = code[i].dst.writemask;
+                if (joinReasons_ && joinable(code[i].op) && tempDst(code[i].dst) && (m == 2 || m == 4 || m == 8)) {
+                    const auto it = info.find(code[i].dst.index);
+                    note(it != info.end() && it->second.writes == 1 ? "the only write of its register, to lane y, z or w"
+                                                                    : "lane y, z or w of a register filled lane by lane");
+                }
+                continue;
+            }
+            const char* refused = "no instruction of its kind within the distance";
+            bool judged = false;
+            const auto refuse = [&](const char* why) { if (!judged) { refused = why; judged = true; } };
+            bool didJoin = false;
+            for (size_t j = i + 1; j < code.size() && j - i <= distance; ++j) {
+                if (isRegionBoundary(code[j].op)) { refuse("a region border comes first"); break; }
+                if (joinReasons_ && !judged && oneLane(code[j]) && code[j].op == code[i].op) {
+                    if (!candidate(code[j])) refuse(notCandidate(code[j]));
+                    else if (!sameShape(code[i], code[j])) refuse("other bank, saturate, scale or precision");
+                }
+                if (!candidate(code[j]) || !sameShape(code[i], code[j])) continue;
+                VInstr b = code[j];
+                const bool direct = oneRegister(code[i].srcs[0], b.srcs[0]) && oneRegister(code[i].srcs[1], b.srcs[1]);
+                const bool swappable = b.op == VOp::Mul || b.op == VOp::Add || b.op == VOp::Mad ||
+                                       b.op == VOp::Seq || b.op == VOp::Sne;
+                if (!direct) {
+                    if (!swappable) { refuse("operands in different registers"); continue; }
+                    std::swap(b.srcs[0], b.srcs[1]);
+                    if (!oneRegister(code[i].srcs[0], b.srcs[0]) || !oneRegister(code[i].srcs[1], b.srcs[1])) {
+                        refuse("operands in different registers");
+                        continue;
+                    }
+                }
+                if (!oneRegister(code[i].srcs[2], b.srcs[2])) { refuse("operands in different registers"); continue; }
+                bool free = true;
+                for (const VSrc& s : b.srcs)
+                    if (s.kind == VSrcKind::Temp && s.index == code[i].dst.index) free = false;
+                for (size_t k = i + 1; k < j && free; ++k) {
+                    const VInstr& between = code[k];
+                    if (tempDst(between.dst))
+                        for (const VSrc& s : b.srcs)
+                            if (s.kind == VSrcKind::Temp && s.index == between.dst.index) free = false;
+                    for (const VSrc& s : between.srcs)
+                        if (s.kind == VSrcKind::Temp && s.index == b.dst.index) free = false;
+                }
+                if (!free) { refuse("the second depends on the first or on something between them"); continue; }
+                didJoin = true;
+                ++joined;
+                if (!apply) return joined;
+                const int first = code[i].dst.index, second = b.dst.index;
+                const int both = nextVReg++;
+                vregToFp16[both] = code[i].dst.fp16;
+                VInstr& a = code[i];
+                for (size_t n = 0; n < a.srcs.size(); ++n) {
+                    if (a.srcs[n].kind == VSrcKind::None) continue;
+                    const uint8_t la = a.srcs[n].swizzle[0], lb = b.srcs[n].swizzle[0];
+                    a.srcs[n].swizzle = {la, lb, lb, lb};
+                }
+                a.dst.index = both;
+                a.dst.writemask = 0x3;
+                code.erase(code.begin() + static_cast<std::ptrdiff_t>(j));
+                for (VInstr& vi : code)
+                    for (VSrc& s : vi.srcs) {
+                        if (s.kind != VSrcKind::Temp || (s.index != first && s.index != second)) continue;
+                        if (s.index == second)
+                            for (uint8_t& lane : s.swizzle)
+                                if (lane == 0) lane = 1;
+                        s.index = both;
+                    }
+                info[both] = Info{1, 0x3, false};
+                break;
+            }
+            if (!didJoin) note(refused);
+        }
+        return joined;
+    }
+
+private:
     void packFragmentScalarsWhenOverBudget()
     {
         if (profile_ != GeneralProfile::Fragment) return;
@@ -13633,8 +14197,7 @@ private:
                         }
                 }
             } else if (vi.ccUpdate || vi.op == VOp::SelPred || vi.op == VOp::Kil ||
-                       vi.op == VOp::Ftoi || vi.op == VOp::Brk || vi.op == VOp::LoopBegin ||
-                       vi.op == VOp::LoopEnd) {
+                       vi.op == VOp::Ftoi || isRegionBoundary(vi.op)) {
                 rc.fill(Loaded{});
             }
             if (!vi.dst.none && !vi.dst.output && !vi.dst.address)
@@ -13662,8 +14225,7 @@ private:
         const auto tempDst = [](const VDst& d) { return !d.none && !d.output && !d.address; };
         const auto touchesCc = [](const VInstr& vi) {
             return vi.predicate != 0 || vi.ccUpdate || vi.op == VOp::Kil || vi.op == VOp::Ftoi ||
-                   vi.op == VOp::SelPred || vi.op == VOp::Brk || vi.op == VOp::LoopBegin ||
-                   vi.op == VOp::LoopEnd;
+                   vi.op == VOp::SelPred || isRegionBoundary(vi.op);
         };
         for (size_t si = 0; si < code.size(); ++si) {
             VInstr& sel = code[si];
@@ -13705,7 +14267,7 @@ private:
                 // live range does not grow).
                 for (size_t k = pi + 1; k < si && ok; ++k) {
                     const VInstr& w = code[k];
-                    if (w.op == VOp::LoopBegin || w.op == VOp::LoopEnd || w.op == VOp::Brk)
+                    if (isRegionBoundary(w.op))
                         ok = false;
                 }
                 for (size_t n = 0; n < p.srcs.size() && ok; ++n) {
@@ -14637,7 +15199,10 @@ static uint8_t fpOpcode(VOp op)
     case VOp::Ftoi: return NVFX_FP_OP_OPCODE_MOV;
     case VOp::LoopBegin:
     case VOp::Brk:
-    case VOp::LoopEnd: return NVFX_FP_OP_OPCODE_MOV;   // emitted raw, never through here
+    case VOp::LoopEnd:
+    case VOp::IfBegin:
+    case VOp::IfElse:
+    case VOp::IfEnd: return NVFX_FP_OP_OPCODE_MOV;   // emitted raw, never through here
     }
     return NVFX_FP_OP_OPCODE_MOV;
 }
@@ -14701,6 +15266,9 @@ static const char* vOpName(VOp op)
     case VOp::LoopBegin: return "LoopBegin";
     case VOp::Brk: return "Brk";
     case VOp::LoopEnd: return "LoopEnd";
+    case VOp::IfBegin: return "IfBegin";
+    case VOp::IfElse: return "IfElse";
+    case VOp::IfEnd: return "IfEnd";
     }
     return "unknown";
 }
@@ -15306,6 +15874,10 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
 
     std::vector<size_t> openLoops;
     size_t lastLoopTarget = 0;
+    // IF {else, end}: both targets are the fence that stands there.
+    struct OpenIf { size_t at; bool hasElse; };
+    std::vector<OpenIf> openIfs;
+    size_t lastIfFence = 0;
     for (const VInstr& vi : program.instrs) {
         // FP-LOOP slice 1 (measured encodings, fp-loop-encoding.md): LOOP is
         // op 0x03 with OUT_NONE, fp32, the identity condition swizzle and TR;
@@ -15331,6 +15903,24 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             lastLoopTarget = asm_.wordCount();
             asm_.patchWord(openLoops.back() + 3, static_cast<uint32_t>(lastLoopTarget));
             openLoops.pop_back();
+            continue;
+        }
+        if (vi.op == VOp::IfElse || vi.op == VOp::IfEnd) {
+            if (openIfs.empty() || (vi.op == VOp::IfElse && openIfs.back().hasElse)) {
+                out.diagnostics.push_back("nv40-general-fp: the end of a branch without its start; refusing");
+                return out;
+            }
+            OpenIf& open = openIfs.back();
+            const uint32_t target = static_cast<uint32_t>(asm_.wordCount());
+            if (!open.hasElse) asm_.patchWord(open.at + 2, 0x80000000u | target);
+            if (vi.op == VOp::IfElse) {
+                open.hasElse = true;
+            } else {
+                asm_.patchWord(open.at + 3, target);
+                openIfs.pop_back();
+                lastIfFence = target;
+            }
+            asm_.emitFencbr();
             continue;
         }
         std::string why;
@@ -15419,7 +16009,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             attrs.pixelKillCount += 1;
             continue;
         }
-        if (vi.op == VOp::Brk) {
+        if (vi.op == VOp::Brk || vi.op == VOp::IfBegin) {
             // Kil's shape: the guard's producer (or a MOV of the guard)
             // writes the condition register, then BRK tests lane x - EQ where
             // the loop condition failed (killTestEq), NE where it holds.
@@ -15452,6 +16042,11 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
                 blockAppended = true;
             }
             const uint32_t cond = vi.killTestEq ? NVFX_COND_EQ : NVFX_COND_NE;
+            if (vi.op == VOp::IfBegin) {
+                openIfs.push_back({asm_.emitRaw(0x42400000u, cond << 18, 0x80000000u, 0u), false});
+                asm_.emitFencbr();
+                continue;
+            }
             asm_.emitRaw(0x40400000u, cond << 18, 0x80000000u, 0u);
             continue;
         }
@@ -15823,6 +16418,10 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
     if (!openLoops.empty() || (lastLoopTarget != 0 && lastLoopTarget >= asm_.wordCount())) {
         out.diagnostics.push_back(
             "nv40-general-fp: a hardware loop is not followed by an instruction; refusing");
+        return out;
+    }
+    if (!openIfs.empty() || (lastIfFence != 0 && lastIfFence + 4 >= asm_.wordCount())) {
+        out.diagnostics.push_back("nv40-general-fp: a branch is not followed by an instruction; refusing");
         return out;
     }
     const bool noEffectProgram = asm_.empty() && fpEntryHasNoEffect(entry);
@@ -16289,10 +16888,100 @@ static void appendBuilderDiagnostics(const VirtualProgram& program, UcodeOutput&
 
 }  // namespace
 
-UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
+UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunction& entry,
+                                           const rsx_cg::CompileOptions& opts, FpAttributes* attrsOut, int* formed)
+{
+    // The orders of the program without blocks; the shortest estimated time is
+    // kept, then the fewest registers.  New registers for the finished program
+    // are taken by the rule of lowerFragmentProgramGeneral; the steps that take
+    // instructions out of it do not know an IF yet.
+    const char* setting = std::getenv("RSX_FP_REASSIGN");
+    const bool reassign = opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0');
+    UcodeOutput best;
+    const auto time = [](const FpAttributes& a) {
+        return static_cast<uint64_t>(a.instructionCount) * fpRegisterTime(a.registerCount);
+    };
+    const auto attempt = [&](bool pack, bool keepLowered, bool fewLive, bool keepReads) {
+        GeneralBuilder builder(GeneralProfile::Fragment, entry, module);
+        builder.setPackScalarsAlways(pack);
+        builder.setKeepLoweredOrder(keepLowered);
+        builder.setOrderForFewLive(fewLive, keepReads);
+        builder.setIfBlocks(opts.ifBlocks, opts.keepUnreadFetches);
+        VirtualProgram program = builder.run();
+        if (builder.ifBlocksFormed() == 0) return false;
+        FpAttributes attrs;
+        UcodeOutput out = emitFragmentVirtual(program, entry, &attrs);
+        appendBuilderDiagnostics(program, out);
+        if (out.ok && reassign)
+            if (auto r = reassignFragmentRegisters(out.words, attrs);
+                r && (setting || fpRegisterTime(attrs.registerCount) * 100 >= fpRegisterTime(r->registerCount) * 115)) {
+                out.words = std::move(r->words);
+                attrs.registerCount = static_cast<uint8_t>(r->registerCount);
+            }
+        const bool better = !out.ok ? !best.ok
+                                    : !best.ok || time(attrs) < time(*attrsOut) ||
+                                          (time(attrs) == time(*attrsOut) &&
+                                           attrs.registerCount < attrsOut->registerCount);
+        if (better) {
+            best = std::move(out);
+            *attrsOut = attrs;
+            *formed = builder.ifBlocksFormed();
+        }
+        return true;
+    };
+    for (const bool keepLowered : {false, true})
+        for (const bool pack : {false, true})
+            if (!attempt(pack, keepLowered, false, false)) return UcodeOutput{};
+    if (best.ok && fpRegisterTime(attrsOut->registerCount) > 1000)
+        for (const bool pack : {true, false})
+            attempt(pack, false, true, true);
+    return best;
+}
+
+}  // namespace nv40::detail
+
+namespace nv40
+{
+
+// The rule, and what was measured for it, is told in lowerFragmentProgramGeneral
+// where copies are taken out.
+bool fragmentWorthIt(const UcodeOutput& before, const FpAttributes& beforeAttrs,
+                     const UcodeOutput& after, const FpAttributes& afterAttrs)
+{
+    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 4, kWiderGain = 10;
+    const auto time = [](const FpAttributes& a) {
+        return static_cast<uint64_t>(a.instructionCount) * static_cast<uint64_t>(fpRegisterTime(a.registerCount));
+    };
+    const uint64_t was = time(beforeAttrs), is = time(afterAttrs);
+    const uint64_t reads = static_cast<uint64_t>(detail::fragmentTextureReads(after.words));
+    const bool wider = detail::fragmentReadsOfSeveralRegisters(after.words) > detail::fragmentReadsOfSeveralRegisters(before.words);
+    return is > reads * kCyclesPerRead * 1000 && is * 100 <= was * (100 - (wider ? kWiderGain : kLeastGain));
+}
+
+}  // namespace nv40
+
+namespace nv40::detail
+{
+
+// splitProducts: v * c that only adds read becomes part of each of them; split
+// tells whether there was one.
+// What lowerFragmentProgramGeneral asks of joinFragmentLaneOperations in the
+// builds below it, and whether any build found a pair to join.
+struct JoinLanesRequest
+{
+    bool apply = false;
+    size_t distance = 48;
+    int found = 0;
+    // The report (RSX_FP_JOIN_LANES=2): the first build that joins says why
+    // the other single-lane instructions stayed alone.
+    std::map<std::string, int>* reasons = nullptr;
+};
+static thread_local JoinLanesRequest joinLanesRequest;
+
+static UcodeOutput buildFragmentProgram(const IRModule& module,
                                         const IRFunction& entry,
                                         const rsx_cg::CompileOptions& opts,
-                                        FpAttributes* attrsOut)
+                                        FpAttributes* attrsOut, bool splitProducts, bool shareInputs, bool& split)
 {
     const auto buildOrder = [&](bool packAlways, bool keepLowered, FpAttributes* attrs,
                                 bool* loweredFewerLive, bool fewLive = false, bool keepReads = false) {
@@ -16300,7 +16989,13 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         builder.setPackScalarsAlways(packAlways);
         builder.setKeepLoweredOrder(keepLowered);
         builder.setOrderForFewLive(fewLive, keepReads);
+        builder.setSplitProducts(splitProducts, shareInputs);
+        builder.setJoinLanes(joinLanesRequest.apply, joinLanesRequest.distance);
+        if (joinLanesRequest.apply) builder.setJoinLaneReasons(joinLanesRequest.reasons);
         VirtualProgram program = builder.run();
+        if (joinLanesRequest.apply) joinLanesRequest.reasons = nullptr;
+        joinLanesRequest.found = std::max(joinLanesRequest.found, builder.joinedLanePairs());
+        split = split || builder.productSplit();
         if (loweredFewerLive)
             *loweredFewerLive = builder.loweredOrderFewerLive();
         UcodeOutput out = emitFragmentVirtual(program, entry, attrs);
@@ -16345,14 +17040,22 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     };
     // A result may come from a candidate with more instructions than the chosen
     // one: then the instructions count too.
-    const auto programTime = [&](uint32_t instructions, int registers) {
+    const auto programTime = [registerTime](uint32_t instructions, int registers) {
         return static_cast<uint64_t>(instructions) * static_cast<uint64_t>(registerTime(registers));
     };
     const auto savesTime = [](uint64_t before, uint64_t after) {
         return before * 100 >= after * 115;
     };
-    const auto dropCopies = [&opts](Candidate& c, int steps) {
-        const auto r = removeFragmentCopies(c.out.words, c.attrs, opts.keepUnreadFetches, steps);
+    // The lambdas that the end of a build uses hold what they need by value:
+    // the end with the moves runs later, for the build that won
+    // (FpMovePending), when this function has returned.
+    // `moveMade`: with `move`, a write moved; without it and with `ask`, one
+    // would move (asked until the first).
+    const auto dropCopies = [keep = opts.keepUnreadFetches](Candidate& c, int steps, bool move, bool ask, bool& moveMade) {
+        bool made = false, would = false;
+        const auto r = removeFragmentCopies(c.out.words, c.attrs, keep, steps, move, &made,
+                                            ask && !move && !moveMade ? &would : nullptr);
+        moveMade = moveMade || made || would;
         if (!r) return;
         for (FpEmbeddedUniform& u : c.attrs.embeddedUniforms) {
             std::vector<uint32_t> offsets;
@@ -16366,13 +17069,18 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         c.attrs.instructionCount -= static_cast<uint32_t>(r->removed);
     };
     Candidate fewLive;
+    // The time after the register step, had it left the small whole numbers in
+    // full registers.
+    uint64_t timeInFull = 0;
     const char* setting = std::getenv("RSX_FP_REASSIGN");
     // byTime: candidates without copies differ in length, so the instructions
     // count too.  Otherwise the registers alone decide, and no candidate that is
     // longer than the chosen one is looked at.
-    const auto registerStep = [&](Candidate& chosen, const std::vector<Candidate*>& others, bool byTime) {
+    const auto registerStep = [level = opts.opt, setting, programTime, savesTime](
+                                  Candidate& chosen, const std::vector<Candidate*>& others, bool byTime,
+                                  uint64_t* inFullOut) {
         Candidate* c = &chosen;
-        if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
+        if (chosen.out.ok && level != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
             std::optional<FpReassigned> best;
             uint32_t length = chosen.attrs.instructionCount;
             const auto attempt = [&](Candidate* from) {
@@ -16403,6 +17111,11 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 best.reset();
                 c = &chosen;
             }
+            if (best && !byTime && inFullOut) {
+                const uint64_t was = programTime(chosen.attrs.instructionCount, chosen.attrs.registerCount);
+                const uint64_t inFull = programTime(length, best->countInFull);
+                *inFullOut = savesTime(was, inFull) ? inFull : was;
+            }
             if (best && !(setting && setting[0] == 'f')) {
                 c->out.words = std::move(best->words);
                 c->attrs.registerCount = static_cast<uint8_t>(best->registerCount);
@@ -16429,15 +17142,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // paper, was 1.6 percent slower.  Why is not known either.
     // For the tests: RSX_FP_COPIES=0 keeps the copies, any other value leaves
     // out this last rule.
-    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 4, kWiderGain = 10;
-    const auto worthIt = [&](const Candidate& before, const Candidate& after) {
-        const uint64_t was = programTime(before.attrs.instructionCount, before.attrs.registerCount);
-        const uint64_t is = programTime(after.attrs.instructionCount, after.attrs.registerCount);
-        const uint64_t reads = static_cast<uint64_t>(fragmentTextureReads(after.out.words));
-        const bool wider = fragmentReadsOfSeveralRegisters(after.out.words) >
-                           fragmentReadsOfSeveralRegisters(before.out.words);
-        return is > reads * kCyclesPerRead * 1000 &&
-               is * 100 <= was * (100 - (wider ? kWiderGain : kLeastGain));
+    const auto worthIt = [](const Candidate& before, const Candidate& after) {
+        return nv40::fragmentWorthIt(before.out, before.attrs, after.out, after.attrs);
     };
     const auto orderStep = [&](Candidate* c) -> Candidate* {
         // A program that still has more than 17 registers is also built in an
@@ -16462,8 +17168,12 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 return static_cast<uint64_t>(k.attrs.instructionCount) *
                        static_cast<uint64_t>(registerTime(k.attrs.registerCount));
             };
-            const uint64_t timeBefore = time(*c);
-            uint64_t timeKept = timeBefore;
+            // The register step can have done part of this already by moving
+            // small whole numbers to half registers.  The limit counts from the
+            // program without that, so that the better of the two is not
+            // refused for the little that is left.
+            const uint64_t timeNow = time(*c), timeBefore = std::max(timeNow, timeInFull);
+            uint64_t timeKept = timeNow;      // another order of the reads has to beat this by far
             for (const int variant : {0, 1, 2, 3}) {
                 const bool pack = (variant & 1) == 0, keepReads = variant < 2;
                 Candidate other;
@@ -16481,7 +17191,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                  static_cast<int>(c->attrs.registerCount),
                                  static_cast<int>(c->attrs.instructionCount));
                 const uint64_t after = time(other);
-                if (after * static_cast<uint64_t>(100 + limit) <= timeBefore * 100 &&
+                if (after * static_cast<uint64_t>(100 + limit) <= timeBefore * 100 && after <= timeNow &&
                     (keepReads || after * 115 <= timeKept * 100) &&
                     (c != &fewLive || after < time(*c) ||
                      (after == time(*c) && betterRank(other, *c)))) {
@@ -16501,33 +17211,42 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             for (Candidate* other : others)
                 if (other != &chosen && other->out.ok) second.push_back(*other);
         }
-        Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false));
+        Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false, &timeInFull));
         // First with every step.  The shortest program can miss the rule above
         // when one with fewer steps meets it: 8 instructions with one read stay
         // as they were, 9 do not.  Then the one with fewer steps is taken, with
         // the copies alone as the last choice.
-        Candidate taken;
+        // It reads no setting itself: the end with the moves runs after this
+        // function has returned, with the settings this build read.
+        constexpr int kZeroLoadRegisters = 12;      // see the loads of 0 below
+        const char* zeros = std::getenv("RSX_FP_ZERO_LOADS");
+        const auto ending = [registerStep, dropCopies, registerTime, programTime, worthIt, level = opts.opt,
+                             anyCopies = copies != nullptr, zeroLoads = !setting,
+                             zeroLimit = zeros ? std::atoi(zeros) : kZeroLoadRegisters](
+                                const Candidate& start, const std::vector<Candidate>& second, bool move, bool ask,
+                                bool& moveMade) {
+        Candidate now = start;
         for (const int steps : {kFpAllSteps, kFpCopySteps, kFpPlainCopies}) {
             if (second.empty()) break;
             std::vector<Candidate> built = second;
             const bool many = registerTime(built.front().attrs.registerCount) > 1000;
             std::vector<Candidate*> rest;
             for (Candidate& k : built) {
-                dropCopies(k, steps);
+                dropCopies(k, steps, move, ask, moveMade);
                 if (&k != &built.front()) rest.push_back(&k);
             }
-            Candidate* without = registerStep(built.front(), rest, true);
+            Candidate* without = registerStep(built.front(), rest, true, nullptr);
             Candidate dropped;
             if (many) {
-                dropped = *c;
-                dropCopies(dropped, steps);
+                dropped = now;
+                dropCopies(dropped, steps, move, ask, moveMade);
                 if (programTime(dropped.attrs.instructionCount, dropped.attrs.registerCount) <
                     programTime(without->attrs.instructionCount, without->attrs.registerCount))
                     without = &dropped;
             }
-            if (copies || worthIt(*c, *without)) {
-                taken = std::move(*without);
-                c = &taken;
+            if (anyCopies || worthIt(now, *without)) {
+                Candidate taken = std::move(*without);
+                now = std::move(taken);
                 break;
             }
         }
@@ -16539,24 +17258,67 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         // For the tests: RSX_FP_ZERO_LOADS=0 keeps the loads, another number is
         // the limit; any RSX_FP_REASSIGN keeps them too, since that looks at the
         // register step alone.
-        constexpr int kZeroLoadRegisters = 12;
-        const char* zeros = std::getenv("RSX_FP_ZERO_LOADS");
-        const int zeroLimit = zeros ? std::atoi(zeros) : kZeroLoadRegisters;
-        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && c->attrs.registerCount <= zeroLimit) {
-            if (const auto r = removeFragmentZeroLoads(c->out.words, c->attrs)) {
-                for (FpEmbeddedUniform& u : c->attrs.embeddedUniforms) {
+        if (now.out.ok && level != rsx_cg::OptLevel::O0 && zeroLoads && now.attrs.registerCount <= zeroLimit) {
+            if (const auto r = removeFragmentZeroLoads(now.out.words, now.attrs)) {
+                for (FpEmbeddedUniform& u : now.attrs.embeddedUniforms) {
                     std::vector<uint32_t> offsets;
                     for (uint32_t at : u.ucodeByteOffsets)
                         for (const auto& [was, now] : r->constantAt)
                             if (was == at) offsets.push_back(now);
                     u.ucodeByteOffsets = std::move(offsets);
                 }
-                c->out.words = r->words;
-                c->attrs.instructionCount -= static_cast<uint32_t>(r->removed);
+                now.out.words = r->words;
+                now.attrs.instructionCount -= static_cast<uint32_t>(r->removed);
             }
         }
-        if (attrsOut) *attrsOut = c->attrs;
-        return std::move(c->out);
+        return now;
+        };
+        // The copy step may move a later write to a free lane so that two
+        // copies join, and then the operations that read them.  The lane is
+        // then missing for the joins of later rounds, and other counts can
+        // turn a choice between whole builds: of two builds of one program
+        // that were 891 and 849 instructions long without the moves and 877
+        // and 830 with them, the rule for a program without copies
+        // (fragmentWorthIt) took the second without the moves and the first
+        // with them, since fewer instructions of the first read several
+        // registers.  So the program is finished with the moves and, when one
+        // was made, without them, and it goes back in the form without moves;
+        // the moved form goes with it when it is shorter and needs no more
+        // registers (UcodeOutput::moved).  Whoever chooses between whole
+        // builds chooses by the forms without moves and takes the moved form
+        // of the build that won.
+        // Only that build is ever read in its moved form, and a program is
+        // built several times.  So the end runs without the moves here and
+        // asks whether a write would move.  If one would, the program carries
+        // what the end started from (UcodeOutput::movePending), and the end
+        // with the moves runs once, for the build that won
+        // (moveFragmentProgramLanes).
+        // For the tests: RSX_FP_JOIN_MOVE=0 leaves the moves out.
+        const char* moveSetting = std::getenv("RSX_FP_JOIN_MOVE");
+        bool wouldMove = false;
+        Candidate last = ending(*c, second, false, !(moveSetting && moveSetting[0] == '0'), wouldMove);
+        if (wouldMove) {
+            const bool report = std::getenv("RSX_FP_JOIN_MOVE_REPORT") != nullptr;
+            FpMovePending pending;
+            pending.build = [ending, start = *c, second, report, plainOk = last.out.ok,
+                             plainInstructions = last.attrs.instructionCount,
+                             plainRegisters = last.attrs.registerCount]() -> std::shared_ptr<const FpMovedProgram> {
+                bool moveMade = false;
+                Candidate moved = ending(start, second, true, false, moveMade);
+                const bool shorter = moveMade && moved.out.ok && plainOk && moved.attrs.instructionCount < plainInstructions &&
+                                     moved.attrs.registerCount <= plainRegisters;
+                if (report)
+                    std::fprintf(stderr, "join-move: %s: %u instructions in %d registers with the moves, %u in %d without\n",
+                                 !moveMade ? "asked for, and no write moved" : shorter ? "kept" : "dropped",
+                                 moved.attrs.instructionCount, static_cast<int>(moved.attrs.registerCount),
+                                 plainInstructions, static_cast<int>(plainRegisters));
+                if (!shorter) return nullptr;
+                return std::make_shared<FpMovedProgram>(FpMovedProgram{std::move(moved.out), std::move(moved.attrs)});
+            };
+            last.out.movePending = std::make_shared<FpMovePending>(std::move(pending));
+        }
+        if (attrsOut) *attrsOut = last.attrs;
+        return std::move(last.out);
     };
 
     // `c` is no worse than `bound` on either count (an unemitted bound
@@ -16641,6 +17403,123 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     if (!best)
         best = plainBest;
     return finish(*best, {&plainSched, &plainLowered, &packedSched, &packedLowered});
+}
+
+// uv + d * k and uv - d * k kept d * k in a register from the first to the last
+// of them.  Each can be one MAD instead, with nothing kept, but a MAD needs a
+// copy of an input and has its own constant.  So the program is built both ways
+// (the MADs with a copy each or with one for all) and the second is taken only
+// when it needs no more instructions and registers, and fewer of one of them.
+// With fewer registers alone it must not be larger either; with fewer
+// instructions it may be, by the constants.
+// For the tests: RSX_FP_SPLIT_PRODUCTS=0 leaves the trial out.
+UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
+                                        const IRFunction& entry,
+                                        const rsx_cg::CompileOptions& opts,
+                                        FpAttributes* attrsOut)
+{
+    FpAttributes attrs;
+    bool split = false;
+    bool splitChosen = false, shareChosen = false;
+    joinLanesRequest = JoinLanesRequest{};
+    const auto started = std::chrono::steady_clock::now();
+    const auto seconds = [&] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    };
+    UcodeOutput out = buildFragmentProgram(module, entry, opts, &attrs, false, false, split);
+    const char* setting = std::getenv("RSX_FP_SPLIT_PRODUCTS");
+    if (split && out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
+        const uint32_t instructions = attrs.instructionCount;
+        const int registers = attrs.registerCount;
+        const size_t words = out.words.size();
+        for (const bool shareInputs : {false, true}) {
+            FpAttributes other;
+            UcodeOutput trial = buildFragmentProgram(module, entry, opts, &other, true, shareInputs, split);
+            if (trial.ok && other.instructionCount <= instructions && other.registerCount <= registers &&
+                (trial.words.size() <= words || other.instructionCount < instructions) &&
+                (other.instructionCount < attrs.instructionCount ||
+                 (other.instructionCount == attrs.instructionCount && other.registerCount < attrs.registerCount))) {
+                out = std::move(trial);
+                attrs = std::move(other);
+                splitChosen = true;
+                shareChosen = shareInputs;
+            }
+        }
+    }
+    // Equal operations on single lanes joined into one instruction: not built
+    // here.  A caller may build one source several times and keep one build,
+    // chosen by the forms without joins, so the joined form is built for that
+    // one alone (joinFragmentProgramLanes).  What its trial needs goes with
+    // the program when a pair exists.
+    const char* joinSetting = std::getenv("RSX_FP_JOIN_LANES");
+    if (out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(joinSetting && joinSetting[0] == '0') &&
+        joinLanesRequest.found > 0) {
+        FpJoinPending pending;
+        pending.splitProducts = splitChosen;
+        pending.shareInputs = shareChosen;
+        pending.seconds = seconds();
+        out.joinPending = std::make_shared<FpJoinPending>(pending);
+    }
+    joinLanesRequest = JoinLanesRequest{};
+    if (attrsOut) *attrsOut = std::move(attrs);
+    return out;
+}
+
+// Equal operations on single lanes joined into one instruction: the program
+// is built again with the pairs joined, and that form is kept only when it is
+// shorter and needs no more registers.  Joining moves the second result up,
+// which can cost a register; then pairs that lie close together are tried
+// alone.  RSX_FP_JOIN_LANES=0 turns the step off, =2 reports.
+// For listings only: =4 reports and takes the joined program whatever its
+// counts, so that one that is thrown away can be looked at.
+void joinFragmentProgramLanes(const IRModule& module, const IRFunction& entry,
+                              const rsx_cg::CompileOptions& opts, UcodeOutput& out,
+                              const FpAttributes& attrs)
+{
+    const std::shared_ptr<const FpJoinPending> pending = std::move(out.joinPending);
+    out.joinPending.reset();
+    const char* joinSetting = std::getenv("RSX_FP_JOIN_LANES");
+    if (!pending || out.joined || !out.ok || opts.opt == rsx_cg::OptLevel::O0 || (joinSetting && joinSetting[0] == '0'))
+        return;
+    const bool force = joinSetting && joinSetting[0] == '4';
+    const bool report = joinSetting && (joinSetting[0] == '2' || force);
+    std::map<std::string, int> reasons;
+    for (const size_t distance : {size_t{48}, size_t{8}}) {
+        joinLanesRequest = JoinLanesRequest{};
+        joinLanesRequest.apply = true;
+        joinLanesRequest.distance = distance;
+        joinLanesRequest.reasons = report && distance == 48 ? &reasons : nullptr;
+        FpAttributes other;
+        bool ignored = false;
+        const auto started = std::chrono::steady_clock::now();
+        UcodeOutput trial = buildFragmentProgram(module, entry, opts, &other, pending->splitProducts,
+                                                 pending->shareInputs, ignored);
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        const bool better = trial.ok && other.registerCount <= attrs.registerCount &&
+                            other.instructionCount < attrs.instructionCount;
+        const bool taken = better || (force && trial.ok);
+        if (report) {
+            std::fprintf(stderr, "join-lanes: distance %zu, %s: %u instructions in %d registers, without %u in %d\n",
+                         distance, !trial.ok ? "failed" : better ? "taken" : taken ? "taken for the listing" : "thrown away",
+                         other.instructionCount, other.registerCount, attrs.instructionCount,
+                         attrs.registerCount);
+            // Every trial is one whole build of the program; the lowering
+            // without joins may hold several (split products).
+            std::fprintf(stderr, "join-lanes-time: distance %zu: %.3f s for this build, %.3f s for the lowering without joins\n",
+                         distance, took, pending->seconds);
+        }
+        if (report && distance == 48) {
+            std::fprintf(stderr, "join-lanes: %d pairs joined in the first build; %.3f s before, %.3f s for this build\n",
+                         joinLanesRequest.found, pending->seconds, took);
+            for (const auto& [why, count] : reasons)
+                std::fprintf(stderr, "join-lanes-alone: %d %s\n", count, why.c_str());
+        }
+        if (!taken) continue;
+        // Both forms go on: the form without joins stays what `out` is.
+        out.joined = std::make_shared<FpJoinedProgram>(FpJoinedProgram{std::move(trial), std::move(other)});
+        break;
+    }
+    joinLanesRequest = JoinLanesRequest{};
 }
 
 UcodeOutput lowerVertexProgramGeneral(const IRModule& module,

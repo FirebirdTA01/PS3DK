@@ -256,6 +256,25 @@ add_executable(source-encoder-refusal-test EXCLUDE_FROM_ALL
 )
 target_include_directories(source-encoder-refusal-test PRIVATE ${SRC_DIR})
 
+# The lane-joining step of the fragment lowering on lists made by hand.  The
+# test includes nv40_general_lowering.cpp itself (the step and its types are
+# local to that file), so it links everything else the compiler has but that
+# file and main.cpp.
+set(SRC_JOIN_LANES_UNIT ${SRC_CG_FRONTEND} ${SRC_CG_FRONTEND_IR} ${SRC_NV40} ${SRC_CONTAINER}
+    ${SRC_DIR}/extensions.cpp ${SRC_PSGL_FFP} ${EMBED_OUTPUT})
+list(REMOVE_ITEM SRC_JOIN_LANES_UNIT ${NV40_DIR}/nv40_general_lowering.cpp)
+add_executable(fp-join-lanes-unit-test EXCLUDE_FROM_ALL tests/fp_join_lanes_unit_test.cpp ${SRC_JOIN_LANES_UNIT})
+get_target_property(_compiler_includes rsx-cg-compiler INCLUDE_DIRECTORIES)
+target_include_directories(fp-join-lanes-unit-test PRIVATE ${_compiler_includes})
+
+# The join round of the fragment copy step on programs made by hand.
+add_executable(fp-join-move-unit-test EXCLUDE_FROM_ALL
+    tests/fp_join_move_unit_test.cpp
+    ${NV40_DIR}/nv40_fp_reassign.cpp
+)
+target_include_directories(fp-join-move-unit-test PRIVATE
+    ${NV40_DIR} $<TARGET_PROPERTY:rsx-cg-compiler,INCLUDE_DIRECTORIES>)
+
 # The join round of the fragment copy step on loops made by hand.
 add_executable(fp-loop-join-unit-test EXCLUDE_FROM_ALL
     tests/fp_loop_join_unit_test.cpp

@@ -133,6 +133,15 @@ class ContainerError(Exception):
     """
 
 
+def shared_lanes(bank, reg, lane):
+    """The lanes of the other view of a register in the same bits: two lanes of
+    a half register lie in one of the full register (H0.xy in R0.x, H0.zw in
+    R0.y, H1.xy in R0.z, H1.zw in R0.w), counted in 329 programs."""
+    if bank == 'H':
+        return [('R', reg // 2, 2 * (reg % 2) + lane // 2)]
+    return [('H', 2 * reg + lane // 2, 2 * (lane % 2) + k) for k in (0, 1)]
+
+
 def unswap(v):
     return ((v >> 16) | ((v & 0xFFFF) << 16)) & 0xFFFFFFFF
 

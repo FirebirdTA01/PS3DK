@@ -12,6 +12,8 @@
  */
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -29,6 +31,28 @@ struct UcodeOutput
     std::vector<uint32_t>    words;
     std::vector<std::string> diagnostics;
     bool                     ok = false;
+    // A fragment program whose equal single-lane operations were joined
+    // (lowerFragmentProgramGeneral) comes in both forms: this one without the
+    // joins, and `joined`.  Whoever chooses between whole builds chooses by
+    // the forms without joins, so the step cannot turn such a choice, and
+    // takes the joined form of the build that won.
+    std::shared_ptr<const struct FpJoinedProgram> joined;
+    // The joined form is not built with the program: of several whole builds
+    // of one source only the one that wins is ever taken in it.  A build in
+    // which a pair exists carries what the trial needs instead, and
+    // joinFragmentProgramLanes builds `joined` from it for the winner.
+    std::shared_ptr<const struct FpJoinPending> joinPending;
+    // A fragment program in which the copy step moved a write to a free lane
+    // (joinRound in nv40_fp_reassign.cpp) comes in both forms: this one
+    // without the moves, and `moved`, which is shorter and needs no more
+    // registers.  Whoever chooses between whole builds chooses by the forms
+    // without moves, so the moves cannot turn such a choice, and takes the
+    // moved form of the build that won.
+    std::shared_ptr<const struct FpMovedProgram> moved;
+    // The moved form is not built with the program either: a build in which a
+    // write would move carries what the end of the build with the moves needs,
+    // and moveFragmentProgramLanes builds `moved` from it for the winner.
+    std::shared_ptr<const struct FpMovePending> movePending;
 
     bool hasOutput() const { return ok && !words.empty(); }
 };
@@ -97,10 +121,38 @@ struct FpAttributes
     std::set<unsigned> referencedParamIndices;
 };
 
+struct FpJoinedProgram
+{
+    UcodeOutput  ucode;
+    FpAttributes attrs;
+};
+
+struct FpJoinPending
+{
+    bool   splitProducts = false;   // the build without joins took the split products,
+    bool   shareInputs = false;     // with one copy of an input for all of them
+    double seconds = 0;             // what the lowering without joins took, for the report
+};
+
+struct FpMovedProgram
+{
+    UcodeOutput  ucode;
+    FpAttributes attrs;
+};
+
+// The end of a build once more, with the moves.  It holds the programs the
+// end started from and the settings the build read, and reads none itself.
+// Null when the moved form is no shorter or needs more registers.
+struct FpMovePending
+{
+    std::function<std::shared_ptr<const FpMovedProgram>()> build;
+};
+
 struct FpEmitResult
 {
     UcodeOutput  ucode;
     FpAttributes attrs;
+    int ifBlocks = 0;      // emitFragmentProgramWithBlocks: how many were formed
 };
 
 // One internal-constant pool slot.  the established compiler packs unique float
@@ -152,9 +204,26 @@ UcodeOutput  emitVertexProgram    (const IRModule& module,
 UcodeOutput  emitFragmentProgram  (const IRModule& module,
                                    const std::string& entry,
                                    const rsx_cg::CompileOptions& opts = {});
+// Whether a shorter build of one program is worth taking (the measured rule is
+// at its definition).
+bool fragmentWorthIt(const UcodeOutput& before, const FpAttributes& beforeAttrs,
+                     const UcodeOutput& after, const FpAttributes& afterAttrs);
+FpEmitResult emitFragmentProgramWithBlocks(const IRModule& module, const std::string& entry,
+                                           const rsx_cg::CompileOptions& opts);
 FpEmitResult emitFragmentProgramEx(const IRModule& module,
                                    const std::string& entry,
                                    const rsx_cg::CompileOptions& opts = {});
+
+// Builds the joined form of a fragment program that came from
+// emitFragmentProgramEx (UcodeOutput::joined), when a pair exists and the
+// joined program is shorter and needs no more registers.  For the one build
+// that was chosen: `module` and `attrs` are the ones `ucode` was built from.
+// Builds UcodeOutput::moved of a fragment program that carries a pending one
+// (UcodeOutput::movePending), once, for the build that won.
+void moveFragmentProgramLanes(UcodeOutput& ucode);
+void joinFragmentProgramLanes(const IRModule& module, const std::string& entry,
+                              const rsx_cg::CompileOptions& opts, UcodeOutput& ucode,
+                              const FpAttributes& attrs);
 VpEmitResult emitVertexProgramEx  (const IRModule& module,
                                    const std::string& entry,
                                    const rsx_cg::CompileOptions& opts = {});

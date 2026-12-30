@@ -15,10 +15,12 @@ struct FpReassigned
 {
     std::vector<uint32_t> words;   // on-disk halfword order, as the input
     int registerCount = 0;
+    // The count without small whole numbers in half registers.
+    int countInFull = 0;
 };
 
 // The last step of the fragment back end: gives the values of a finished
-// program new registers, and single-lane values also another lane, so that a
+// program new registers, and values of one to three lanes also other lanes, so that a
 // scalar can use the free lane of a register that holds a vector.  It changes
 // no opcode, no constant, no order and no instruction count.  Empty when the
 // program holds something this step does not know, or when the register count
@@ -43,9 +45,19 @@ constexpr int kFpPlainCopies = 1, kFpCopySteps = 7, kFpAllSteps = 63;
 // is none to take out, or when the program holds something this step does not
 // know.  It adds no instruction and needs no further register.  With
 // `keepUnreadFetches` a texture read stays although nothing reads its result.
+// With `move` a later write to the lane of an equal earlier one may take a
+// free lane and join it; `moveMade` then tells whether one did, also when the
+// result is empty.  A program can end longer with the moves than without
+// them, so the caller builds both and compares the finished programs
+// (lowerFragmentProgramGeneral).
+// Without `move`, `wouldMove` asks for the first such write only: it is set
+// when the step with `move` would move one, and nothing is moved.  Up to
+// that write the step does the same with and without `move`, so the answer
+// is exact.
 std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
                                                     const FpAttributes& attrs, bool keepUnreadFetches,
-                                                    int steps = kFpAllSteps);
+                                                    int steps = kFpAllSteps, bool move = false,
+                                                    bool* moveMade = nullptr, bool* wouldMove = nullptr);
 
 // Takes out the loads of 0 into register parts that nothing else in the
 // program writes: such a part reads as 0 on the hardware.  Only for programs

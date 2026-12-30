@@ -11,6 +11,7 @@ The compiler takes that result only where the program before it takes at least
 down here a second time (register_time) and compared with what it did.
 """
 
+import math
 import os
 import struct
 import subprocess
@@ -55,7 +56,9 @@ SHADERS = {
         return half4(a * p + b, q); }''', 4),
 }
 INPUTS = [([0.25, -0.75, 1.5, -2.125], [-1.25, 0.5, 3.75, 0.125]), ([-3.5, 2.25, -0.0625, 0.875], [0.75, -2.5, 1.125, -1.75]),
-          ([17.5, -40.25, 8.0, 3.375], [-12.75, 6.5, -0.5, 21.0]), ([0.0, 1.0, -1.0, 2.0], [1.0, 0.0, 2.0, -1.0])]
+          ([17.5, -40.25, 8.0, 3.375], [-12.75, 6.5, -0.5, 21.0]), ([0.0, 1.0, -1.0, 2.0], [1.0, 0.0, 2.0, -1.0]),
+          # small enough that the long products stay finite
+          ([.01171875, -.015625, .0234375, -.0078125], [.25, .5, -.375, .125])]
 
 
 def environment(mode):
@@ -69,7 +72,20 @@ def environment(mode):
     env['RSX_FP_FEW_LIVE'] = '0'
     # and the loads of 0 stay, which a later step takes out of the default build
     env['RSX_FP_ZERO_LOADS'] = '0'
+    # Equal operations are not joined: of two builds that differ in their
+    # registers alone, only the one with fewer may take the joined form.
+    env['RSX_FP_JOIN_LANES'] = '0'
     return env if mode is None else dict(env, RSX_FP_REASSIGN=mode)
+
+
+def conditional_output(n):
+    """`n` values that live together, and an output that is written and then written again under a condition"""
+    size = lambda i: 'float3' if i % 3 else 'float'
+    lanes = lambda i: ('t.xyz', 'u.zxy') if i % 3 else ('t.w', 'u.x')
+    v = ''.join('%s v%d = %s * %d.5 + %s; ' % (size(i), i, lanes(i)[0], i + 1, lanes(i)[1]) for i in range(n))
+    v += ''.join('v%d = v%d * v%d.x + v%d.x; ' % (i, i, (i + 5) % n, (i + 9) % n) for i in range(n))
+    v += 'float3 r = 0; ' + ''.join('r += v%d; ' % (i * 7 % n) for i in range(n))
+    return HEAD + v + 'float3 z = r.zxy * v1 + v2; if (v0 > v3) r = z; return float4(r, v0); }'
 
 
 def register_time(count):
@@ -86,6 +102,15 @@ def wide(n):
     v = ''.join('float3 a%d = t.xyz * %d.5 + u.zxy; float p%d = t.w * %d.25 + u.w; ' % (i, i + 1, i, i + 2) for i in range(n))
     v += ''.join('a%d = a%d * p%d + a%d; p%d = p%d * a%d.x + p%d; ' % (i, i, (i + 1) % n, (i + 3) % n, i, i, (i + 2) % n, (i + 5) % n) for i in range(n))
     return HEAD + v + 'float3 s = 0; float q = 0; ' + ''.join('s += a%d * p%d; q = q * 0.5 + p%d; ' % (i, n - 1 - i, i) for i in range(n)) + 'return float4(s, q); }'
+
+
+def small_vectors(size, n):
+    """`n` float2 or float3 values that all live at the same time"""
+    lanes = ('xy yz zw wx' if size == 2 else 'xyz yzw zwx wxy').split()
+    v = ''.join('float%d v%d = t.%s * %d.5 + u.%s; ' % (size, i, lanes[i % 4], i + 1, lanes[(i * 3 + 1) % 4]) for i in range(n))
+    v += 'float%d r = 0; ' % size
+    v += ''.join('r = r * v%d + v%d; ' % (i, (i * 7 + 3) % n) for i in range(n))
+    return HEAD + v + 'return r.%s; }' % ('xyyx' if size == 2 else 'xyzx')
 
 
 def build(compiler, work, text, mode, *more):
@@ -106,9 +131,9 @@ def counts(blob):
     return (len(V.program(blob)), blob[struct.unpack_from('>I', blob, 20)[0] + 18])
 
 
-def numbers(blob):
-    return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}, color=colour)
-            for t, u in INPUTS for colour in range(1 + (b'COLOR1\0' in blob))]
+def numbers(blob, inout=()):
+    return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u, 'COL1': u}, color=colour)
+            for t, u in INPUTS for colour in V.targets(blob, inout)]
 
 
 def with_words(blob, words):
@@ -131,14 +156,87 @@ def planted(blob):
                 lanes = V.destination(w)[2]
                 if len(lanes) == 1:
                     yield change(0, (w[0] & ~(0xF << 9)) | 1 << (9 + (lanes[0] + 1) % 4), 'written lane')
+                elif len(lanes) < 4:
+                    turned = sum(1 << (lane + 1) % 4 for lane in lanes)
+                    yield change(0, (w[0] & ~(0xF << 9)) | turned << 9, 'written lanes')
             for slot in range(1, V.arity(op) + 1):
                 if w[slot] & 3 == F.TEMP:
                     yield change(slot, w[slot] ^ (1 << 2), 'register of source %d' % slot)
-                if op in V.FETCH:
-                    continue             # which lanes a fetch reads is not in the words
                 for _, lane in V.reads(w, slot)[:1]:
                     yield change(slot, w[slot] ^ (1 << (9 + 2 * lane)), 'lane of source %d' % slot)
         at += 4 if const is None else 8
+
+
+def written(blob, *code):
+    """`blob` with this code, which has to be as long as its own."""
+    code = [w for one in code for w in one]
+    assert len(code) == len(F.ucode_words(blob)), (len(code), len(F.ucode_words(blob)))
+    return with_words(blob, code)
+
+
+IDENTITY = 0xE4 << 9
+
+
+def op(code, reg, mask, source, *, bits=0, test=7, lanes=0xE4, end=0):
+    """One instruction with one source; an input is TEX0 or TEX1 by bits 13 to 16."""
+    return [code << 24 | bits | mask << 9 | reg << 1 | end, source | test << 18 | lanes << 21, IDENTITY, IDENTITY]
+
+
+def by_hand(compiler, work):
+    """Faults in shapes that no shader above has."""
+    tex0, tex1, reg2 = 1 | IDENTITY, 1 | IDENTITY, 2 << 2 | 0x44 << 9     # R2.xyxy
+    y_for_x = 0xE5 << 9
+    # A fetch at a coordinate that one path leaves unwritten.
+    start = build(compiler, work, 'float4 main(float4 t : TEXCOORD0, uniform sampler2D s) : COLOR'
+                                  '{ float2 c = t.xy * t.zw; return tex2D(s, c * c.yx); }', '0')
+    none, cc, first, second = 1 << 30, 1 << 8, 4 << 13, 5 << 13
+    fetch = [written(start, op(1, 0, 1, tex0, bits=none | cc | first), op(1, 2, 3, tex0, bits=first, test=5, lanes=0),
+                     op(0x17, 0, 15, 2 << 2 | s, end=1)) for s in (IDENTITY, y_for_x)]
+    # A loop of no pass keeps what was there before it.
+    start = build(compiler, work, HEAD + 'float4 a = t * u; a = a * a.yxwz + t; a = a * a.zwxy + u; return a * a.wzyx; }', '0')
+    size = len(F.ucode_words(start)) // 4
+    loop = lambda count: [3 << 24, IDENTITY, 1 << 31 | 1 << 19 | count << 2, 12]
+    loops = [[op(1, 2, 3, 1 | s, bits=first), loop(count), op(1, 2, 3, tex1, bits=second)] for count in (0, 1) for s in (IDENTITY, y_for_x)]
+    tail = [op(1, 3, 15, tex0, bits=first)] * (size - 4) + [op(1, 0, 15, reg2, end=1)]
+    loops = [written(start, *code, *tail) for code in loops]
+    assert V.compare(fetch[0], fetch[0]) == 0 and V.compare(loops[2], loops[2]) == 0
+    for what, a, b in (('a coordinate unwritten on one path', *fetch), ('a loop of no pass', *loops[:2])):
+        try:
+            V.compare(a, b)
+        except V.Difference:
+            continue
+        raise AssertionError('planted fault not seen: ' + what)
+    print('PASS: the value check knows a half written coordinate and refuses a loop of no pass')
+    # IF: an outer one in instructions 2 to 9 and an inner one in its first part.
+    start = build(compiler, work, HEAD + 'float4 a = t * u; ' + 'a = a * a.yxwz + t; a = a * a.zwxy + u; ' * 5 + 'return a; }', '0')
+    size = len(F.ucode_words(start)) // 4
+    branch = lambda other, end: [0x42 << 24, IDENTITY | 4 << 18, 1 << 31 | other, end]
+    fence, test = [0x3E << 24, IDENTITY, IDENTITY, IDENTITY], lambda source: op(1, 0, 1, source, bits=none | cc | (first if source == tex0 else second))
+
+    def ifs(source, outer, inner):
+        code = [op(1, 0, 15, 1 | source, bits=first), test(tex0), branch(*outer), fence, op(1, 0, 1, tex1, bits=none | cc | second),
+                branch(*inner), fence, op(1, 0, 15, tex1, bits=second), fence, op(1, 0, 15, 1 | 0xAA << 9, bits=first)]
+        assert size > len(code) + 1, size
+        return written(start, *code, *[op(1, 3, 15, tex0, bits=first)] * (size - len(code) - 1), op(1, 0, 15, IDENTITY, end=1))
+    for what, outer, inner in (('leads to the second part around it', (32, 40), (32, 32)), ('leads into an instruction', (33, 40), (32, 32)),
+                               ('leads behind the program', (4 * size, 4 * size), (32, 32)),
+                               ('crosses the end of its part', (32, 40), (36, 36)), ('has its parts out of order', (40, 32), (28, 28))):
+        try:
+            V.compare(ifs(IDENTITY, outer, inner), ifs(y_for_x, outer, inner))
+        except V.Difference as e:
+            assert 'IF' in str(e), '%s: %s' % (what, e)
+            continue
+        raise AssertionError('not refused: an IF that ' + what)
+    # The same with an outer IF of one part: followed, and the fault is seen.
+    one = (40, 40), (32, 32)
+    assert V.compare(ifs(IDENTITY, *one), ifs(IDENTITY, *one)) == 0
+    try:
+        V.compare(ifs(IDENTITY, *one), ifs(y_for_x, *one))
+    except V.Difference as e:
+        assert 'IF' not in str(e), e
+    else:
+        raise AssertionError('planted fault not seen: a lane that only passes an IF')
+    print('PASS: the value check follows IF and refuses five shapes that it does not know')
 
 
 def main(compiler):
@@ -167,6 +265,46 @@ def main(compiler):
             print('PASS: %s, %d registers instead of %d, %d instructions' % (name, b[1], a[1], b[0]), flush=True)
         assert not missed and faults > 200, '%d of %d planted faults not seen' % (missed, faults)
         print('PASS: the value check reports all %d planted faults' % faults)
+        by_hand(compiler, work)
+        for name in ('COL1', 'COL2', 'COL3', 'COLOR1', 'COLOR01', 'COLOR[1]', 'color1'):
+            for kind in ('float4', 'half4'):
+                blob = build(compiler, work, 'void main(float4 a : TEXCOORD0, out %s c : COLOR0, out %s d : %s) { c = a; d = a.yxwz; }' % (kind, kind, name), '0')
+                assert blob and len(V.targets(blob)) == 2, name + ': the second colour is not known'
+                for wrong, what in planted(blob):
+                    try:
+                        V.compare(blob, wrong)
+                    except V.Difference:
+                        continue
+                    raise AssertionError('%s %s: planted fault not seen, %s' % (kind, name, what))
+        for kind in ('float4', 'half4'):
+            for value in ('a.yxwz', 'd.yxwz + a'):
+                text = 'void main(float4 a : TEXCOORD0, out %s c : COLOR0, inout %s d : COLOR1) { c = a; d = %s; }' % (kind, kind, value)
+                blob, extra = build(compiler, work, text, '0'), V.inout_colours(text)
+                assert blob and V.targets(blob, extra) == [0, 1] and len(numbers(blob, extra)) == 2 * len(INPUTS), text
+                for wrong, what in planted(blob):
+                    try:
+                        V.compare(blob, wrong, extra)
+                    except V.Difference:
+                        continue
+                    raise AssertionError('%s: planted fault not seen, %s' % (text, what))
+        print('PASS: every name of a second colour is followed, inout too')
+        for n, less in ((36, 1), (47, 1)):
+            os.environ['RSX_FP_PLACE_AGAIN'] = '0'
+            once = build(compiler, work, conditional_output(n), '1')
+            os.environ['RSX_FP_PLACE_AGAIN'] = '60'
+            again = build(compiler, work, conditional_output(n), '1')
+            del os.environ['RSX_FP_PLACE_AGAIN']
+            assert once and again == build(compiler, work, conditional_output(n), '1'), '60 rounds are the default'
+            V.compare(once, again)
+            assert counts(again)[1] <= counts(once)[1] - less and numbers(again)[-1] == numbers(once)[-1], (n, counts(once), counts(again))
+            print('PASS: %d values, %d registers instead of %d when a value without a place goes first' % (n, counts(again)[1], counts(once)[1]))
+        for n in (26, 31, 37):
+            start, made = (build(compiler, work, conditional_output(n), mode) for mode in ('from', '1'))
+            assert made, 'a conditional output with %d values: refused' % n
+            V.compare(start, made)
+            assert numbers(made)[-1] == numbers(start)[-1] and all(map(math.isfinite, numbers(made)[-1])), 'a conditional output: other numbers'
+            assert counts(made)[1] < counts(start)[1], 'a conditional output with %d values: the step did not run, %s' % (n, counts(made))
+            print('PASS: %d values and a conditional output, %d registers instead of %d' % (n, counts(made)[1], counts(start)[1]))
 
         taken = {}
         for n in range(6, 31, 2):
@@ -182,6 +320,16 @@ def main(compiler):
         assert len(taken) == 2, 'the rule was not tested both ways: %s' % taken
         print('PASS: new registers only where the rule for the count asks for them: taken for %d programs, left for %d' % (len(taken[True]), len(taken[False])))
 
+        # Two float2 share a register, two float3 do not fit into one.
+        for size, n, most in ((2, 36, 19), (2, 44, 23), (3, 28, 29)):
+            without, start, made = (build(compiler, work, small_vectors(size, n), mode) for mode in ('0', 'from', '1'))
+            V.compare(start, made)
+            a, b = counts(without), counts(made)
+            assert b[1] <= most and b[0] <= a[0], '%d float%d: %s became %s, at most %d registers' % (n, size, a, b, most)
+            assert numbers(made) == numbers(without), '%d float%d: other numbers' % (n, size)
+            assert all(map(math.isfinite, numbers(made)[-1])), '%d float%d: no finite number to compare' % (n, size)
+            print('PASS: %d float%d, %d registers instead of %d' % (n, size, b[1], a[1]), flush=True)
+
         corpus = Path(__file__).resolve().parents[2] / 'tools/rsx-cg-compiler/tests/shaders'
         seen = 0
         for src in sorted(corpus.glob('*_f.cg')) + sorted(corpus.glob('*.fcg')):
@@ -195,7 +343,7 @@ def main(compiler):
             if made == without:
                 continue
             changed += 1
-            V.compare(start, made)
+            V.compare(start, made, V.inout_colours(src.read_text(encoding='utf-8', errors='replace')))
             a, b = counts(without), counts(made)
             assert b[1] < a[1] and b[0] <= a[0], '%s: %s became %s' % (src.name, a, b)
         assert seen > 100 and changed, (seen, changed)

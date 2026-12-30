@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -31,6 +32,7 @@
 #include "implicit_output.h"
 #include "constant_canon.h"
 #include "matrix_select.h"
+#include "branch_stamp.h"
 #include "builtin_shader_header_api.h"
 #include "nv40/nv40_emit.h"
 #include "nv40/nvfx_shader.h"
@@ -460,9 +462,23 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // first.  Tests look at the plain form: RSX_FP_FORMS=1, and RSX_FP_REASSIGN
     // for the register step alone.
     constexpr size_t kMostTries = 64;
-    const bool simplifyAll = ctx.compileOpts.simplifyAll && stage == ShaderStage::Fragment;
-    const bool tryOtherForms = simplifyAll && std::getenv("RSX_FP_FORMS") == nullptr &&
-                               std::getenv("RSX_FP_REASSIGN") == nullptr;
+    bool simplifyAll = ctx.compileOpts.simplifyAll && stage == ShaderStage::Fragment;
+    // Without the option, a program that keeps operations that do nothing is
+    // built a second time as if it had been given.  That build is taken when
+    // it is worth it (fragmentWorthIt) and saves more than one instruction.  Of 202 programs measured on the PS3 with six kinds of
+    // texture, the rule takes 23: 9 percent faster in the mean, 22 faster
+    // with every texture, one up to 10.5 percent slower with one of them; all
+    // 202 taken, 33 were slower with some texture, by up to 28 percent.
+    // For the tests: RSX_FP_SIMPLIFY_TRIAL=0 leaves the trial out.
+    const char* simplifyTrialSetting = std::getenv("RSX_FP_SIMPLIFY_TRIAL");
+    const bool simplifyTrialAllowed = !simplifyAll && stage == ShaderStage::Fragment &&
+                                      ctx.compileOpts.opt != rsx_cg::OptLevel::O0 &&
+                                      !(simplifyTrialSetting && simplifyTrialSetting[0] == '0');
+    bool simplifyTrial = false;             // this is the second build
+    bool nothingsLeft = false;              // the first one kept such operations
+    const auto otherFormsTried = [&] { return simplifyAll && std::getenv("RSX_FP_FORMS") == nullptr &&
+                               std::getenv("RSX_FP_REASSIGN") == nullptr; };
+    bool tryOtherForms = otherFormsTried();
     struct Compiled
     {
         decltype(IRBuilder{}.build(*ast, semantic)) irModule;
@@ -494,6 +510,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // For the
     // tests: RSX_FP_TEX_MERGE=0 leaves the trial out, 2 takes its result
     // whenever it builds.
+    if (const char* blocks = std::getenv("RSX_FP_IF"))
+        ctx.compileOpts.ifBlocks = std::min(std::max(std::atoi(blocks), 0), 2);
     const char* texMergeSetting = std::getenv("RSX_FP_TEX_MERGE");
     const bool texMergeAllowed = stage == ShaderStage::Fragment &&
                                  ctx.compileOpts.opt != rsx_cg::OptLevel::O0 &&
@@ -503,6 +521,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     size_t texMerged = 0;                   // above 0: some run of the trial merged a read.  Not a
                                             // number of reads: the passes run again at every retry.
     std::optional<Compiled> plain;          // the program as compiled without it
+    std::optional<Compiled> unsimplified;   // the first build
+    for (;;)
+    {
     for (;;)
     {
     for (;;)
@@ -527,7 +548,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             keepStaticLoops = true;
             continue;
         }
-        if ((irBuilder.hasErrors() || !irModule) && (simplified || texTrial))
+        if ((irBuilder.hasErrors() || !irModule) && (simplified || texTrial || simplifyTrial))
             break;
         if (irBuilder.hasErrors() || !irModule)
         {
@@ -538,6 +559,10 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             std::fprintf(stderr, "rsx-cg-compiler: IR generation failed.\n");
             return 1;
         }
+
+        if (stage == ShaderStage::Fragment && ctx.compileOpts.ifBlocks != 0)
+            for (auto& fn : irModule->functions)
+                if (fn && fn->isEntryPoint) rsx_cg::stampBranches(*fn);
 
         // Generic IR cleanup: iterate AlgebraicSimplification +
         // CommonSubexprElimination + DeadCodeElimination until fixpoint.
@@ -601,6 +626,17 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             }
             if (!changed) break;
         }
+        // What an operation that does nothing is, the pass itself says; with
+        // `none` it only counts them.
+        if (simplifyTrialAllowed && !simplifyTrial)
+            for (auto& fn : irModule->functions)
+                if (fn->isEntryPoint)
+                {
+                    AlgebraicSimplification::Choice count;
+                    count.none = true;
+                    AlgebraicSimplification(&count).runOnFunction(*fn);
+                    nothingsLeft = nothingsLeft || !count.number.empty();
+                }
         if (texTrial && texMerged == 0)
             break;                          // nothing to merge: the plain form stands
 
@@ -645,7 +681,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         // fragility this removes.
         {
             nv40::DiscardGuardResult dg = nv40::materialiseDiscardGuards(*irModule);
-            if (!dg.ok && (simplified || texTrial))
+            if (!dg.ok && (simplified || texTrial || simplifyTrial))
                 break;
             for (const auto& diag : dg.diagnostics)
                 printRefusalLine(diag, !dg.ok);
@@ -674,7 +710,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             {
                 if (!fn->isEntryPoint) continue;
                 const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn, irModule->globals);
-                if (fold == rsx_cg::SelectFold::Failed && (simplified || texTrial))
+                if (fold == rsx_cg::SelectFold::Failed && (simplified || texTrial || simplifyTrial))
                 {
                     gaveUp = true;
                     break;
@@ -694,7 +730,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 rsx_cg::bindImplicitTexCoords(*fn, semantic.shaderInfo().implicitTexCoordOrder,
                                               semantic.shaderInfo().explicitTexCoords);
                 if (const std::string unbound = rsx_cg::bindImplicitOutputs(*fn); !unbound.empty()) {
-                    if (simplified || texTrial)
+                    if (simplified || texTrial || simplifyTrial)
                     {
                         gaveUp = true;
                         break;
@@ -844,9 +880,16 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     }
     const bool force = texMergeSetting && texMergeSetting[0] == '2';
     const bool built = texMerged > 0 && irModule && ucode.ok;
+    // Above 17 registers a register has a known price (nv40::fpRegisterTime): there
+    // the merged program may need more of them when it is still 5 percent faster.
+    const auto estimate = [](const nv40::FpAttributes& a) {
+        return static_cast<uint64_t>(a.instructionCount) * nv40::fpRegisterTime(a.registerCount);
+    };
+    const bool worthRegisters = built && nv40::fpRegisterTime(fpAttrs.registerCount) > 1000 &&
+                                estimate(fpAttrs) * 105 <= estimate(plain->fpAttrs) * 100;
     const bool taken = built &&
                        (force || (fpAttrs.instructionCount <= plain->fpAttrs.instructionCount &&
-                                  fpAttrs.registerCount <= plain->fpAttrs.registerCount));
+                                  (fpAttrs.registerCount <= plain->fpAttrs.registerCount || worthRegisters)));
     // One line for whoever looks for it.  A trial that FAILED is the case to
     // watch: the merged program is the same program with fewer reads, so it
     // should build wherever the plain one does.
@@ -871,6 +914,93 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         irDump   = std::move(plain->irDump);
     }
     break;
+    }
+    if (simplifyTrial)
+    {
+        if (!irModule || !ucode.ok || fpAttrs.instructionCount + 1 >= unsimplified->fpAttrs.instructionCount ||
+            !nv40::fragmentWorthIt(unsimplified->ucode, unsimplified->fpAttrs, ucode, fpAttrs))
+        {
+            irModule = std::move(unsimplified->irModule);
+            ucode    = std::move(unsimplified->ucode);
+            fpAttrs  = unsimplified->fpAttrs;
+            irDump   = std::move(unsimplified->irDump);
+        }
+        break;
+    }
+    if (!simplifyTrialAllowed || !nothingsLeft || !irModule || !ucode.ok)
+        break;
+    unsimplified = Compiled{std::move(irModule), std::move(ucode), fpAttrs, std::move(irDump)};
+    simplifyTrial = simplifyAll = true;
+    tryOtherForms = otherFormsTried();
+    ucode = nv40::UcodeOutput{};
+    fpConstCanon = true;
+    keepStaticLoops = true;
+    mergeEntryReturns = false;
+    mergeEntryReturnsTried = false;
+    simplified.reset();
+    choice = AlgebraicSimplification::Choice{};
+    found = 0;
+    texTrial = false;
+    texMerged = 0;
+    plain.reset();
+    }
+
+    // Equal single-lane operations joined, and writes moved to a free lane in
+    // the copy step: every choice above was made by the programs without the
+    // joins and without the moves, as with both left out.  The build that won
+    // is now taken in its joined form, and that in its moved form, which is
+    // shorter and needs no more registers.  The moved form of the program
+    // without joins is taken instead when it needs fewer registers than that,
+    // or as many and no more instructions: where the joins gain nothing
+    // beside the moves, the program keeps the bytes it has without the joins,
+    // and a join never costs a register that the moves alone save.
+    {
+        // The joined form is built here, once, for the build that won: the
+        // builds that lost would never have been read in it.
+        if (stage == ShaderStage::Fragment && irModule && ucode.ok)
+            nv40::joinFragmentProgramLanes(*irModule, ctx.entryName, ctx.compileOpts, ucode, fpAttrs);
+        // So is the moved form, of the program without joins and of the
+        // joined one.
+        nv40::moveFragmentProgramLanes(ucode);
+        const auto movedAlone = ucode.moved;
+        if (const auto joined = ucode.joined)
+        {
+            fpAttrs = joined->attrs;
+            ucode   = joined->ucode;
+            nv40::moveFragmentProgramLanes(ucode);
+        }
+        if (const auto moved = ucode.moved)
+        {
+            fpAttrs = moved->attrs;
+            ucode   = moved->ucode;
+        }
+        // Registers first, as in every choice between builds: with fewer
+        // registers it is taken although the joined form is shorter.
+        if (movedAlone && (movedAlone->attrs.registerCount < fpAttrs.registerCount ||
+                           (movedAlone->attrs.registerCount == fpAttrs.registerCount &&
+                            movedAlone->attrs.instructionCount <= fpAttrs.instructionCount)))
+        {
+            fpAttrs = movedAlone->attrs;
+            ucode   = movedAlone->ucode;
+        }
+    }
+
+    // Real IF blocks: once more for the program that won, since the choices
+    // above compare lengths and a program with a block is longer.
+    if (stage == ShaderStage::Fragment && ctx.compileOpts.ifBlocks != 0 && irModule && ucode.ok)
+    {
+        nv40::FpEmitResult r = nv40::emitFragmentProgramWithBlocks(*irModule, ctx.entryName, ctx.compileOpts);
+        if (std::getenv("RSX_FP_IF_REPORT") != nullptr)
+            std::fprintf(stderr, "if blocks: %d%s%s, %u instructions and %u registers against %u and %u\n", r.ifBlocks,
+                         r.ucode.ok || r.ifBlocks == 0 ? "" : ", not built: ",
+                         r.ucode.ok || r.ifBlocks == 0 || r.ucode.diagnostics.empty() ? "" : r.ucode.diagnostics.front().c_str(),
+                         unsigned(r.attrs.instructionCount), unsigned(r.attrs.registerCount),
+                         unsigned(fpAttrs.instructionCount), unsigned(fpAttrs.registerCount));
+        if (r.ucode.ok)
+        {
+            ucode   = std::move(r.ucode);
+            fpAttrs = r.attrs;
+        }
     }
 
     if (flags.dumpIr)
