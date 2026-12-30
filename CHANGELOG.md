@@ -249,6 +249,18 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`sprxlinker`: no file is an error, and `--help` works.**  Without a file
+  argument (and with `--lp64` alone) it printed the usage on stdout and exited
+  0, so a Makefile variable that expanded to nothing (`sprxlinker $(ELF)`)
+  looked like success and the program was not fixed up.  It now prints the
+  usage on stderr and exits 1.  `-h` and `--help` print the usage on stdout and
+  exit 0; an argument that begins with `-` and is not known is refused by name
+  (`unknown option: <arg>`, exit 1) instead of being taken as a file name.  A
+  path that begins with `./-` is still a path.
+
+- **NMake build folders.** The SPU and shader helpers that use depfiles now
+  warn once per configure if a short Windows path can hide changes to included files.
+
 - **`ps3_add_spu_image` notices a changed header.** A change in a header that an SPU source includes,
   directly or not, builds the object and the image again; before, the old SPU program stayed in the
   SELF until its source changed or the build folder was new. Holds for C, C++ and `.S` sources, with

@@ -489,9 +489,7 @@ With a compiler that supports `--depfile`, editing an included file rebuilds
 the shaders that used it and relinks the program. Reconfigure after upgrading
 the compiler. With Makefiles and CMake before 4.0, removing a header and
 its include can cause repeated rebuilds of that shader until you run CMake
-again. With NMake and a non-ASCII build path this can also happen with
-CMake 4.3.1. NMake may also reassemble and relink unchanged programs in
-such paths. Use Ninja to avoid the extra work.
+again.
 
 Older compilers still build with just the shader source tracked. If a shader
 contains an include line, CMake warns once per configure. A line inside a
@@ -504,6 +502,18 @@ For example, after adding `water.fcg` with the default output name, use
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/water.fpo"
     APPEND DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/common headers/light.cginc")
 ```
+
+#### NMake build paths
+
+Use the long path to the build folder or choose Ninja. With a short Windows
+name such as `LONGNA~1`, NMake can miss changes to SPU headers and shader
+includes. `ps3_add_spu_image` and `ps3_add_cg_shader_rsxcgc` with
+`--depfile` support share one warning per configure when any part of the
+build path looks like a short name.
+
+With a non-ASCII name such as `Müller`, NMake with CMake 4.3.1 picked up
+edits to nested shader includes. It can still reassemble and relink unchanged
+programs or rebuild a shader repeatedly after an include was removed.
 
 ### Preprocessor
 
@@ -1210,6 +1220,9 @@ microcode offset from a header field `cgcomp` does not have), and
 `rsx-cg-compiler` itself writes only its own layout. Moving a PSL1GHT
 project to `rsx-cg-compiler` therefore means moving its shader loading to
 `cellGcmCg*` at the same time.
+
+`ps3_add_cg_shader` tracks only the shader source on every generator.
+[List included files by hand](#tracking-includes) when using `cgcomp`.
 
 **`cgcomp` without NVIDIA's Cg runtime.** The bundled `cgcomp` uses NVIDIA's
 Cg runtime when it can load it. When it cannot (the SDK does not ship it,

@@ -49,6 +49,15 @@ fi
 marker() { printf '#define %s "%s"\n' "$2" "$3" > "$1"; }     # FILE NAME TEXT
 sources() {  # DIR: one SPU program of six sources
     mkdir -p "$1/s pu" "$1/in c/deep"
+    printf '#include "colors.h"\n' > "$1/one.fcg"
+    touch "$1/two.fcg"
+    # Only --help runs during configure. The old compiler is cmake itself.
+    if [[ -n $exe ]]; then
+        printf '@echo usage: compiler --depfile file\r\n' > "$1/compiler.cmd"
+    else
+        printf '#!/bin/sh\necho "usage: compiler --depfile file"\n' > "$1/compiler.cmd"
+        chmod +x "$1/compiler.cmd"
+    fi
     printf 'extern const unsigned char img_bin[];\nint main(void) { return img_bin[0]; }\n' > "$1/main.c"
     printf '#include "outer.h"\nvolatile const char c_text[] = OUTER INNER;\nint main(void) { return c_text[0]; }\n' > "$1/s pu/prog.c"
     printf '#include "deep/inner.h"\n#include "marker.h"\n' > "$1/in c/outer.h"
@@ -66,6 +75,23 @@ sources() {  # DIR: one SPU program of six sources
 rules() {  # TARGET: what a CMakeLists.txt says about the program
     sed "s/TARGET/$1/" <<'CM'
 add_executable(TARGET main.c)
+# Configure only. Stand in for both tools even on a host without the SDK.
+if(WARN_HELPERS)
+    set(PS3_TOOL_rsxcgc "${CMAKE_CURRENT_SOURCE_DIR}/compiler.cmd")
+    if(WARN_HELPERS STREQUAL "old")
+        set(PS3_TOOL_rsxcgc "${CMAKE_COMMAND}")
+    endif()
+    set(PS3_TOOL_cgcomp "${CMAKE_COMMAND}")
+    if(WARN_HELPERS MATCHES "^(rsxcgc|old|all)$")
+        ps3_add_cg_shader_rsxcgc(TARGET one.fcg)
+    endif()
+    if(WARN_HELPERS MATCHES "^(cgcomp|all)$")
+        ps3_add_cg_shader(TARGET two.fcg)
+    endif()
+    if(NOT WARN_HELPERS STREQUAL "all")
+        return()
+    endif()
+endif()
 ps3_add_spu_image(TARGET NAME img
     SOURCES "s pu/prog.c" "s pu/plus.cpp" "s pu/code.S" "s pu/alone.c" "s pu/plain.s" "s pu/ready.i"
     CFLAGS "-I${CMAKE_CURRENT_SOURCE_DIR}/in c"
@@ -135,12 +161,15 @@ LIST
     echo "ok   $1"
 }
 
-warns() {  # NUMBER BUILD-FOLDER: how many warnings a configure there gives
-    cmake -G "$generator" -S "$(native "$p")" -B "$(native "$p/$2/b ld")" "${sdk[@]}" > "$p/warn.log" 2>&1 \
+warns() {  # NUMBER BUILD-FOLDER [HELPERS]: how many warnings a configure there gives
+    cmake -G "$generator" -S "$(native "$p")" -B "$(native "$p/$2/b ld")" "${sdk[@]}" \
+        "-DWARN_HELPERS=${3:-}" > "$p/warn.log" 2>&1 \
         || { tail -20 "$p/warn.log" >&2; fail "$generator: configure in $2"; }
     local n; n=$(grep -c '^CMake Warning' "$p/warn.log" || true)
     [[ $n -eq $1 ]] || { cat "$p/warn.log" >&2; fail "$generator: $n warnings in the build folder $2, not $1"; }
-    [[ $1 -eq 0 ]] || tr -s ' \r\n' ' ' < "$p/warn.log" | grep -q 'may not be built again when a header changes. Give the folder by its long path, or use Ninja' \
+    local reason='may not be built again when a header changes. Give the folder by its long path, or use Ninja'
+    if [[ ${3:-} == old ]]; then reason='Changed includes will not trigger a rebuild'; fi
+    [[ $1 -eq 0 ]] || tr -s ' \r\n' ' ' < "$p/warn.log" | grep -Fq "$reason" \
         || { cat "$p/warn.log" >&2; fail "$generator: the warning does not say what happens and what helps"; }
     echo "ok   $generator, build folder $2: $n warnings"
 }
@@ -161,11 +190,18 @@ while IFS= read -r -d ';' generator; do
         rows=$((rows + 2))
     done
     # Two programs, one warning, and only where it is true.
+    n=0
     if [[ $generator == "NMake Makefiles" ]]; then
-        warns 1 'LONGNA~1'; warns 1 'LONGNA~1.DIR'; warns 0 'x~1y'
-    else
-        warns 0 'LONGNA~1'
+        n=1
+        warns 1 'LONGNA~1.DIR'; warns 0 'x~1y'
     fi
+    warns "$n" 'LONGNA~1'
+    warns "$n" 'RSXCGC~1' rsxcgc
+    warns 0 'CGCOMP~1' cgcomp
+    warns 1 'OLD~1' old
+    warns "$n" 'MIXED~1' all
+    warns 0 'normal' all
+    warns 0 'Müller' all
 done <<< "$GENERATORS;"
 [[ $rows -gt 0 ]] || fail "nothing was tested"
 echo "spu-image-header-rebuild-test: PASS ($rows programs)"
