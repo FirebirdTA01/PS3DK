@@ -12,7 +12,7 @@ struct Cli {
     #[arg(short = 'v', long = "version", action = ArgAction::SetTrue)]
     version: bool,
 
-    /// A PAMF to inspect, or an H.264 file to make one from
+    /// A .pamfproj to open, a PAMF to inspect, or an H.264 file to make one from
     file: Option<PathBuf>,
 }
 

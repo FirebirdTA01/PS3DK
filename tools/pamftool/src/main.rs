@@ -496,7 +496,10 @@ fn build(file: &std::path::Path, out_dir: Option<&std::path::Path>, force: bool)
     // Now that the inputs are there, and before the work.
     place::check(&out_path, &out_path, &sources, force)?;
     // The library names the options of create.
-    let in_project = |e: pamftool::CreateError| e.to_string().replace("--fps", "\"frame_rate\"").replace("--mux-rate", "\"mux_rate\"");
+    let in_project = |e: pamftool::CreateError| match e {
+        pamftool::CreateError::MuxRateOutOfRange(_) => format!("\"mux_rate\": {e}"),
+        _ => e.to_string().replace("--fps", "\"frame_rate\"").replace("--mux-rate", "\"mux_rate\""),
+    };
     let out = pamftool::create_pamf(&video, sound.as_ref().map(|s| &s.lpcm[..]), &options).map_err(in_project)?;
     let make = |folder: &std::path::Path| std::fs::create_dir_all(folder).map_err(|e| format!("cannot create {}: {e}", folder.display()));
     if let Some(dir) = out_dir {

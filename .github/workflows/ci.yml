@@ -434,6 +434,12 @@ jobs:
       - name: Test ps3_add_vag builds and rebuilds VAG files
         run: bash tests/sdk/cmake-add-vag-test.sh
 
+      - name: Compare PAMF window exports with pamftool build
+        working-directory: tools
+        env:
+          PS3DK_TEST_PROGRAM_DIR: ${{ github.workspace }}/tools/target/debug
+        run: cargo test --locked -p pamf-gui --test window saved_project_build_matches_create -- --exact
+
       # The binary arc writer (sdk/libps3dkprof core) on the host, plain and ASan+UBSan, checked by its oracle
       # and by the reader built above (check-arcs, arcs-json).
       - name: ps3dk-prof arcs writer host test

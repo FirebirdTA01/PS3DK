@@ -550,3 +550,27 @@ fn build_mistyped_commands_and_bad_projects_leave_disk_unchanged() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stereo_project_names_keep_the_folder_on_both_channels() {
+    let dir = temp_dir("stereo-folder");
+    let wav = wav_with_smpl(2, 44100, &hand_samples(224, 1), None);
+    std::fs::write(dir.join("p/song.wav"), wav).unwrap();
+    std::fs::write(
+        dir.join("p/song.vagproj"),
+        r#"{"project":"vag","version":1,"input":"song.wav","output":"Musik für zwei/song.vag"}"#,
+    ).unwrap();
+    let args = ["build", "p/song.vagproj"];
+    let (code, message) = tool(&dir, &args);
+    assert_eq!(code, 0, "{message}");
+    let left = Path::new("p").join("Musik für zwei").join("song_L.vag");
+    let right = left.with_file_name("song_R.vag");
+    for path in [&left, &right] {
+        assert!(message.contains(path.to_str().unwrap()), "{message}");
+        assert!(dir.join(path).is_file());
+    }
+    let (code, error) = tool(&dir, &args);
+    assert_eq!(code, 1, "{error}");
+    assert!(error.contains(left.to_str().unwrap()), "{error}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

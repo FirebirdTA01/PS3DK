@@ -77,10 +77,10 @@ impl CreateJob {
 pub struct Create {
     video: Input<Video>,
     sound: Input<Sound>,
-    /// `None` takes the rate from the video.
-    frame_rate: Option<FrameRate>,
+    // Preserve the original spelling even for rates we cannot use.
+    pub(crate) frame_rate: Option<String>,
     /// In units of 50 bytes per second.
-    mux_rate: u32,
+    pub(crate) mux_rate: Option<u32>,
 }
 
 impl Default for Create {
@@ -89,7 +89,7 @@ impl Default for Create {
             video: Input::default(),
             sound: Input::default(),
             frame_rate: None,
-            mux_rate: DEFAULT_MUX_RATE,
+            mux_rate: None,
         }
     }
 }
@@ -104,16 +104,16 @@ impl Create {
     }
 
     pub fn frame_rate(&self) -> Option<FrameRate> {
-        self.frame_rate
+        self.frame_rate.as_deref().and_then(FrameRate::from_name)
     }
 
     pub fn mux_rate(&self) -> u32 {
-        self.mux_rate
+        self.mux_rate.unwrap_or(DEFAULT_MUX_RATE)
     }
 
     /// The highest data rate of the new file.
     pub fn bytes_per_second(&self) -> u64 {
-        u64::from(self.mux_rate) * 50
+        u64::from(self.mux_rate()) * 50
     }
 
     pub fn choose_video(&mut self, path: PathBuf) {
@@ -137,11 +137,15 @@ impl Create {
     }
 
     pub fn set_frame_rate(&mut self, rate: Option<FrameRate>) {
-        self.frame_rate = rate;
+        self.frame_rate = rate.map(|r| r.name().to_owned());
     }
 
     pub fn set_mux_rate(&mut self, rate: u32) {
-        self.mux_rate = rate;
+        self.mux_rate = Some(rate);
+    }
+
+    pub fn use_default_mux_rate(&mut self) {
+        self.mux_rate = None;
     }
 
     /// Whether `output` is one of the input files, see [`Input::is_at`].
@@ -161,11 +165,18 @@ impl Create {
         let mut all: Vec<Problem> = refused(Place::Video, self.video.refusal()).into_iter().collect();
         if let Some(video) = self.video.ready() {
             all.extend(video.facts.check_pictures().err().map(|e| explain(&e)));
-            all.extend(video.facts.frame_rate(self.frame_rate).err().map(|e| explain(&e)));
+            if let Some(name) = self.frame_rate.as_ref().filter(|_| self.frame_rate().is_none()) {
+                all.push(Problem {
+                    place: Place::FrameRate,
+                    text: format!("Unknown frame rate {name:?}. Saving keeps it. Choose a rate before creating the PAMF."),
+                });
+            } else {
+                all.extend(video.facts.frame_rate(self.frame_rate()).err().map(|e| explain(&e)));
+            }
         }
         all.extend(refused(Place::Sound, self.sound.refusal()));
-        if self.mux_rate == 0 || self.mux_rate > MAX_MUX_RATE {
-            all.push(explain(&CreateError::MuxRateOutOfRange(self.mux_rate)));
+        if self.mux_rate() == 0 || self.mux_rate() > MAX_MUX_RATE {
+            all.push(explain(&CreateError::MuxRateOutOfRange(self.mux_rate())));
         }
         all
     }
@@ -183,7 +194,7 @@ impl Create {
         }
         let video = self.video.ready()?.clone();
         let sound = self.sound.ready().cloned();
-        let options = CreateOptions { frame_rate: self.frame_rate, mux_rate: self.mux_rate };
+        let options = CreateOptions { frame_rate: self.frame_rate(), mux_rate: self.mux_rate() };
         Some(CreateJob { video, sound, options })
     }
 
