@@ -16,8 +16,8 @@ Four static PPU archives, built for both ILP32 and LP64:
 
 Each archive defines the other 52 calls and only its own initializer; calling
 the other one is a link error.  **The AT3 and MP3 names currently hold the same
-archive and play PCM streams only**: the ATRAC3 and MP3 decoders come with a
-later batch, and the names exist now so link lines need no change then.
+archive and play PCM and VAG streams**: the ATRAC3 and MP3 decoders come
+with later batches, and the names exist now so link lines need no change then.
 
 **When to use which:**
 
@@ -52,7 +52,12 @@ initializer, as for any SPU work.
    512 frames (two `cellAudio` blocks) into the next pair of ring blocks
    (blocks 0 and 1, then 2 and 3, and so on, always in that order) and returns
    its address; it waits while that pair is being played, so start the port
-   first.  Without a bound port it renders into an internal buffer and returns that.  Then call
+   first.  The address points into the port's ring itself: read or change the period at
+   once, before that pair is played.  After that it holds silence, and later another
+   period.  Without a bound port it renders into an internal buffer and returns that,
+   and the next call uses it again.  Call early enough that at least one pair is still
+   waiting to be played: a call that starts one block before its pair and is held up
+   comes too late, and the port plays silence for that block.  Then call
    `cellMSSystemGenerateCallbacks` on the thread that should run the stream
    callbacks.
 5. `cellMSSystemClose` stops the worker and returns the system memory.
@@ -81,7 +86,7 @@ and the `cellMSSulpha*` calls leave it as it was.
 
 `cellMSStreamOpen` returns the lowest free stream number.  Set its format with
 `cellMSStreamSetInfo` (input type 16-bit PCM big- or little-endian, or 32-bit
-float; 1 to 8 channels; a pitch in Hz), give it a buffer with
+float, with 1 to 8 channels, or [VAG](#vag-streams) with 1 or 2; a pitch in Hz), give it a buffer with
 `cellMSStreamSetFirstRead` and, for gapless playback, the next one with
 `cellMSStreamSetSecondRead`, then `cellMSStreamPlay`.
 `cellMSStreamSetInfo` works once for each opened stream: a second call fails with
@@ -111,6 +116,41 @@ float; 1 to 8 channels; a pitch in Hz), give it a buffer with
 - **Pitch:** a stream reads `pitch / 48000` input frames per output frame;
   the position below one frame carries from period to period (a 44.1 kHz
   stream reads 470 frames, then 940 in total, then 1411).
+
+### VAG streams
+
+A stream with the input type `CELL_MS_ADPCM` plays the 16-byte blocks of a VAG file (28 samples
+each, about 3.5 times smaller than 16-bit PCM).  The SPU decodes them.  Pitch, volumes, fades,
+envelopes, the equaliser, loaded effects and the callbacks work as for PCM.
+
+- **Use it for** many or long sounds, where memory counts.  **Use PCM** when the samples must
+  stay exactly as they are, because VAG loses quality.
+- **Skip the header.**  A VAG file begins with 48 bytes that are no sound.  Give the stream the
+  address behind them and the size without them; otherwise they play as a short noise.
+- **Loops** are made with the buffers, not with the flags in the blocks, which do nothing here (as
+  on the platform).  Give the same buffer as the second one too, and it repeats without a gap:
+  `cellMSStreamSetSecondRead(s, data, size)`.
+- **Two channels** are one block for the left and one for the right in turn.  `cellMSStreamSetInfo`
+  refuses more than two with `CELL_MS_ERROR_INVAL`.
+- **Pitch** works up to 96000.  From there to 192000 the stream moves as at 96000.
+- **Position:** `cellMSStreamGetCurrentPlayPos` gives the start of the block that is playing (of the
+  pair of blocks with two channels).
+- **`initialOffset`** must be the start of a block inside the buffer: a multiple of 16, or of 32 with
+  two channels.  Everything else is refused with `CELL_MS_ERROR_INVAL`.  This is better than the
+  platform on purpose, which plays noise from such a start.
+- **Each block needs the samples before it.**  They are kept from one buffer to the next and over a
+  pause.  A stream that starts, and a new buffer from `cellMSStreamSetFirstRead`, begin without them.
+- **While a stream plays,** `cellMSStreamPlay` goes on at the same place and fades in again, and
+  `cellMSStreamSetFirstRead` starts the new buffer at its beginning.  The platform differs for VAG
+  streams: `Play` starts the buffer again, and `SetFirstRead` goes on in the new buffer at the old
+  position.
+- **Size:** if the last block is cut off, the samples that are there play.  Nothing behind the given size
+  is read.  A buffer below 16 bytes has no sound.
+
+The samples are not always those of `vagconv decode`, which rounds to whole numbers after each
+step.  This library follows the platform, which keeps fractions.  In a test with noise, 1903 of 3080 samples
+differed, by 1.4 of 32768 steps on average and 15 at most; very loud sounds that reach the limits can
+differ by thousands of steps.
 
 ## Core: volumes, pause, routing, masks
 
@@ -332,6 +372,15 @@ To write an effect, include `<cell/mstream_effect.h>` in an SPU program; the
 header has the link command and the rules.  Use effects for echoes, filters and
 delays.  For a plain tone control the equaliser costs less.
 
+**Stack:** the functions of an effect, with everything they call, have about 15 KiB of stack in
+the SPURS worker and 25 KiB in the SPU thread.  Stay well below 15 KiB.  Put large buffers into
+the work memory that each call gets (`CELL_MS_EFFECT_WORK_BYTES`, 40960 bytes), never into local
+arrays: four local arrays of 1024 floats are already too much.  Nothing checks this while the
+program runs.
+
+**DMA:** an effect that keeps data in main memory uses tag 2 (`CELL_MS_EFFECT_DMA_TAG`) and waits
+for all its transfers before it returns.  Tag 1 is the library's.
+
 **Cost:** each chain of effects takes two transforms per channel when it works on
 frequencies, plus the effects themselves.  Up to 16 streams with effects are
 rendered in one batch; more take further batches.
@@ -429,7 +478,8 @@ Catmull-Rom cubic above it, as the platform does.  The
 following are accepted, validated and stored, but not yet part of the sound;
 they arrive with later batches:
 
-- compressed input (ATRAC3, MP3).
+- compressed input: ATRAC3 and MP3.  `cellMSStreamSetInfo` returns success and the stream reads as
+  playing, but it is silent and its position does not move.  Decode such a sound to PCM first.
 
 ## Limits and costs
 
@@ -456,5 +506,8 @@ they arrive with later batches:
   and sub-frame position, and the SPU job record's layout);
   `tests/sdk/libmstream-core-mutants.sh` proves each named check catches a
   broken line.
+- `tests/sdk/libmstream-adpcm-test.sh` checks the VAG decoder against the measured rule in exact
+  arithmetic, the SPU's half against the PPU's, and whole streams against the same sound as PCM,
+  also through both SPU workers with transfers that happen as late as they may.
 - `tests/sdk/libmstream-eq-test.sh` (curves) and `tests/sdk/libmstream-eqmix-test.sh`
   (the filter and equalised streams) compare with measured values, with controls.

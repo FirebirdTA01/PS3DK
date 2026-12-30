@@ -3,6 +3,7 @@
 #include "ms_fft.h"
 #include "ms_fx_plan.h"
 #include "ms_mix.h"
+#include "ms_adpcm.h"
 
 /* ---- plan (PPU) ------------------------------------------------------------ */
 
@@ -21,6 +22,44 @@ static void copy_ahead(const ms_stream *st, uint32_t skip, uint8_t *dst, uint32_
 		if (!more) break;
 	}
 	if (done < bytes) memset(dst + done, 0, bytes - done);
+}
+
+/* The samples a CELL_MS_ADPCM stream has left in its playing buffer. */
+static uint64_t adpcm_left(const ms_stream *st)
+{
+	const uint32_t unit = (uint32_t)st->channels * MS_ADPCM_BLOCK, bytes = st->size[0] > st->offset ? st->size[0] - st->offset : 0;
+	return st->size[0] < MS_ADPCM_BLOCK ? 0 : (uint64_t)(bytes / unit) * MS_ADPCM_SAMPLES + ms_adpcm_samples(bytes % unit) - st->adpcm_at;
+}
+
+/* Copies the blocks of a CELL_MS_ADPCM stream from its cursor on, in the order copy_ahead has, each with the number
+ * of its samples (ms_adpcm.h): `groups` of them to dst, or, without dst, as many as `frames` need.  Returns the
+ * number of groups.  Never reads behind the end of a buffer. */
+static uint32_t copy_blocks(const ms_stream *st, uint32_t frames, uint8_t *dst, uint32_t groups)
+{
+	const uint8_t *const buf[2] = { st->buf[0], st->buf[1] };
+	const uint32_t size[2] = { st->size[0], st->size[1] }, unit = (uint32_t)st->channels * MS_ADPCM_BLOCK;
+	const int more = buf[1] && size[1];
+	uint32_t at = st->offset, count = 0, got = 0;
+	int b = 0, empty = 0, data = buf[0] != 0;
+	while (dst ? count < groups : got < frames) {
+		const uint32_t n = data ? ms_adpcm_group(size[b], at) : MS_ADPCM_SAMPLES;
+		if (!n) {
+			data = more && ++empty < 3;
+			b = !b; at = 0;
+			continue;
+		}
+		empty = 0;
+		const uint32_t left = data ? size[b] - at : 0, there = left < unit ? left : unit;
+		if (dst) {
+			memset(dst, 0, unit);
+			if (there) memcpy(dst, buf[b] + at, there);
+			for (uint32_t c = 0; c < unit; c += MS_ADPCM_BLOCK)
+				dst[c + 1] = (uint8_t)(data ? ms_adpcm_samples(there > c ? there - c : 0) : MS_ADPCM_SAMPLES);
+			dst += unit;
+		}
+		at += there; got += n; count++;
+	}
+	return count;
 }
 
 /* the buses' paths for the period being planned (computed by its first batch) */
@@ -75,7 +114,10 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		const int stopping = st->stop_pending && (st->status & MS_ST_ON);
 		/* measured: the first period after pause sounds, fading out, without advancing */
 		const int pause_fade = st->paused && st->fade_out && (st->status & MS_ST_ON);
-		const uint32_t fb = ms_frame_bytes(st->input_type, st->channels);
+		const int adpcm = st->input_type == MS_IN_ADPCM;   /* staged as blocks; its voices read the decoded samples */
+		const uint32_t fb = !adpcm ? ms_frame_bytes(st->input_type, st->channels) :
+		                    st->channels > MS_ADPCM_CHANNELS ? 0 :
+		                    ms_frame_bytes(MS_IN_PCM16_BE, st->channels);
 		const int plays = (st->status & MS_ST_ON) && (!st->paused || pause_fade) && (st->buf[0] || st->fx_tail) && fb && st->pitch > 0 &&
 		                  st->pitch <= MS_MAX_PITCH;   /* a pitch of 0 or above 4x stalls, as measured */
 		if (!plays) {
@@ -89,7 +131,8 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		}
 		/* resampling by Pitch / output rate, 16.16: linear up to half rate, Catmull-Rom above
 		 * (measured); the position below one input frame is carried across periods (measured) */
-		const uint32_t step = (uint32_t)(((uint64_t)(uint32_t)st->pitch << 16) / MS_OUTPUT_RATE);
+		const uint32_t rate = (uint32_t)(adpcm && st->pitch > MS_ADPCM_MAX_PITCH ? MS_ADPCM_MAX_PITCH : st->pitch);
+		const uint32_t step = (uint32_t)(((uint64_t)rate << 16) / MS_OUTPUT_RATE);
 		/* Measured: whatever changes (start, stop, pause, mute, bypass, any volume on the way
 		 * to the output, the equaliser) crosses over within one period: the sound as it was
 		 * falls while the sound as it is rises.  `fade_in` means that it was silent before.
@@ -109,12 +152,13 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		const uint32_t plain = ms_planned == NOT_STARTED ? (uint32_t)(falls + sounds) : 0;
 		int64_t planned = ms_planned != NOT_STARTED ? ms_planned : 0;
 		int64_t set = audible ? ms_stream_next_eq(st, ms_paths, ms_path_count, planned) : -1;
-		const uint32_t voices_needed = plain ? plain : set >= 0 || chain;
+		const uint32_t voices_needed = plain ? plain : set >= 0 || chain || adpcm;   /* a silent one is decoded too: it needs its history */
 		/* the frames the period touches, plus the next one the last frame interpolates toward */
 		const uint32_t played = set >= 0 || chain ? frames + MS_EQ_LOOKAHEAD : frames;
 		const uint32_t read_frames = (uint32_t)(((uint64_t)st->frac + (uint64_t)step * (played - 1u)) >> 16) + 2u;
 		/* staged: the previous frame (history), those frames, and one more for the cubic */
-		const uint32_t bytes = (read_frames + 2u) * fb;
+		const uint32_t groups = adpcm ? copy_blocks(st, st->adpcm_at + read_frames + 1u, 0, 0) : 0;
+		const uint32_t bytes = adpcm ? ms_adpcm_bytes(groups, st->channels) : (read_frames + 2u) * fb;
 		const uint32_t at = (used + 15u) & ~15u;
 		const uint32_t stage_end = plain ? at + bytes : ((at + bytes + 15u) & ~15u) + MS_EQ_BANDS * (uint32_t)sizeof(float);
 		const int fits = count + voices_needed <= max_voices && stage_end <= staging_cap;
@@ -139,15 +183,34 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			if (st->env_on && k < MS_ENV_BLOCKS) env_after = e;
 		}
 		const uint64_t end = (uint64_t)st->frac + (uint64_t)step * frames;   /* phase after the period */
+		ms_adpcm *blocks = 0;
 		if (voices_needed && fits) {   /* a voice larger than the whole area cannot be mixed (the caller sizes it for one) */
-			memcpy(staging + at, st->hist, fb);
-			copy_ahead(st, 0, staging + at + fb, bytes - fb);
+			if (adpcm) {
+				blocks = (ms_adpcm *)(void *)(staging + at);
+				memset(blocks, 0, sizeof *blocks);
+				memcpy(blocks->hist, st->adpcm_hist, sizeof blocks->hist);
+				blocks->groups = groups; blocks->channels = (uint32_t)st->channels;
+				blocks->stream = -1;
+				(void)copy_blocks(st, 0, (uint8_t *)(blocks + 1), groups);
+			} else {
+				memcpy(staging + at, st->hist, fb);
+				copy_ahead(st, 0, staging + at + fb, bytes - fb);
+			}
 			used = at + bytes;
 			ms_voice *base = &voices[count];   /* the stream's first voice here; its others are copies */
 			base->in_offset = at; base->in_frames = read_frames + 2u; base->phase = st->frac; base->step = step;
-			base->input_type = st->input_type; base->channels = st->channels;
+			base->input_type = st->input_type; base->channels = st->channels; base->adpcm = 0;
+			if (adpcm) {   /* it starts inside the first group; the frame before that is there as well */
+				base->adpcm = at + 1u; base->in_offset = at + ms_adpcm_pcm_at(groups, st->channels);
+				base->in_frames += st->adpcm_at; base->phase += st->adpcm_at << 16;
+				base->input_type = MS_IN_PCM16_BE;
+			}
 			base->target = MS_TARGET_OUTPUT; base->raw = 0;
 			memcpy(base->gain, gain, sizeof base->gain);
+			if (!plain && set < 0 && !chain) {   /* only decoded */
+				memset(base->dry, 0, sizeof base->dry); base->in_frames = 0; base->fade = 0; base->eq_offset = 0;
+				count++;
+			}
 			if (plain && falls) {   /* the sound as it was */
 				memcpy(base->dry, was, sizeof base->dry); base->fade = MS_FADE_OUT; base->eq_offset = 0;
 				count++;
@@ -181,7 +244,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			if (chain) {
 				const uint32_t end_at = chain_eq ? ((used + 15u) & ~15u) + MS_EQ_BANDS * (uint32_t)sizeof(float) : used;
 				if (count >= max_voices || end_at > staging_cap || !ms_fx_room()) { ms_planned = planned; break; }
-				const uint64_t left = st->fx_tail ? 0 : st->size[0] - st->offset;
+				const uint64_t left = st->fx_tail ? 0 : adpcm ? adpcm_left(st) * fb : st->size[0] - st->offset;
 				/* measured: 1 in the block whose first half has the last of the data, then 2, 3, ... */
 				const int state = st->fx_tail ? st->fx_tail++ :
 				                  (st->flags & MS_STREAM_AUTOCLOSE) && !ms_stream_queued(st) && left <= (end >> 16) * fb;
@@ -208,18 +271,22 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		if (pause_fade && !stopping) continue;   /* paused: the position and the envelope stay where they are */
 		/* advance the cursor by the whole frames this period moved past */
 		uint32_t whole = (uint32_t)(end >> 16);
-		if (whole) copy_ahead(st, (whole - 1u) * fb, st->hist, fb);   /* the last frame this period consumes */
+		if (whole && !adpcm) copy_ahead(st, (whole - 1u) * fb, st->hist, fb);   /* the last frame this period consumes */
 		/* measured: STOP, or a release that reaches 0, ends the stream in this period.  Its sound goes
 		 * on into the queued buffer, but a buffer that runs out in it raises no MOREDATA. */
 		const int released = st->releasing && st->release_value <= 0.0f;
-		if (stopping || released) {
+		const int ends = stopping || released;
+		if (adpcm) {
+			const uint32_t state = st->adpcm_state, keep = ms_adpcm_consume(sys, s, whole, !ends);
+			if (blocks) { blocks->stream = s; blocks->state = state; blocks->keep = keep; }
+		} else if (ends) {
 			const uint32_t left = st->size[0] > st->offset ? st->size[0] - st->offset : 0;
 			st->offset += whole * fb < left ? whole * fb : left;
-			if (released) st->releasing = 0;
-			ms_stream_finish(sys, s);
 		} else {
 			(void)ms_stream_consume(sys, s, whole * fb);
 		}
+		if (released) st->releasing = 0;
+		if (ends) ms_stream_finish(sys, s);
 		if (st->status & MS_ST_ON) st->frac = (uint32_t)(end & 0xFFFFu);
 		else { st->frac = 0; memset(st->hist, 0, sizeof st->hist); }   /* at its end: Play starts it again (measured) */
 		if (st->env_on) st->env_time += frames;
@@ -228,6 +295,18 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 	*next = s;
 	*staging_used = used;
 	return count;
+}
+
+/* The histories that a decoded batch brings back, for the streams that are still as they were planned. */
+static void take_histories(ms_system *sys, const ms_voice *voices, uint32_t count, const uint8_t *staging)
+{
+	for (uint32_t i = 0; i < count; i++) {
+		if (!voices[i].adpcm) continue;
+		const ms_adpcm *r = (const ms_adpcm *)(const void *)(staging + MS_ADPCM_AT(&voices[i]));
+		if (r->stream < 0 || r->stream >= sys->config.streams) continue;
+		ms_stream *st = &sys->streams[r->stream];
+		if (st->adpcm_state == r->state) memcpy(st->adpcm_hist, r->next, sizeof st->adpcm_hist);
+	}
 }
 
 /* ---- both ------------------------------------------------------------------ */
@@ -248,10 +327,14 @@ int ms_signal_period(ms_system *sys, uint32_t frames, ms_voice *voices, uint32_t
 		if (sys->fx_ready) ms_fx_close(sys, final);
 		failed = 1;
 		if (render(ctx, n, used, batch, final) != 0) {
+			/* its streams have moved on, and nobody has decoded what they passed */
+			ms_adpcm_batch(voices, n, staging);
+			take_histories(sys, voices, n, staging);
 			if (sys->fx_ready) { ms_fx_failed(sys); ms_fx_end(sys); }
 			return -1;
 		}
 		failed = 0;
+		take_histories(sys, voices, n, staging);
 		if (sys->fx_ready) ms_fx_done(sys, sys->fx_alive);
 		batch = MS_BATCH_MORE;
 	} while (!final);
@@ -265,6 +348,7 @@ static int ppu_render(void *ctx, uint32_t count, uint32_t staged, int batch, int
 {
 	const struct ms_ppu_render *r = ctx;
 	(void)staged; (void)final;
+	ms_adpcm_batch(ms_voices, count, ms_stage);
 	ms_render_period(ms_voices, count, ms_stage, r->out, r->frames, batch);
 	return 0;
 }

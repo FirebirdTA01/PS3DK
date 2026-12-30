@@ -26,6 +26,7 @@
 #else
 #include <sys/spu_thread.h>
 #endif
+#include "ms_adpcm.h"
 #include "ms_job.h"   /* through -I. so the depfile names ./ms_job.h, which make matches */
 #ifdef MS_FX_WORKER
 #include <stddef.h>
@@ -136,6 +137,10 @@ static void serve(uint64_t job_ea)
 		if (count) dma(0, voices, job.voices_ea, count * (uint32_t)sizeof(ms_voice));
 		if (count && staged) dma(0, stage, job.staging_ea, staged);
 		dma_wait();
+		ms_adpcm_batch(voices, count, stage);
+		for (uint32_t i = 0; i < count; i++)   /* their histories go back; the PPU reads them after the completion below */
+			if (voices[i].adpcm && (!i || voices[i].adpcm != voices[i - 1].adpcm))
+				dma(1, stage + MS_ADPCM_AT(&voices[i]), job.staging_ea + MS_ADPCM_AT(&voices[i]), sizeof(((ms_adpcm *)0)->next));
 		ms_render_period(voices, count, stage, period, frames, (int)job.batch);
 #endif
 		if (job.final) {

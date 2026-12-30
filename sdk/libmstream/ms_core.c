@@ -401,7 +401,9 @@ int ms_stream_open(ms_system *sys)
 	for (int i = 0; i < sys->config.streams; i++) {
 		ms_stream *st = &sys->streams[i];
 		if (st->status == MS_ST_CLOSED) {
+			const uint32_t state = st->adpcm_state;
 			memset(st, 0, sizeof *st);
+			st->adpcm_state = state + 1u;   /* never the number of a batch that runs for its last life */
 			st->status = MS_ST_OFF;
 			st->prio_level = MS_PRIORITY_OFF;
 			st->pitch = MS_OUTPUT_RATE; st->channels = 1;   /* measured */
@@ -433,7 +435,7 @@ int ms_stream_play(ms_system *sys, int s)
 {
 	ms_stream *st = stream_at(sys, s);
 	if (!st || st->status == MS_ST_CLOSED) return -1;
-	if (!(st->status & MS_ST_ON)) st->fx_tail = st->fx_told = 0;
+	if (!(st->status & MS_ST_ON)) { ms_adpcm_reset(st); st->fx_tail = st->fx_told = 0; }
 	st->status |= MS_ST_ON | MS_ST_PENDING;   /* measured: 17 until mixed once */
 	st->fade_in = 1;                          /* measured: the first period fades in */
 	return 0;
@@ -510,6 +512,61 @@ void ms_stream_finish(ms_system *sys, int s)
 	st->status = closes ? MS_ST_CLOSED : MS_ST_OFF;
 }
 
+/* The playing buffer is used up.  Returns 1 when the queued one plays now, 0 at the end of the data. */
+static int buffer_ended(ms_system *sys, int s)
+{
+	ms_stream *st = &sys->streams[s];
+	if (!ms_stream_queued(st)) {   /* measured: the end, with one event of size 0 and no MOREDATA */
+		st->buf[1] = 0; st->size[1] = 0;
+		st->offset = 0;   /* Play starts the same buffer again (measured) */
+		if (st->fx_on && (st->flags & MS_STREAM_AUTOCLOSE)) {   /* its effects decide when it closes (measured) */
+			st->buf[0] = 0; st->size[0] = 0;
+			st->fx_tail = 2;   /* this period's block has got state 1 */
+			return 0;
+		}
+		ms_stream_finish(sys, s);
+		return 0;
+	}
+	/* measured: MOREDATA carries the finished buffer and its size.  The two buffers take
+	 * turns: the finished one is queued again, unless the application sets another */
+	const uint8_t *const finished = st->buf[0];
+	const uint32_t size = st->size[0];
+	ms_event_push(sys, s, MS_CB_MOREDATA, finished, (int)size);
+	st->buf[0] = st->buf[1]; st->size[0] = st->size[1];
+	st->buf[1] = finished; st->size[1] = size;
+	st->offset = 0;
+	return 1;
+}
+
+void ms_adpcm_reset(ms_stream *st)
+{
+	st->adpcm_state++;
+	memset(st->adpcm_hist, 0, sizeof st->adpcm_hist);
+}
+
+uint32_t ms_adpcm_consume(ms_system *sys, int s, uint32_t frames, int turns)
+{
+	ms_stream *st = stream_at(sys, s);
+	uint32_t groups = 0;
+	if (!st || !(st->status & MS_ST_ON) || !st->buf[0]) return 0;
+	st->adpcm_at += frames;
+	for (int empty = 0;;) {
+		const uint32_t n = ms_adpcm_group(st->size[0], st->offset);
+		if (n) {
+			if (st->adpcm_at < n) break;
+			st->adpcm_at -= n;
+			const uint32_t left = st->size[0] - st->offset, unit = (uint32_t)st->channels * MS_ADPCM_BLOCK;
+			st->offset += left < unit ? left : unit;
+			groups++; empty = 0;
+			continue;
+		}
+		if (!turns) { st->adpcm_at = 0; break; }
+		if (++empty > 2) st->size[1] = 0;   /* two buffers without a sample: they would take turns for ever */
+		if (!buffer_ended(sys, s)) { st->adpcm_at = 0; break; }
+	}
+	return groups;
+}
+
 uint32_t ms_stream_consume(ms_system *sys, int s, uint32_t bytes)
 {
 	ms_stream *st = stream_at(sys, s);
@@ -520,27 +577,7 @@ uint32_t ms_stream_consume(ms_system *sys, int s, uint32_t bytes)
 		const uint32_t take = bytes - done < left ? bytes - done : left;
 		st->offset += take;
 		done += take;
-		if (st->offset == st->size[0]) {
-			if (!ms_stream_queued(st)) {   /* measured: the end, with one event of size 0 and no MOREDATA */
-				st->buf[1] = 0; st->size[1] = 0;
-				st->offset = 0;   /* Play starts the same buffer again (measured) */
-				if (st->fx_on && (st->flags & MS_STREAM_AUTOCLOSE)) {   /* its effects decide when it closes (measured) */
-					st->buf[0] = 0; st->size[0] = 0;
-					st->fx_tail = 2;   /* this period's block has got state 1 */
-					break;
-				}
-				ms_stream_finish(sys, s);
-				break;
-			}
-			/* measured: MOREDATA carries the finished buffer and its size.  The two buffers take
-			 * turns: the finished one is queued again, unless the application sets another */
-			const uint8_t *const finished = st->buf[0];
-			const uint32_t size = st->size[0];
-			ms_event_push(sys, s, MS_CB_MOREDATA, finished, (int)size);
-			st->buf[0] = st->buf[1]; st->size[0] = st->size[1];
-			st->buf[1] = finished; st->size[1] = size;
-			st->offset = 0;
-		}
+		if (st->offset == st->size[0] && !buffer_ended(sys, s)) break;
 	}
 	return done;
 }

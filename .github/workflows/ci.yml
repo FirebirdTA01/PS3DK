@@ -2510,6 +2510,11 @@ jobs:
       - name: Test the libmstream stream record calls and their controls
         run: bash tests/sdk/libmstream-stream-test.sh
 
+      # VAG streams: the decoder in exact arithmetic, its SPU half through stand-in intrinsics,
+      # and streams against the same sound as PCM, with controls.
+      - name: Test the libmstream VAG streams and their controls
+        run: bash tests/sdk/libmstream-adpcm-test.sh
+
       # Every successful libmstream call clears the last error, with two exceptions and controls.
       - name: Test the last error of libmstream and its controls
         run: bash tests/sdk/libmstream-lasterror-test.sh

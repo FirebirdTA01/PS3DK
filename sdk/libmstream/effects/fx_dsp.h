@@ -29,7 +29,7 @@ static inline int fx_quads(const CellMSEffectInfo *info)
 #ifdef __SPU__
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>
-#define FX_TAG 2u
+#define FX_TAG ((unsigned)CELL_MS_EFFECT_DMA_TAG)
 static inline void fx_get(void *ls, uint32_t ea, uint32_t bytes) { mfc_get(ls, ea, bytes, FX_TAG, 0, 0); }
 static inline void fx_put(const void *ls, uint32_t ea, uint32_t bytes) { mfc_put((volatile void *)ls, ea, bytes, FX_TAG, 0, 0); }
 static inline void fx_wait(void) { mfc_write_tag_mask(1u << FX_TAG); (void)mfc_read_tag_status_all(); }

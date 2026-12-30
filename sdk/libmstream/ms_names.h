@@ -5,6 +5,10 @@
 #ifndef MS_NAMES_H
 #define MS_NAMES_H
 
+#define ms_adpcm_batch             __ps3dk_ms_adpcm_batch
+#define ms_adpcm_consume           __ps3dk_ms_adpcm_consume
+#define ms_adpcm_decode            __ps3dk_ms_adpcm_decode
+#define ms_adpcm_reset             __ps3dk_ms_adpcm_reset
 #define ms_bus_paths               __ps3dk_ms_bus_paths
 #define ms_stream_next_eq          __ps3dk_ms_stream_next_eq
 #define ms_dsp_find                __ps3dk_ms_dsp_find
