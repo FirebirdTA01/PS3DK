@@ -1611,8 +1611,7 @@ jobs:
       - name: Test that the SPU compiler stores to a vector element with a variable index
         run: bash tests/sdk/spu-vector-element-index-test.sh
 
-      # Skips without PS3DEV.
-      - name: Test that the PSGL runtime needs libfs only to read files
+      - name: Test PSGL file reads and static links without libfs
         run: bash tests/sdk/psgl-file-access-test.sh
 
       # Skips without PS3DEV.
@@ -2055,6 +2054,9 @@ jobs:
       # COPY / REFERENCE forms and COPY-mode cancel misuse fail to compile.
       - name: Test libdaisy port cancel semantics and mode checks
         run: bash tests/sdk/daisy-pipe-host-test.sh
+
+      - name: Test the SPU Daisy link line
+        run: bash tests/sdk/daisy-link-test.sh
 
       # The simdmath f4fast forms on the host: each form over its documented
       # domain against double-precision libm, with 12-bit estimates.

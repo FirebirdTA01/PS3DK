@@ -78,6 +78,32 @@ for abi in "" -mlp64; do
        [ "$(defined libb_stub.a fb)" -ge 1 ]
     then ok "the module and one archive per library ($n)"; else fail "the module and its archives ($n)"; fi
 
+    # The output stem identifies a possible stale archive, even with -o in
+    # another directory. Stub archives are always written in the working directory.
+    mkdir empty; cd empty || exit 1
+    mkdir out
+    cat > plain.c <<'C'
+#include <sys/prx.h>
+SYS_MODULE_INFO(plain, 0, 1, 0);
+SYS_MODULE_START(st);
+int st(size_t n, void *p) { (void)n; (void)p; return SYS_PRX_RESIDENT; }
+C
+    if gcc -c plain.c && gcc -mprx -zgenprx -zgenstub plain.o -o out/liba.prx &&
+       [ -f out/liba.prx ] && [ ! -e liba_stub.a ] &&
+       [ "$(grep -c 'no stub' log)" = 1 ] && ! grep -q 'Old archive' log &&
+       "$gen" check out/liba.prx >> log 2>&1
+    then ok "module without a library ($n)"; else fail "module without a library ($n)"; fi
+    if gcc -mprx -zgenstub plain.o -o only.prx; then fail "no library for a stub accepted ($n)"
+    elif [ ! -e only.prx ] && grep -q 'module exports no library' log; then ok "no library for a stub refused ($n)"
+    else fail "wrong error for a stub without a library ($n)"; fi
+    if gcc -mprx -zgenprx -zgenstub ../a.o -o out/liba.prx &&
+       cp liba_stub.a saved.a && cp libb_stub.a saved.b &&
+       gcc -mprx -zgenprx -zgenstub plain.o -o out/liba.prx &&
+       [ "$(grep -c 'no stub' log)" = 1 ] && grep -q 'no stub.*Old archive liba_stub\.a' log &&
+       ! grep -q 'libb_stub' log && cmp saved.a liba_stub.a && cmp saved.b libb_stub.a
+    then ok "old archive named and kept ($n)"; else fail "old archive named and kept ($n)"; fi
+    cd ..; : > log
+
     mkdir stubs; cp a.c stubs; cd stubs || exit 1; : > log
     if gcc -DOTHER -c a.c && gcc -mprx -zgenstub a.o -o none.prx && [ ! -e none.prx ] && [ -f liba_stub.a ]
     then ok "archives alone, with an undefined symbol ($n)"; else fail "archives alone ($n)"; fi
