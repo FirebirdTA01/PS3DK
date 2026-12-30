@@ -431,6 +431,14 @@ jobs:
       - name: Test the SPU VAG mixer sample
         run: bash tests/sdk/hello-spu-vag-test.sh
 
+      # The libmstream VAG sample on the host: its echo effect on the DMA mock
+      # against the definition, the whole piece for voices and loudness; mutants.
+      - name: Test the libmstream VAG sample's music and echo
+        run: bash tests/sdk/hello-mstream-vag-test.sh
+
+      - name: Test that the libmstream samples link the archive that fits
+        run: bash tests/sdk/cmake-mstream-archive-test.sh
+
       - name: Test ps3_add_vag builds and rebuilds VAG files
         run: bash tests/sdk/cmake-add-vag-test.sh
 

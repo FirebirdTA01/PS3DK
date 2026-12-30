@@ -4,7 +4,7 @@ Loads VAG files, decodes them on the PPU and plays them through `cellAudio`:
 first a tune without a loop, to its end, then the same tune with its loop,
 three times round and a fade.  **Quit** on the XMB ends it at any time.
 
-**Neither RPCS3 nor a PS3 has played it yet.**
+**RPCS3 has played it to the end, with 32-bit and 64-bit pointers.  A PS3 has not played it yet.**
 
 ## From the sound to the program
 

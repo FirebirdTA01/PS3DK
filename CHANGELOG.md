@@ -57,7 +57,8 @@ The version stamped into builds is generated from the most recent
   silent; now it sounds, decoded on the SPU, with one or two channels.  The samples follow the platform's
   arithmetic, not that of `vagconv decode`.  `cellMSStreamSetInfo` refuses more than two channels and an
   `initialOffset` that is not at a block inside the buffer.
-  Guide: `docs/sdk/libmstream.md`.
+  Guide: `docs/sdk/libmstream.md`; sample: `samples/audio/hello-mstream-vag`, with loops, notes that close
+  themselves and an echo effect of its own.  It has not been run on a console yet.
 
 - **Sample `hello-ppu-xmb-icon`: an animated icon on the XMB.**  Its build makes an `ICON1.PAM`
   with `pamftool create` and puts it into the package.  The video and the script that draws it are
@@ -269,6 +270,10 @@ The version stamped into builds is generated from the most recent
   for the manual dependencies needed with those versions and with cgcomp.
   On Unix the new option refuses file names ending in a backslash or containing
   a backslash immediately before `#` because Make and Ninja read them differently.
+
+- **Samples `hello-mstream-1` and `hello-mstream-2`: `MSTREAM_SPURS` can be changed in a build folder that
+  exists.**  The folder went on with the first `libmstream` archive, and the link failed.  An old build
+  folder is put right as well; an archive named with `MSTREAM_ARCHIVE` still wins.
 
 - **`pamftool mux --force` and `extract --force` no longer write over their own input.**  With the
   template or a stream as the output of `mux`, or an input in the output folder that has the name of a
