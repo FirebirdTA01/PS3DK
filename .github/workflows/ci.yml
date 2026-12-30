@@ -3160,6 +3160,8 @@ jobs:
         run: bash tests/shader-compiler/fp-copy-analysis-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "rsx-cg: fixed numbers at build time"
         run: bash tests/shader-compiler/fp-fixed-numbers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Compare short-circuit roots with a fresh search
+        run: bash tests/shader-compiler/short-circuit-visits-test.sh
       - name: "rsx-cg: loads of 0 into register parts that nothing wrote"
         run: bash tests/shader-compiler/fp-zero-loads-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Check the order of fragment modifier folds

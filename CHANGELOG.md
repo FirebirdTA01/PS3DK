@@ -241,6 +241,11 @@ The version stamped into builds is generated from the most recent
   parameter table has an entry for each `v[i][j]`, as on the established compiler.  Using a whole row,
   or such an array inside a struct, is refused by name.
 
+- **`rsx-cg-compiler`: square roots behind `&&` and `||` take less work to compile.**  The check whether such a
+  root may be computed ahead built a set of visited values for each search; it marks them in an array now.  One
+  large fragment shader takes 10 % fewer host instructions to compile, others as many as before.  The programs
+  are the same.
+
 - **`rsx-cg-compiler`: input arrays share no slot with other inputs.**  `float4 v[2], float4 b`
   without semantics could give `b` or a second array the slot of an element of `v`, and the program
   read a wrong value.  Every element that is read now has a slot of its own, as on the established
