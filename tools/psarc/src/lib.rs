@@ -1149,8 +1149,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, dir.join("Sub")).unwrap();
-        #[cfg(not(unix))]
-        return; // symlink test is unix-only here
+        if cfg!(not(unix)) { return; } // symlink test is unix-only here
         let files = vec![input("Sub/rand.bin", vec![1, 2, 3])];
         let f = create(&files, &CreateOptions::default()).unwrap();
         let arc = parse(&f).unwrap();
@@ -1173,8 +1172,7 @@ mod tests {
         std::fs::write(&outside, b"secret").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, dir.join("target")).unwrap();
-        #[cfg(not(unix))]
-        return;
+        if cfg!(not(unix)) { return; }
         let files = vec![input("target", vec![1, 2, 3])];
         let f = create(&files, &CreateOptions::default()).unwrap();
         let arc = parse(&f).unwrap();

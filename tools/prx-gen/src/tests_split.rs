@@ -317,29 +317,7 @@ fn elf(f: &Fixture) -> Elf {
     Elf::parse(build_elf(f)).expect("fixture parses")
 }
 
-struct TempDir(std::path::PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> TempDir {
-        let mut p = std::env::temp_dir();
-        p.push(format!(
-            "prx-gen-split-{tag}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&p).unwrap();
-        TempDir(p)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use super::tests::TempDir;
 
 fn opts() -> crate::build::BuildOptions {
     crate::build::BuildOptions {
@@ -354,8 +332,8 @@ fn opts() -> crate::build::BuildOptions {
 /// Build the fixture into a module; returns the temp dir (kept alive) and path.
 fn build(tag: &str, f: &Fixture) -> anyhow::Result<(TempDir, std::path::PathBuf)> {
     let dir = TempDir::new(tag);
-    let input = dir.0.join("in.elf");
-    let output = dir.0.join("out.prx");
+    let input = dir.join("in.elf");
+    let output = dir.join("out.prx");
     std::fs::write(&input, build_elf(f)).unwrap();
     crate::build::build(&input, &output, &opts())?;
     Ok((dir, output))

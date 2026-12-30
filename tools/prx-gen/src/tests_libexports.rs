@@ -9,7 +9,7 @@
 
 use super::libexports::{self, Filled, MAGIC};
 use super::tests::{synth_elf, ADDRS, LIBENT, NAME_STR, NIDS, OPD, SEG_MEMSZ};
-use crate::elf::{rd_u16, rd_u32, wr_u16, wr_u32, wr_u64, Elf, SHT_PROGBITS, SHDR_SIZE};
+use crate::elf::{rd_u16, rd_u32, wr_u32, wr_u64, Elf, SHT_PROGBITS, SHDR_SIZE};
 use crate::module;
 
 const KIND_LIBRARY: u32 = 0;
