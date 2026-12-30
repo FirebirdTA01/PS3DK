@@ -14,22 +14,25 @@ CONFIG = 'Core:\n  PPU Decoder: Recompiler (LLVM)\nMiscellaneous:\n  GDB Server:
 EXPECTED = CONFIG.replace('Recompiler (LLVM)', 'Interpreter (static)').replace('127.0.0.1:1', '127.0.0.1:2345')
 
 class LauncherTests(unittest.TestCase):
-    def run_case(self, case, *, nogdb=False, existing=False, gdb_rc=0, emulator_rc=0, timeout=False, spawn=False, missing=False, old_time=False, stale=False, locked=False):
+    def run_case(self, case, *, nogdb=False, existing=False, gdb_rc=0, emulator_rc=0, timeout=False, spawn=False, missing=False, old_time=False, stale=False, locked=False, guest=None):
         d = OUT / (case + ' paths with spaces')
         d.mkdir(exist_ok=False)
         app = d / 'app'; app.mkdir()
         binary = app / 'app.fake.self'; binary.write_text('fixture')
-        init = app / 'app.gdbinit'; init.write_text('fixture')
+        init = app / 'app.gdbinit'
+        init.write_text('set var __ps3dk_debug_go = 1\n' if guest is not None else 'fixture')
         marker = app / 'ps3dk-debug-wait'
         if existing: marker.write_text('owned by another invocation')
         if missing: binary.unlink()
         env = dict(os.environ, CASE_DIR=str(d), CASE_NO_GDB=str(int(nogdb)), CASE_GDB_RC=str(gdb_rc), CASE_EMULATOR_RC=str(emulator_rc),
                    CASE_TIMEOUT=str(int(timeout)), CASE_SPAWN=str(int(spawn)), CASE_OLD_TIME=str(int(old_time)), CASE_STALE=str(int(stale)), CASE_LOCKED=str(int(locked)))
+        lookup = 'ps3dk-debug-wait' if guest else 'ps3dk-debug-wait2'
+        env['GUEST_LOG'] = f'sys_fs: sys_fs_stat(path=\u201c/app_home/{lookup}\u201d, sb=*0x1)'
         if os.name == 'nt':
             emulator = d / 'rpcs3.exe'; emulator.write_text('model')
             (d / 'config').mkdir(); cfg = d / 'config/config.yml'
             (d / 'log').mkdir()
-            gdb = d / 'gdb.ps1'; gdb.write_text('exit ([int]$env:CASE_GDB_RC)\n')
+            gdb = d / 'gdb.ps1'; gdb.write_text('New-Item "$env:CASE_DIR/attached" -ItemType File\nexit ([int]$env:CASE_GDB_RC)\n')
             model = d / 'model.ps1'
             model.write_text(r'''
 $ErrorActionPreference='Stop'
@@ -39,7 +42,7 @@ function Start-Process {
  $cfg=$ArgumentList[[Array]::IndexOf($ArgumentList,'--config')+1].Trim('"')
  $obj=@{args=$ArgumentList;marker=(Test-Path -LiteralPath "$env:CASE_DIR/app/ps3dk-debug-wait");config=[IO.File]::ReadAllText($cfg);runConfig=$cfg;window=$WindowStyle}
  $obj|ConvertTo-Json -Depth 4|Set-Content "$env:CASE_DIR/observed.json"
- if($env:CASE_TIMEOUT -ne '1'){[IO.File]::WriteAllText("$env:CASE_DIR/log/RPCS3.log","config $(if($env:CASE_STALE -eq '1'){'prior-run.yml'}else{$cfg})`nGDB: Started listening on '127.0.0.1:2345'");if($env:CASE_OLD_TIME -eq '1'){(Get-Item "$env:CASE_DIR/log/RPCS3.log").LastWriteTime=(Get-Date).AddDays(-1)}}
+ if($env:CASE_TIMEOUT -ne '1'){[IO.File]::WriteAllText("$env:CASE_DIR/log/RPCS3.log","config $(if($env:CASE_STALE -eq '1'){'prior-run.yml'}else{$cfg})`nGDB: Started listening on '127.0.0.1:2345'`n$env:GUEST_LOG");if($env:CASE_OLD_TIME -eq '1'){(Get-Item "$env:CASE_DIR/log/RPCS3.log").LastWriteTime=(Get-Date).AddDays(-1)}}
  if($env:CASE_LOCKED -eq '1'){$script:lockedLog=New-Object IO.FileStream("$env:CASE_DIR/log/RPCS3.log",[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete),4096,[IO.FileOptions]::DeleteOnClose)}
  $p=[pscustomobject]@{HasExited=$false;Id=12345;ExitCode=[int]$env:CASE_EMULATOR_RC}
  $p|Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {$this.HasExited=$true}
@@ -70,7 +73,7 @@ signal.signal(signal.SIGTERM,stopped)
 (d/'observed.json').write_text(json.dumps({'args':args,'marker':(d/'app/ps3dk-debug-wait').exists(),'config':cfg.read_text(),'runConfig':str(cfg)}))
 if os.environ['CASE_TIMEOUT']!='1':
  log=d/'rpcs3/RPCS3.log'
- log.write_text('config '+('prior-run.yml' if os.environ['CASE_STALE']=='1' else str(cfg))+chr(10)+"GDB: Started listening on '127.0.0.1:2345'")
+ log.write_text('config '+('prior-run.yml' if os.environ['CASE_STALE']=='1' else str(cfg))+chr(10)+"GDB: Started listening on '127.0.0.1:2345'"+chr(10)+os.environ['GUEST_LOG'])
  if os.environ['CASE_OLD_TIME']=='1':os.utime(log,(1,1))
 if os.environ['CASE_NO_GDB']=='1':
  time.sleep(.8)
@@ -79,7 +82,7 @@ else:time.sleep(10)
 ''')
             emulator.chmod(0o755)
             if spawn: emulator.write_text('#!/missing/interpreter\n')
-            gdb = d / 'gdb-model'; gdb.write_text('#!/bin/sh\nexit "$CASE_GDB_RC"\n'); gdb.chmod(0o755)
+            gdb = d / 'gdb-model'; gdb.write_text('#!/bin/sh\ntouch "$CASE_DIR/attached"\nexit "$CASE_GDB_RC"\n'); gdb.chmod(0o755)
             argv = ['sh', str(ROOT / 'scripts/ps3dk-debug-rpcs3.sh'), '--self', str(binary), '--gdbinit', str(init),
                     '--rpcs3', str(emulator), '--gdb', str(gdb), '--timeout', '0' if timeout else '3']
             if nogdb: argv.append('--no-gdb')
@@ -115,6 +118,15 @@ else:time.sleep(10)
             self.assertFalse((d / 'stopped.txt').exists(), 'terminated process before owning one')
         return r, observed
 
+    def test_guest_wait(self):
+        r, _ = self.run_case('guest-ready', guest=True)
+        self.assertEqual(r.returncode, 0)
+        self.assertTrue((OUT / 'guest-ready paths with spaces/attached').exists())
+    def test_listener_before_guest(self):
+        r, _ = self.run_case('guest-missing', guest=False)
+        self.assertFalse((OUT / 'guest-missing paths with spaces/attached').exists())
+        self.assertEqual(r.returncode, 2)
+        self.assertIn(b'ps3dk-debug-wait', r.stdout + r.stderr)
     def test_success(self):
         r, observed = self.run_case('success'); self.assertEqual(r.returncode, 0); self.assertIsNotNone(observed)
     @unittest.skipUnless(os.name == 'nt', 'Windows handle-sharing contract')
@@ -125,7 +137,7 @@ else:time.sleep(10)
     def test_stale_log_refused(self):
         r, _ = self.run_case('stale-log', stale=True); self.assertEqual(r.returncode, 2)
     def test_external_gdb(self):
-        r, observed = self.run_case('external', nogdb=True); self.assertEqual(r.returncode, 0); self.assertIsNotNone(observed)
+        r, observed = self.run_case('external', nogdb=True, guest=True); self.assertEqual(r.returncode, 0); self.assertIsNotNone(observed)
         self.assertIn('Ctrl-C', r.stdout.decode(errors='replace'))
     def test_external_gdb_failure(self):
         r, _ = self.run_case('external-failure', nogdb=True, emulator_rc=7); self.assertEqual(r.returncode, 7)
