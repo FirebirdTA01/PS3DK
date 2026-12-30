@@ -1,0 +1,1 @@
+static const unsigned char mix_worker_bin[4] = { 0x7f, 0x45, 0x4c, 0x46 };

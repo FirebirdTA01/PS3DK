@@ -265,6 +265,7 @@ than at link time.
 | `ps3_add_spu_image(<target> NAME ... SOURCES ...)` | build an SPU program and link it into a PPU target | [spu-elf-to-ppu-obj.md](spu-elf-to-ppu-obj.md) |
 | `ps3_add_prx`, `ps3_add_sprx`, `ps3_prx_stub_library`, `ps3_prx_export_roundtrip` | PRX modules and their importers | [prx-gen.md](prx-gen.md) |
 | `ps3_make_sdata(<output> <input> ...)` | SDATA files for `cellFsSdataOpen` | [make-sdata.md](make-sdata.md) |
+| `ps3_add_vag(<project.vagproj> ...)` | VAG files from a `vagconv` project file | [vagconv.md](vagconv.md#in-a-cmake-build) |
 | `ps3_add_pkg(<target> CONTENTID ...)` | installable `.pkg` | [pkg.md](pkg.md) |
 
 #### ps3_add_self

@@ -1,0 +1,8 @@
+{
+  "project": "vag",
+  "version": 1,
+  "input": "bass.wav",
+  "output": "bass.vag",
+  "name": "bass",
+  "loop": "file"
+}
