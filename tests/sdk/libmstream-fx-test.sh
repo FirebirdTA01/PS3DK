@@ -58,9 +58,11 @@ controls=(
     'ms_fx_render.c s/bands\[i\] \*= more\[i\]/bands[i] = more[i]/'
     'ms_fx_render.c s/		ms_fx_put_params(param\[s\].*//'
     'ms_fx_render.c s/	leave();   .*the effects write over the block.*//'
-    'ms_mix.c s/adpcm ? adpcm_left(st) \* fb : st->size/st->size/'
+    'ms_mix.c s/adpcm ? ms_adpcm_left(st) \* fb : st->size/st->size/'
     'ms_mix.c s/ || chain || adpcm;/ || chain;/'
     'ms_fx_render.c s/^	decode(voices, count, staging_ea);//'
+    'ms_mix.c s/state, !(st->status \& MS_ST_PRIO_MUTE), ms_paths/state, audible, ms_paths/'
+    'ms_mix.c s/state, !(st->status \& MS_ST_PRIO_MUTE), ms_paths/state, 1, ms_paths/'
 )
 flags="-O1 -Wno-unused"   # of the controls; the unchanged library must pass with them too
 build "$src" "$work/plain" "$flags" && timeout 60 "$work/plain" > "$work/plain.log" 2>&1 \

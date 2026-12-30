@@ -11,7 +11,7 @@ lib=$root/sdk/libmstream
 build() {   # build SOURCE_DIR OUTPUT
     "$CC" -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I"$1" \
         -I"$root/tests/sdk/libmstream-host-include" -idirafter "$root/sdk/include" "$1/ms_api.c" "$1/ms_core.c" "$1/ms_dsp.c" \
-        "$1/ms_render.c" "$1/ms_fft.c" "$root/tests/sdk/libmstream-stream-host.c" -lm -o "$2"
+        "$1/ms_mix.c" "$1/ms_adpcm.c" "$1/ms_fx_plan.c" "$1/ms_render.c" "$1/ms_fft.c" "$root/tests/sdk/libmstream-stream-host.c" -lm -o "$2"
 }
 build "$lib" "$work/good" || { echo "$name: FAIL build"; exit 1; }
 timeout 20 "$work/good" || { echo "$name: FAIL host test"; exit 1; }

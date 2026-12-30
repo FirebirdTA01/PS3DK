@@ -520,6 +520,7 @@ int main(void)
 			ms_mix_period(&ks, o, MS_PERIOD_FRAMES);
 			CHECK("silent after the end", o[0] == 0.0f && o[8 * 300] == 0.0f && ms_events_deliver(&ks) == 0);
 			if (c < 3) {
+				CHECK("the end: the place is the beginning of the buffer again", x->offset == 0);
 				ms_stream_play(&ks, 0); ms_mix_period(&ks, o, MS_PERIOD_FRAMES);
 				CHECK("Play after the end starts the same buffer again", fabsf(o[0] * 32768.0f - 40.0f) < 0.01f);
 				CHECK("with the same length", o[8 * 250] == 0.0f || c != 2);

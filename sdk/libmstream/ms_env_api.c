@@ -53,6 +53,7 @@ int cellMSEnvSetup(const int streamNo, CellMSEnvelope *env)
 	st->env_loop = env->LoopStart == CELL_MS_ENVELOPE_NO_LOOP ? MS_ENV_NO_LOOP : env->LoopStart;
 	st->env_exp = env->Type == CELL_MS_ENVELOPE_EXP;
 	st->env_time = 0;
+	st->release_value = 1.0f;   /* measured: a release that is under way starts again */
 	st->env_on = 1;
 	return 0;
 }

@@ -193,13 +193,13 @@ void cellMSCoreStop(int chNo, const int flag)
 	ms_set_error(0);
 	ms_stream *st = live_stream(chNo);
 	if (!st) return;
-	/* measured: KEYOFF on a stream whose envelope has a release lets the envelope
-	 * fall by full scale per ReleaseRate ms, and the stream stops when it reaches
-	 * 0; without a release (or with STOP) the stream stops at the next period */
+	/* measured: KEYOFF on a stream whose envelope has a release multiplies the envelope, which goes on, by a
+	 * factor that falls from 1 to 0 in ReleaseRate ms, and the stream stops when it reaches 0; without a
+	 * release (or with STOP) the stream stops at the next period */
 	if (flag == CELL_MS_KEYOFF && st->env_on && st->env_release_ms > 0) {
 		if (!st->releasing) {
 			st->releasing = 1;
-			st->release_value = st->env_value;
+			st->release_value = 1.0f;
 		}
 		return;
 	}

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <cell/mstream.h>
 #include "ms_core.h"
+#include "ms_mix.h"
 #include "ms_api.h"
 
 ms_system ms_sys;          /* the one system (the library is a singleton) */
@@ -115,11 +116,10 @@ int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *data)
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return -1;
 	if (!data || data->numChannels < 1 || data->numChannels > MS_CHANNELS) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
-	/* CELL_MS_ADPCM: one or two channels; a start inside the buffer must be at a block, because there is no way to
-	 * decode from the middle of one (the platform plays noise there) */
+	/* CELL_MS_ADPCM: one or two channels.  initialOffset is a delay of 0 to 511 output samples; measured: another one is
+	 * refused here for CELL_MS_ADPCM, and ends a PCM stream in its first period */
 	if (data->inputType == CELL_MS_ADPCM && (data->numChannels > MS_ADPCM_CHANNELS || data->initialOffset < 0 ||
-	    (data->initialOffset && ((uint32_t)data->initialOffset % (MS_ADPCM_BLOCK * (uint32_t)data->numChannels) ||
-	                             (uint32_t)data->initialOffset >= data->FirstBufferSize)))) {
+	                                         data->initialOffset >= (int)MS_PERIOD_FRAMES)) {
 		ms_set_error(CELL_MS_ERROR_INVAL); return -1;
 	}
 	if (st->info_set) { ms_set_error(CELL_MS_ERROR_BADMODE); return -1; }   /* measured: once for each open */
@@ -127,7 +127,7 @@ int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *data)
 	ms_stream_route_reset(st, data->SubBusGroup, ms_sys.config.subs);
 	st->buf[0] = (const uint8_t *)data->FirstBuffer; st->size[0] = data->FirstBufferSize;
 	st->buf[1] = (const uint8_t *)data->SecondBuffer; st->size[1] = data->SecondBufferSize;
-	st->offset = (uint32_t)(data->initialOffset > 0 ? data->initialOffset : 0);
+	st->offset = 0;
 	st->frac = 0; st->adpcm_at = 0;
 	ms_adpcm_reset(st);
 	st->pitch = data->Pitch; st->channels = data->numChannels; st->initial_offset = data->initialOffset;
@@ -156,9 +156,17 @@ void cellMSStreamSetFirstRead(const int streamNo, const void *Addr, const int si
 	ms_set_error(0);
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return;
-	st->buf[0] = (const uint8_t *)Addr; st->size[0] = size > 0 ? (uint32_t)size : 0; st->offset = 0; st->frac = 0;
-	st->adpcm_at = 0;
-	ms_adpcm_reset(st);   /* measured */
+	const uint32_t bytes = size > 0 ? (uint32_t)size : 0;
+	if (st->status & MS_ST_ON) {
+		/* measured: the new buffer goes on at the byte where the old one is, crossing over; when it ends before that it
+		 * is over at once.  Of a CELL_MS_ADPCM stream the place inside the block and the history stay */
+		ms_stream_keep(st);
+		if (st->offset > bytes) st->offset = bytes;
+	} else {
+		st->offset = 0; st->frac = 0; st->adpcm_at = 0;
+		ms_adpcm_reset(st);
+	}
+	st->buf[0] = (const uint8_t *)Addr; st->size[0] = bytes;
 }
 
 void cellMSStreamSetSecondRead(const int streamNo, const void *Addr, const int size)
@@ -233,7 +241,10 @@ void *cellMSStreamGetCallbackData(const int streamNo)
 void cellMSStreamPlay(const int streamNo)
 {
 	ms_set_error(0);
-	if (open_stream(streamNo)) ms_stream_play(&ms_sys, streamNo);
+	ms_stream *st = open_stream(streamNo);
+	if (!st) return;
+	ms_stream_keep(st);
+	ms_stream_play(&ms_sys, streamNo);
 }
 
 void cellMSStreamGetCurrentPlayPos(const int streamNo, int *currentOffset, int *bufferAddr)

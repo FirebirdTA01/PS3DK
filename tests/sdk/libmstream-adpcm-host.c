@@ -339,23 +339,18 @@ static void history(void)
 	sys->streams[a].bypass_dry = sys->streams[b].bypass_dry = 1; same &= follow(a, -1, 2, 1, 0);
 	sys->streams[a].bypass_dry = sys->streams[b].bypass_dry = 0; int silent = 1; same &= follow(a, -1, 1, 1, &silent);
 	check(same && !silent, "history: goes on while the stream is muted");
-	/* Play while it plays: the stream goes on at its place, with the fade-in that PCM has there too */
-	setup(4); a = start(&v); b = start(&p); same = follow(a, -1, 2, 1, 0);
-	cellMSStreamPlay(a); cellMSStreamPlay(b); silent = 1; same &= follow(a, -1, 2, 1, &silent);
-	check(same && !silent, "history: kept over Play in the middle");
-	/* Play after the end and new buffers while it plays: from an empty history.  Blocks that only repeat the
-	 * history must be silent then. */
+	/* Play after the end: from an empty history.  Blocks that only repeat the history must be silent then.  (Play and
+	 * SetFirstRead while it plays: libmstream-play-host.c.) */
 	quiet(B, 40); for (int i = 0; i < 40; i++) B[i * BLOCK] = 0x4C;
-	for (int way = 0; way < 2; way++) {
-		static const char *const what[2] = { "history: empty after Play at the end", "history: empty after SetFirstRead in the middle" };
-		noise(A, 40, 1, 0, 0); if (way == 0) memcpy(A, B, 18 * BLOCK);
-		setup(4); source x = { A, (way ? 40 : 20) * BLOCK, 0, 0, 48000, 1, 0, CELL_MS_ADPCM, 0 }; a = start(&x);
+	{
+		noise(A, 40, 1, 0, 0); memcpy(A, B, 18 * BLOCK);
+		setup(4); source x = { A, 20 * BLOCK, 0, 0, 48000, 1, 0, CELL_MS_ADPCM, 0 }; a = start(&x);
 		for (int t = 0; t < 2; t++) signal_once();
 		const int on = cellMSStreamGetStatus(a) & MS_ST_ON;
-		if (way) cellMSStreamSetFirstRead(a, B, 40 * BLOCK); else cellMSStreamPlay(a);
+		cellMSStreamPlay(a);
 		signal_once(); same = 1;
 		for (int f = 0; f < 500; f++) if (period[f * MS_CHANNELS] != 0.0f) same = 0;
-		check(same && !!on == !!way, what[way]);
+		check(same && !on, "history: empty after Play at the end");
 	}
 }
 static void shapes(void)
@@ -378,13 +373,10 @@ static void shapes(void)
 	l[0] = l[1] = 0; reference(A, 60, BLOCK, l, pa, 1); big(pa, 60 * SAMPLES, wa);
 	setup(4); v = (source){ A, 60 * BLOCK, 0, 0, 48000, 1, 0, CELL_MS_ADPCM, 0 }; p = (source){ wa, 120 * SAMPLES, 0, 0, 48000, 1, 0, CELL_MS_16BIT_BIG, 2 };
 	a = start(&v); b = start(&p); check(follow(a, b, 5, 1, 0), "loop flags are ignored");
-	/* a start inside the buffer: an empty history there */
-	l[0] = l[1] = 0; reference(A + 20 * BLOCK, 40, BLOCK, l, pa, 1); big(pa, 40 * SAMPLES, wa);
-	setup(4); v.offset = 20 * BLOCK; p.a_size = 80 * SAMPLES; a = start(&v); b = start(&p);
-	int same = 1; for (int t = 0; t < 4; t++) { signal_once(); for (int f = 0; f < FRAMES; f++) if (period[f * MS_CHANNELS] != period[f * MS_CHANNELS + 2]) same = 0; }
-	check(same && a >= 0, "initialOffset: plays from that block with an empty history");
-	static const struct { int offset, size, channels, good; } o[] = { { 0, 960, 1, 1 }, { 944, 960, 1, 1 }, { 960, 960, 1, 0 }, { 8, 960, 1, 0 }, { -16, 960, 1, 0 },
-		{ 16, 960, 2, 0 }, { 32, 960, 2, 1 }, { 0, 0, 1, 1 }, { 0, 960, 3, 0 }, { 0, 960, 8, 0 } };
+	/* a delay in samples, 0 to 511; the sound of it is in libmstream-play-host.c */
+	int same;
+	static const struct { int offset, size, channels, good; } o[] = { { 0, 960, 1, 1 }, { 1, 960, 1, 1 }, { 511, 960, 1, 1 }, { 511, 16, 1, 1 }, { 512, 960, 1, 0 }, { 944, 960, 1, 0 }, { -1, 960, 1, 0 },
+		{ INT32_MIN, 960, 1, 0 }, { INT32_MAX, 960, 1, 0 }, { 511, 960, 2, 1 }, { 512, 960, 2, 0 }, { 0, 0, 1, 1 }, { 0, 960, 3, 0 }, { 0, 960, 8, 0 } };
 	same = 1;
 	for (unsigned i = 0; i < sizeof o / sizeof o[0]; i++) {
 		setup(2); v.offset = o[i].offset; v.a_size = (uint32_t)o[i].size; v.channels = o[i].channels; a = start(&v);
@@ -461,8 +453,7 @@ static int moved;
 static void again(void)
 {
 	switch (moved) {
-	case 0: cellMSStreamSetFirstRead(0, B, 40 * BLOCK); break;
-	case 1: cellMSStreamPlay(0); cellMSStreamPlay(1); break;
+	case 0: if (cellMSStreamGetStatus(0) != CELL_MS_STREAM_OFF) exit(2); cellMSStreamPlay(0); break;
 	default: { cellMSStreamClose(0); const source x = { B, 40 * BLOCK, 0, 0, 48000, 1, 0, CELL_MS_ADPCM, 0 }; if (start(&x) != 0) exit(2); }
 	}
 }
@@ -488,18 +479,14 @@ static void batches_and_faults(void)
 		for (int t = 0; t < 3; t++) bad += signal_once() != 0;
 		check(bad == 1 && follow(a, b, 3, 1, 0), "a failed batch: the history is right afterwards");
 	}
-	/* Play while the batch is under way: its history still counts */
-	{
-		setup(4); int a = start(&v), b = start(&p), silent = 1, same = a == 0 && b == 1 && follow(a, b, 1, 1, 0);
-		moved = 1; during = again; same &= follow(a, b, 4, 1, &silent);
-		check(same && !silent, "Play under way: the history goes on");
-	}
 	/* another thread changes the stream while the batch is under way: the old history is dropped */
 	quiet(B, 40); for (int i = 0; i < 40; i++) B[i * BLOCK] = 0x4C;
 	noise(A, 40, 1, 0, 0);
 	for (moved = 0; moved < 3; moved += 2) {
-		static const char *const what[3] = { "SetFirstRead under way", 0, "Close, Open and SetInfo under way" };
+		static const char *const what[3] = { "Play under way at the end", 0, "Close, Open and SetInfo under way" };
+		if (!moved) memcpy(A, B, 18 * BLOCK); else noise(A, 40, 1, 0, 0);
 		setup(1); const source x = { A, 40 * BLOCK, 0, 0, 48000, 1, 0, CELL_MS_ADPCM, 0 }; start(&x);
+		if (!moved) signal_once();   /* it ends in the third period */
 		signal_once(); during = again; signal_once(); signal_once();
 		int silent = 1; for (int f = 0; f < 480; f++) if (period[f * MS_CHANNELS] != 0.0f) silent = 0;
 		check(silent, what[moved]);
