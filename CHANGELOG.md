@@ -180,6 +180,11 @@ The version stamped into builds is generated from the most recent
   Vertex arrays that are read completely with ascending registers are one entry, `a`: look up `a` and
   add the index.
 
+- **`rsx-cg-compiler`: taking out copies takes less work.**  The step that removes copies between registers
+  analysed the whole fragment program again even when the pass before had changed nothing.  It keeps the
+  analysis in that case.  Two large shaders take 39 % and 43 % fewer host instructions to compile, small ones
+  about as many as before.  The programs are the same.
+
 - **`rsx-cg-compiler`: uniform arrays of `int`, `unsigned int` and `bool`.**  They were refused, with
   or without a default.  They now have the registers and the parameter records of a `float` array, as
   on the established compiler.

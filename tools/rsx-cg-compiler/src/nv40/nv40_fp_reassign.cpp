@@ -60,9 +60,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <numeric>
+#include <tuple>
 
 namespace nv40::detail
 {
@@ -574,21 +576,41 @@ public:
         if (const char* chosen = std::getenv("RSX_FP_COPIES")) steps = std::atoi(chosen);
         divide_ = (steps & 32) != 0;
         int idle = 0;
+        bool analysisCurrent = false;
+        const bool check = std::getenv("RSX_FP_CHECK_COPIES") != nullptr;
+        int analyses = 0;
+        const auto ensureAnalysis = [&]() {
+            if (analysisCurrent) return true;
+            ++analyses;
+            return analyse();
+        };
         for (int round = 0; round < 5 * kCopyRounds && idle < 5; ++round) {
             const int step = round % 5;
             ++idle;
             if (!(steps & (1 << step))) continue;
-            if (!analyse()) break;
+            if (!ensureAnalysis()) break;
             const std::vector<uint32_t> before = words_;
+            // A step that changes anything must report a removal or set folded_.
             const int removed = step == 0 ? copyRound() : step == 1 ? joinRound()
                               : step == 2 ? constantRound()
                               : step == 3 ? foldRound() : blendRound();
-            if (removed == 0 && !folded_) continue;
+            // Only an idle round preserves the analysis. A fold can change words
+            // without removing an instruction. Rebuild even after a failed drop.
+            analysisCurrent = removed == 0 && !folded_;
+            if (analysisCurrent) {
+                if (check && (words_ != before || !analysisMatches())) {
+                    std::fprintf(stderr, "Idle copy step %d changed the program or its analysis\n", step);
+                    std::abort();
+                }
+                continue;
+            }
             if (!dropMarked()) { words_ = before; continue; }
             out.removed += removed;
             idle = 0;
         }
-        if (out.removed == 0 || !analyse()) return std::nullopt;
+        const bool ready = out.removed != 0 && ensureAnalysis();
+        if (check) std::fprintf(stderr, "Copy analyses: %d\n", analyses);
+        if (!ready) return std::nullopt;
         int count = 2;
         for (const Instr& in : code_) {
             if (in.writes) count = std::max(count, (in.half ? in.reg / 2 : in.reg) + 1);
@@ -1080,6 +1102,38 @@ private:
                 if (some) take(k, true);
             }
         return removed;
+    }
+
+    // Used by the copy analysis test. Compare every field the next step can use,
+    // including set numbers. Path compression may change parents but never roots.
+    bool analysisMatches() const
+    {
+        Reassign fresh({}, attrs_);
+        fresh.words_ = words_;
+        if (!fresh.analyse() || code_.size() != fresh.code_.size() || values_.size() != fresh.values_.size() ||
+            parent_.size() != fresh.parent_.size() || live_.size() != fresh.live_.size() ||
+            valueOfRoot_ != fresh.valueOfRoot_ || reach_ != fresh.reach_ || sets_ != fresh.sets_ ||
+            setNumber_ != fresh.setNumber_ || setWith_ != fresh.setWith_) return false;
+        const auto instruction = [](const Instr& i) {
+            return std::tie(i.word, i.op, i.info.arity, i.info.lanes, i.info.reads, i.info.optional,
+                            i.writes, i.half, i.conditional, i.reg, i.mask, i.succ, i.reads, i.value);
+        };
+        for (size_t i = 0; i < code_.size(); ++i)
+            if (instruction(code_[i]) != instruction(fresh.code_[i])) return false;
+        const auto value = [](const Value& v) {
+            return std::tie(v.root, v.half, v.pinned, v.laneFree, v.first, v.reg, v.at, v.lanes, v.size);
+        };
+        for (size_t i = 0; i < values_.size(); ++i)
+            if (value(values_[i]) != value(fresh.values_[i])) return false;
+        const auto root = [](const std::vector<int>& parents, int i) {
+            while (parents[i] != i) i = parents[i];
+            return i;
+        };
+        for (int i = 0; i < static_cast<int>(parent_.size()); ++i)
+            if (root(parent_, i) != root(fresh.parent_, i)) return false;
+        for (size_t i = 0; i < live_.size(); ++i)
+            if (live_[i] != fresh.live_[i]) return false;
+        return true;
     }
 
     bool analyse()
