@@ -83,7 +83,12 @@ float cellMSStreamGetCurrentEnv(const int streamNo)
 {
 	ms_set_error(0);
 	MS_LOCKED();
-	ms_stream *st = env_stream(streamNo);
+	/* measured: a closed stream keeps its value, and that is no error; 0 when it was never opened (no channels) */
+	if (ms_sys_live && streamNo >= 0 && streamNo < ms_sys.config.streams && ms_sys.streams[streamNo].status == MS_ST_CLOSED) {
+		const ms_stream *was = &ms_sys.streams[streamNo];
+		return was->env_on ? was->env_value : was->channels ? 1.0f : 0.0f;
+	}
+	const ms_stream *st = env_stream(streamNo);
 	if (!st) return 0.0f;
 	return st->env_on ? st->env_value : 1.0f;
 }

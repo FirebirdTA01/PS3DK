@@ -69,8 +69,8 @@ typedef struct ms_stream {
 	float env_value;                        /* the last mixed block's value (GetCurrentEnv) */
 	float prio_level;                       /* lower = more important; MS_PRIORITY_OFF: not ranked */
 	uint32_t env_release_ms;                /* CellMSEnvelope.ReleaseRate: ms to fall by full scale */
-	float env_next[4];                      /* the gains of the next period: Play lets the old sound fall with them,
-	                                         * whatever cellMSEnvSetup or KEYOFF has changed since */
+	float env_next[4];                      /* the gains of the next period as long as nothing changes them: the old sound
+	                                         * falls with them, whatever Play, cellMSEnvSetup, KEYOFF or the bypass has changed */
 	float release_value;                    /* while releasing: the factor on the envelope, from 1 to 0 */
 	uint8_t hist[MS_CHANNELS * 4];          /* the last consumed input frame (cubic interpolation) */
 	/* CELL_MS_ADPCM (ms_adpcm.h): `offset` stays at a group of blocks, adpcm_at counts the samples used of it */

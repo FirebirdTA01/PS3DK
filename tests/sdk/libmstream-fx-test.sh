@@ -17,6 +17,7 @@ build "$src" "$work/good" "-O1 -g -fsanitize=address,undefined -fno-sanitize-rec
 timeout 120 "$work/good" || { echo "$name: FAIL host test"; exit 1; }
 status=0
 controls=(
+    'ms_mix.c s/memcpy(base->gain, gain, sizeof base->gain);/for (int k = 0; k < 2 * MS_ENV_BLOCKS; k++) base->gain[k] = gain[k % MS_ENV_BLOCKS];/'
     'ms_mix.c s/if (falling) memset(v->gain, 0, sizeof v->gain);//'
     'ms_mix.c s/ \&\& !ms_stream_queued(st) \&\& left <=/ \&\& left <=/'
     'ms_mix.c s/st->fx_tail ? st->fx_tail++ :/st->fx_tail ? 0 :/'

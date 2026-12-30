@@ -2548,6 +2548,10 @@ jobs:
       - name: Test Play and SetFirstRead of libmstream while a stream plays, and their controls
         run: bash tests/sdk/libmstream-play-test.sh
 
+      # Another envelope, KEYOFF and the bypass cross over, against the platform's samples, with controls.
+      - name: Test envelope changes of libmstream while a stream plays and their controls
+        run: bash tests/sdk/libmstream-envelope-test.sh
+
       # Calls from other threads while a period is planned, under two sanitizers, with controls.
       - name: Test calls of libmstream from several threads and their controls
         run: bash tests/sdk/libmstream-threads-test.sh

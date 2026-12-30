@@ -47,8 +47,8 @@ controls=(
     'ms_core.c@s/^\t__atomic_store_n(&old_taken, 0, .*//@a new system'
     'ms_core.c@s/n > MS_OLD_CHUNKS) return 0/n > 99u) return 1u/@too long\|AddressSanitizer\|runtime error'
     'ms_core.c@s/if (taken & run << at) { at++; continue; }//@HANG'
-    'ms_mix.c@s/changed || what ? MS_FADE_IN/changed ? MS_FADE_IN/@Play in the first buffer'
-    'ms_mix.c@s/^\t\t\t\t\tmemcpy(r->hist, st->adpcm_hist, sizeof r->hist);//@VAG: Play under way'
+    'ms_mix.c@s/changed || turned || what ? MS_FADE_IN/changed || turned ? MS_FADE_IN/@Play in the first buffer'
+    'ms_mix.c@s/^\t\t\t\t\t\tmemcpy(r->hist, st->adpcm_hist, sizeof r->hist);//@VAG: Play under way'
     'ms_mix.c@s/st->old.calls != p->calls ||/0 ||/@a call while the period is planned'
     'ms_mix.c@s/(old || !what)/1/@a full pool and another volume'
     'ms_mix.c@s/v->step = old->step;//@a change of pitch'
@@ -82,7 +82,7 @@ controls=(
     'ms_mix.c@s/^\t\tif (pause_fade \&\& !stopping) continue;/\t\tst->release_value = release_after; if (pause_fade \&\& !stopping) continue;/@a pause holds the release'
     'ms_core.c@s/st->env_time = 0; st->releasing = 0;/st->releasing = 0;/@Play without a release: the same'
     'ms_core.c@s/st->env_time = 0; st->releasing = 0;/st->env_time = 0;/@Play during it: the same without EnvSetup'
-    'ms_mix.c@s/^\t\t\t\tmemcpy(v->gain, old->gain, sizeof old->gain);$//@the sound of that period, as measured'
+    'ms_mix.c@s/old ? old->gain : st->env_next, /gain, /@the sound of that period, as measured'
     'ms_mix.c@s/memcpy(st->env_next, gain + MS_ENV_BLOCKS,/memcpy(st->env_next, gain,/@the sound of that period, as measured'
 )
 for c in "${controls[@]}"; do

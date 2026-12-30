@@ -175,8 +175,11 @@ static void envelopes(void)
 	CHECK("env mix: constant within a block", o[100 * 8] == o[0] && o[127 * 8] == o[0] && o[128 * 8] != o[0]);
 	x->env_bypass = 1;
 	ms_mix_period(&es, o, MS_PERIOD_FRAMES);
-	CHECK("env mix: bypassed, the sound is unchanged but the envelope advances",
-	      o[0] == 0.5f && fabsf(x->env_value - 1408.0f / 4800.0f) < 1e-5f);
+	CHECK("env mix: bypassed, the envelope falls and the unchanged sound rises (.96 and .04 at both ends), and the envelope advances",
+	      fabsf(o[0] - 0.5f * (0.96f * 1024.0f / 4800.0f + 0.04f)) < 1e-5f && fabsf(o[511 * 8] - 0.5f * (0.04f * 1408.0f / 4800.0f + 0.96f)) < 1e-4f &&
+	      fabsf(x->env_value - 1408.0f / 4800.0f) < 1e-5f);
+	ms_mix_period(&es, o, MS_PERIOD_FRAMES);
+	CHECK("env mix: bypassed, then the sound is unchanged", o[0] == 0.5f && o[511 * 8] == 0.5f);
 	free(mem);
 }
 
@@ -270,7 +273,7 @@ static void fades(void)
 	x->releasing = 1; x->release_value = 1.0f;
 	ms_mix_period(&fs, o, MS_PERIOD_FRAMES);
 	CHECK("release: falls 1/75 per block (.9467 after a period)", fabsf(x->env_value - (1.0f - 4.0f / 75.0f)) < 1e-4f);
-	CHECK("release: block gains used in the output", fabsf(o[511 * 8] - 0.5f * (1.0f - 4.0f / 75.0f)) < 1e-4f);
+	CHECK("release: block gains used in the output, crossing over from the envelope", fabsf(o[511 * 8] - 0.5f * (0.96f * (1.0f - 4.0f / 75.0f) + 0.04f)) < 1e-4f);
 	int periods = 1;
 	while ((x->status & MS_ST_ON) && periods < 40) { ms_mix_period(&fs, o, MS_PERIOD_FRAMES); periods++; }
 	CHECK("release: the stream stops when it reaches 0 (19th period)", !(x->status & MS_ST_ON) && periods == 19);
