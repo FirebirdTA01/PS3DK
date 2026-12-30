@@ -3,13 +3,21 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use vagconv::{decode_vag, encode_vag_channel, parse_wav, vag_info, VAG_SAMPLES_PER_BLOCK};
+use vagconv::{decode_vag, encode_vag_channel, parse_sound, vag_info, PcmSound, SoundFormat, StoredLoop, VAG_SAMPLES_PER_BLOCK};
 
 const BLOCK: u64 = VAG_SAMPLES_PER_BLOCK as u64;
 /// The name field of the VAG header.
 pub const MAX_NAME: usize = 16;
 
-/// A WAV or VAG file in memory.
+/// Source metadata survives a header override and edits to the working samples.
+#[derive(Debug, Clone)]
+pub(crate) struct PcmInfo {
+    pub rate: u32,
+    pub format: SoundFormat,
+    pub stored_loop: Option<StoredLoop>,
+}
+
+/// A PCM or VAG file in memory.
 #[derive(Debug, Clone)]
 pub struct Sound {
     pub path: PathBuf,
@@ -18,6 +26,7 @@ pub struct Sound {
     pub rate: u32,
     /// Set for a VAG file.
     pub vag: Option<Vag>,
+    pub(crate) pcm: Option<PcmInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,24 +45,38 @@ impl Sound {
 
     pub fn from_bytes(path: &Path, bytes: Vec<u8>) -> Result<Sound, String> {
         let text = |e: vagconv::VagError| e.to_string();
-        let (channels, rate, vag) = if bytes.starts_with(b"VAGp") {
+        if bytes.starts_with(b"VAGp") {
             let info = vag_info(&bytes).map_err(text)?;
             let (samples, rate) = decode_vag(&bytes).map_err(text)?;
-            (vec![samples], rate, Some(Vag { bytes, name: info.name, loop_range: info.loop_range }))
-        } else if bytes.starts_with(b"RIFF") {
-            let (samples, rate, count) = parse_wav(&bytes).map_err(text)?;
-            let count = usize::from(count);
-            ((0..count).map(|c| samples.iter().skip(c).step_by(count).copied().collect()).collect(), rate, None)
+            let vag = Some(Vag { bytes, name: info.name, loop_range: info.loop_range });
+            return Self::new(path, vec![samples], rate, vag, None);
+        }
+        if !bytes.starts_with(b"RIFF") && !bytes.starts_with(b"FORM") {
+            return Err("neither a WAV, an AIFF nor a VAG file".into());
+        }
+        let sound = parse_sound(&bytes).map_err(text)?;
+        Self::from_pcm(path, sound, None)
+    }
+
+    pub(crate) fn from_pcm(path: &Path, pcm: PcmSound, header_rate: Option<u32>) -> Result<Sound, String> {
+        let info = PcmInfo { rate: pcm.sample_rate, format: pcm.format, stored_loop: pcm.stored_loop };
+        let count = usize::from(pcm.channels);
+        let channels = if count == 1 {
+            vec![pcm.samples]
         } else {
-            return Err("neither a WAV nor a VAG file".into());
+            (0..count).map(|c| pcm.samples.iter().skip(c).step_by(count).copied().collect()).collect()
         };
+        Self::new(path, channels, header_rate.unwrap_or(info.rate), None, Some(info))
+    }
+
+    fn new(path: &Path, channels: Vec<Vec<i16>>, rate: u32, vag: Option<Vag>, pcm: Option<PcmInfo>) -> Result<Self, String> {
         if channels[0].is_empty() {
             return Err("the file has no samples".into());
         }
         if rate == 0 {
             return Err("the sample rate is 0".into());
         }
-        Ok(Sound { path: path.to_owned(), channels: Arc::new(channels), rate, vag })
+        Ok(Sound { path: path.to_owned(), channels: Arc::new(channels), rate, vag, pcm })
     }
 
     /// Samples per channel.

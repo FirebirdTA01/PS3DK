@@ -1365,3 +1365,111 @@ fn a_rate_that_is_too_far_away_is_refused_before_the_click() {
     w.app.model.change_rate();
     assert!(w.app.model.status.0 == Level::Bad && !w.app.model.is_converting());
 }
+
+/// The rate in a project changes what is heard. Editing its settings needs
+/// the same guard on drop and close as a change to the samples.
+#[test]
+fn open_drop_save_and_reopen_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = stereo(root);
+    let file = root.join("song.vagproj");
+    fs::write(&file, r#"{"project":"vag","version":1,"input":"bell.wav","output":"out.vag","name":"project","rate":32000}"#).unwrap();
+    let mut w = Window::open(&source);
+    w.drop_file(&file);
+    assert_eq!(w.app.model.project_path(), Some(file.as_path()));
+    assert!(w.sees("22050 Hz") && w.sees("32000 Hz"));
+    assert!(w.sees("Save project") && w.sees("Save as..."));
+    w.press("In");
+    w.app.model.selection = 56..84;
+    assert!(!w.app.model.project_changed());
+    w.app.model.name = "changed".into();
+    w.frame(vec![]);
+    let next = root.join("another.vagproj");
+    fs::copy(&file, &next).unwrap();
+    w.drop_file(&next);
+    assert!(w.sees("Open another project?"));
+    assert!(w.sees("project settings"));
+    w.press("Cancel");
+    assert_eq!(w.app.model.name, "changed");
+    assert!(!w.close());
+    w.press("Cancel");
+    // A byte change alone, even whitespace, calls for confirmation.
+    let mut external = fs::read(&file).unwrap();
+    external.push(b' ');
+    fs::write(&file, &external).unwrap();
+    w.press("Save project");
+    assert!(w.sees("Replace") && w.sees("song.vagproj"));
+    assert!(w.sees("has changed on the disk since you opened it"));
+    w.press("Cancel");
+    assert_eq!(fs::read(&file).unwrap(), external);
+    assert_eq!(project_file::VagProject::read(&file).unwrap().name.as_deref(), Some("project"));
+    w.press("Save project");
+    w.press("Replace");
+    assert!(!w.app.model.project_changed(), "{:?}", w.app.model.status);
+    w.drop_file(&source);
+    assert!(w.app.model.project_path().is_none());
+    w.drop_file(&file);
+    assert_eq!(w.app.model.name, "changed");
+}
+
+#[test]
+fn saving_a_project_rechecks_the_file_the_user_saw() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    stereo(root);
+    let file = root.join("song.vagproj");
+    fs::write(&file, r#"{"project":"vag","version":1,"input":"bell.wav","output":"out.vag"}"#).unwrap();
+    let mut w = Window::open(&file);
+    w.app.model.name = "changed".into();
+    fs::write(&file, "changed before saving").unwrap();
+    w.press("Save project");
+    fs::rename(&file, root.join("original")).unwrap();
+    fs::write(&file, "another file").unwrap();
+    w.press("Replace");
+    assert_eq!(fs::read(&file).unwrap(), b"another file");
+    assert!(w.app.model.project_changed());
+    assert_eq!(w.app.model.status.0, vag_gui::model::Level::Bad);
+}
+
+#[test]
+fn saving_an_unchanged_or_missing_project_needs_no_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    stereo(root);
+    let file = root.join("song.vagproj");
+    fs::write(&file, "\u{feff}{ \"project\":\"vag\",\"version\":1,\"input\":\"bell.wav\",\"output\":\"out.vag\" }").unwrap();
+    let mut w = Window::open(&file);
+    for name in ["first", "second", "recreated"] {
+        if name == "recreated" {
+            fs::rename(&file, root.join("earlier.vagproj")).unwrap();
+        }
+        w.app.model.name = name.into();
+        w.press("Save project");
+        assert!(!w.sees("Replace this project?"), "{name}");
+        assert!(!w.app.model.project_changed(), "{:?}", w.app.model.status);
+        assert_eq!(project_file::VagProject::read(&file).unwrap().name.as_deref(), Some(name));
+    }
+    fs::write(&file, "someone else").unwrap();
+    w.press("Save project");
+    assert!(w.sees("has changed on the disk"));
+    w.press("Cancel");
+    assert_eq!(fs::read(&file).unwrap(), b"someone else");
+}
+
+#[test]
+fn saving_a_sample_edit_refuses_before_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    stereo(root);
+    let file = root.join("song.vagproj");
+    let data = r#"{"project":"vag","version":1,"input":"bell.wav","output":"out.vag"}"#;
+    fs::write(&file, data).unwrap();
+    let mut w = Window::open(&file);
+    w.app.model.to_mono();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    w.press("Save project");
+    assert!(w.sees("changed samples") && !w.sees("Replace this project?"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), data);
+}

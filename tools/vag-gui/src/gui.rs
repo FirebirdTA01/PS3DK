@@ -10,7 +10,7 @@ use ps3dk_ui::wave::{snap, Marks, Peaks, WaveView};
 use sound_edit::Effect;
 
 use crate::audio::Device;
-use crate::export::exists;
+use crate::export::{existing, exists, Existing};
 use crate::model::{Format, Level, Mode, Model};
 use crate::sound::{check_name, LoopError, LoopField, Sound};
 
@@ -62,6 +62,7 @@ pub struct App {
     wave: Option<Wave>,
     title: String,
     ask: Option<Ask>,
+    replace_project: Option<(Existing, bool)>,
     /// The user has said that the window can close.
     may_close: bool,
 }
@@ -74,7 +75,7 @@ impl eframe::App for App {
 
 impl App {
     pub fn new(model: Model) -> App {
-        App { model, wave: None, title: String::new(), ask: None, may_close: false }
+        App { model, wave: None, title: String::new(), ask: None, replace_project: None, may_close: false }
     }
 
     /// The visible part of the waveform, in samples.
@@ -108,6 +109,8 @@ impl App {
         // One question at a time.
         if self.ask.is_some() {
             self.unsaved_dialog(ctx);
+        } else if self.replace_project.is_some() {
+            self.project_dialog(ctx);
         } else {
             self.replace_dialog(ctx);
         }
@@ -124,11 +127,11 @@ impl App {
             if lost {
                 self.ask = Some(Ask::Close);
             }
-            if lost || self.model.confirm.is_some() {
+            if lost || self.model.confirm.is_some() || self.replace_project.is_some() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
         }
-        if self.model.confirm.is_some() || self.ask.is_some() {
+        if self.model.confirm.is_some() || self.ask.is_some() || self.replace_project.is_some() {
             return;
         }
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone())) {
@@ -293,7 +296,9 @@ impl App {
     }
 
     fn open_dialog(&mut self) {
-        let mut dialog = rfd::FileDialog::new().add_filter("Sound", &["wav", "vag", "WAV", "VAG"]).add_filter("All files", &["*"]);
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("Sounds and projects", &["wav", "aiff", "aif", "aifc", "vag", "vagproj", "WAV", "AIFF", "AIF", "AIFC", "VAG", "VAGPROJ"])
+            .add_filter("All files", &["*"]);
         if self.model.folder.is_dir() {
             dialog = dialog.set_directory(&self.model.folder);
         }
@@ -313,12 +318,12 @@ impl App {
     }
 
     fn file_name(&self) -> Option<String> {
-        let path = &self.model.sound.as_ref()?.path;
+        let path = self.model.project_path().unwrap_or(&self.model.sound.as_ref()?.path);
         Some(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
     }
 
     fn window_title(&mut self, ctx: &egui::Context) {
-        let edited = if self.model.is_edited() { " (edited)" } else { "" };
+        let edited = if self.model.project_changed() { " (unsaved)" } else if self.model.is_edited() { " (edited)" } else { "" };
         let title = self.file_name().map_or(APP_NAME.to_owned(), |f| format!("{f}{edited} - {APP_NAME}"));
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -328,7 +333,9 @@ impl App {
 
     fn bars(&mut self, ctx: &egui::Context) {
         let mut document = self.file_name().unwrap_or_else(|| "No file open".into());
-        if self.model.is_edited() {
+        if self.model.project_changed() {
+            document += " (unsaved)";
+        } else if self.model.is_edited() {
             document += " (edited)";
         }
         ui::app_bar(
@@ -344,6 +351,9 @@ impl App {
                         Some(why) => drop(button.on_disabled_hover_text(format!("Not possible now: {why}"))),
                         None if button.clicked() => self.model.export(),
                         None => {}
+                    }
+                    if ui.button("Save project").clicked() {
+                        self.save_as(false);
                     }
                 }
                 if ui.button("Open...").clicked() {
@@ -390,7 +400,7 @@ impl App {
             ui.add_space(90.0);
             ui::brand_mark(ui, "VG", 56.0);
         });
-        ui::empty_state(ui, "Make a VAG sound", "Open or drop a WAV file to encode it, or a VAG file to hear it.");
+        ui::empty_state(ui, "Make a VAG sound", "Open or drop a WAV, AIFF, VAG or .vagproj file.");
         ui.vertical_centered(|ui| {
             if ui::primary_button(ui, "Open...").clicked() {
                 self.open_dialog();
@@ -425,7 +435,15 @@ impl App {
             if sound.channels.len() == 2 { "Stereo" } else { "Mono" },
             seconds(len)
         );
-        let kind = if self.model.from_vag() { "VAG" } else { "WAV" };
+        let kind = match sound.pcm.as_ref().map(|info| info.format) {
+            Some(vagconv::SoundFormat::Wav) => "WAV",
+            Some(vagconv::SoundFormat::Aiff) => "AIFF",
+            Some(vagconv::SoundFormat::AiffC) => "AIFF-C",
+            None => "VAG",
+        };
+        let source = self.model.project_path().and_then(|_| self.model.source_rate()).map(|hz| {
+            format!("Source {} at {hz} Hz. Playback and VAG header at {rate} Hz.", sound.path.display())
+        });
         let step = self.model.step();
         let marks = Marks {
             loop_range: self.model.loop_range().ok().flatten().map(|(start, end)| start as usize..end as usize),
@@ -452,6 +470,9 @@ impl App {
             ui::card_header(ui, "Sound", Some(&facts), |ui| {
                 ui::badge(ui, kind, ui::Tone::Accent);
             });
+            if let Some(text) = source {
+                ui::field_message(ui, ui::Tone::Neutral, &text);
+            }
             ui.horizontal(|ui| {
                 ui::section_label(ui, "Zoom");
                 if ui.button("In").on_hover_text("Ctrl+1, or Ctrl with the wheel").clicked() {
@@ -819,18 +840,108 @@ impl App {
                 Ok(paths) => paths.iter().for_each(|p| output_row(ui, p)),
                 Err(e) => ui::field_message(ui, ui::Tone::Danger, &e),
             }
+            ui.horizontal_wrapped(|ui| {
+                if self.model.project_path().is_some() && ui.button("Save as...").clicked() {
+                    self.save_as(true);
+                }
+                if ui.button("Reload").clicked() {
+                    if let Some(sound) = &self.model.sound {
+                        self.open(self.model.project_path().unwrap_or(&sound.path).to_owned());
+                    }
+                }
+            });
         });
+    }
+
+    fn save_as(&mut self, copy: bool) {
+        let sound = match self.model.project_source() {
+            Ok(sound) => sound,
+            Err(e) => {
+                self.model.status = (Level::Bad, e);
+                return;
+            }
+        };
+        let current = self.model.project_path();
+        let file = match current.filter(|_| !copy) {
+            Some(path) => path.to_owned(),
+            None => {
+                let base = current.unwrap_or(&sound.path).with_extension("vagproj");
+                let mut dialog = rfd::FileDialog::new().add_filter("VAG project", &["vagproj"]);
+                if let Some(dir) = base.parent() {
+                    dialog = dialog.set_directory(dir);
+                }
+                if let Some(name) = base.file_name() {
+                    dialog = dialog.set_file_name(name.to_string_lossy().into_owned());
+                }
+                let Some(path) = dialog.save_file() else { return };
+                project_name(path)
+            }
+        };
+        match existing(std::slice::from_ref(&file)) {
+            Err(e) => self.model.status = (Level::Bad, e),
+            Ok(mut files) => match files.pop() {
+                None => self.save_to(&file, None),
+                Some(old) if !copy && self.model.unchanged_on_disk() => self.save_to(&file, Some(&old)),
+                Some(old) => {
+                    let changed = !copy && self.model.project_path() == Some(file.as_path());
+                    self.replace_project = Some((old, changed));
+                }
+            },
+        }
+    }
+
+    fn save_to(&mut self, file: &Path, old: Option<&Existing>) {
+        if let Err(e) = self.model.save_checked(file, old.is_some(), old) {
+            self.model.status = (Level::Bad, e);
+        }
+    }
+
+    fn project_dialog(&mut self, ctx: &egui::Context) {
+        let Some((old, changed)) = self.replace_project.take() else { return };
+        let answer = ui::modal(ctx, "replace-project", "Replace this project?", None, |ui| {
+            if changed {
+                ui.label(format!("{} has changed on the disk since you opened it.", old.path.display()));
+            } else {
+                ui.label(old.path.display().to_string());
+            }
+            let mut answer = None;
+            ui::dialog_buttons(ui, |ui| {
+                if ui::danger_button(ui, "Replace").clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    answer = Some(false);
+                }
+            });
+            answer
+        });
+        match answer {
+            None => self.replace_project = Some((old, changed)),
+            Some(false) => {}
+            Some(true) => self.save_to(&old.path, Some(&old)),
+        }
     }
 
     fn unsaved_dialog(&mut self, ctx: &egui::Context) {
         let Some(ask) = self.ask.take() else { return };
         // An export can have ended since the question came.
         let Some(what) = self.model.unsaved() else { return };
-        let (title, discard) = match ask {
+        let (title, discard) = match &ask {
+            Ask::Open(path) if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vagproj")) => {
+                ("Open another project?", "Discard and open")
+            }
             Ask::Open(_) => ("Open another sound?", "Discard and open"),
             Ask::Close => ("Close the window?", "Discard and close"),
         };
-        let text = format!("Not exported yet, and lost when you go on: {what}.");
+        let text = if self.model.project_changed() {
+            if self.model.is_edited() {
+                "The edits and the changes to the project settings are not saved and will be lost.".to_owned()
+            } else {
+                "Changes to the project settings are not saved and will be lost.".to_owned()
+            }
+        } else {
+            format!("Not exported yet, and lost when you go on: {what}.")
+        };
         let answer = ui::modal(ctx, "unsaved", title, Some(&text), |ui| {
             let mut answer = None;
             ui::dialog_buttons(ui, |ui| {
@@ -875,6 +986,20 @@ impl App {
         if let Some(answer) = answer {
             self.model.answer(answer);
         }
+    }
+}
+
+fn project_name(mut path: PathBuf) -> PathBuf {
+    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vagproj")) {
+        path.as_mut_os_string().push(".vagproj");
+    }
+    path
+}
+
+#[test]
+fn project_dialog_keeps_the_project_extension() {
+    for (chosen, saved) in [("song", "song.vagproj"), ("song.wav", "song.wav.vagproj"), ("a.VAGPROJ", "a.VAGPROJ")] {
+        assert_eq!(project_name(chosen.into()), Path::new(saved));
     }
 }
 
@@ -944,7 +1069,7 @@ fn drop_overlay(ctx: &egui::Context) {
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop_overlay")));
     painter.rect_filled(screen, egui::Rounding::ZERO, egui::Color32::from_black_alpha(170));
     painter.rect_stroke(screen.shrink(16.0), egui::Rounding::same(ui::RADIUS_LG), ui::stroke(2.0, p.accent));
-    painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Drop to open this sound", egui::FontId::proportional(20.0), egui::Color32::WHITE);
+    painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Drop to open a sound or project", egui::FontId::proportional(20.0), egui::Color32::WHITE);
 }
 
 /// Never "-0.0".

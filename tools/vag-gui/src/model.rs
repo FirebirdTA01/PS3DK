@@ -1,5 +1,8 @@
 //! Everything the window can do, without the window.
 
+mod project;
+use project::Project;
+
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
@@ -137,6 +140,7 @@ struct Preview {
 
 pub struct Model {
     pub sound: Option<Sound>,
+    project: Option<Project>,
     pub name: String,
     pub loop_on: bool,
     pub loop_start: String,
@@ -193,6 +197,7 @@ impl Model {
     pub fn new(output: Box<dyn Output>) -> Model {
         Model {
             sound: None,
+            project: None,
             name: String::new(),
             loop_on: false,
             loop_start: String::new(),
@@ -202,7 +207,7 @@ impl Model {
             stem: String::new(),
             stem_typed: false,
             format: None,
-            status: (Level::Info, "Open a WAV or VAG file".into()),
+            status: (Level::Info, "Open a WAV, AIFF, VAG or .vagproj file".into()),
             confirm: None,
             export_errors: Vec::new(),
             silence: 1000,
@@ -234,27 +239,40 @@ impl Model {
         if let Some(what) = self.working() {
             return self.fail(format!("still {what}; open the file when that is done"));
         }
-        let sound = match Sound::open(path) {
-            Ok(sound) => sound,
-            Err(e) => return self.fail(e),
+        // Stage the whole replacement before dropping playback, history or settings.
+        let (sound, project, note) = if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("vagproj")) {
+            match Project::open(path) {
+                Ok((sound, p, note)) => (sound, Some(p), note),
+                Err(e) => return self.fail(format!("{}: {e}", path.display())),
+            }
+        } else {
+            match Sound::open(path) {
+                Ok(sound) => (sound, None, String::new()),
+                Err(e) => return self.fail(e),
+            }
         };
         self.preview = None;
         self.encoded = None;
         self.job = None;
         self.confirm = None;
-        self.stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        self.stem_typed = false;
+        self.project = project;
         self.format = None;
-        self.folder = path.parent().map(Path::to_owned).unwrap_or_default();
-        let range = match &sound.vag {
-            Some(vag) => vag.loop_range,
-            None => None,
-        };
-        self.name = match &sound.vag {
-            Some(vag) => vag.name.clone(),
-            // A name that does not fit is left to the user, not cut.
-            None if check_name(&self.stem).is_ok() => self.stem.clone(),
-            None => String::new(),
+        self.stem_typed = self.project.is_some();
+        let range = if let Some(p) = &self.project {
+            self.stem = p.stem.clone();
+            self.folder = p.folder.clone();
+            self.name = p.settings.name.clone().unwrap_or_default();
+            p.range
+        } else {
+            self.stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            self.folder = path.parent().map(Path::to_owned).unwrap_or_default();
+            self.name = match &sound.vag {
+                Some(vag) => vag.name.clone(),
+                // A name that does not fit is left to the user, not cut.
+                None if check_name(&self.stem).is_ok() => self.stem.clone(),
+                None => String::new(),
+            };
+            sound.vag.as_ref().and_then(|v| v.loop_range)
         };
         self.loop_on = range.is_some();
         let (start, end) = range.unwrap_or((0, last_loop_end(sound.len())));
@@ -270,6 +288,9 @@ impl Model {
         (self.crossfade, self.new_rate, self.opened_rate) = (None, sound.rate, sound.rate);
         self.editor = Some(Editor::new(State::new(sound.channels.clone(), sound.rate, range.map(samples))));
         self.status = (Level::Good, format!("Opened {}", path.display()));
+        if !note.is_empty() {
+            self.status.1.push_str(&format!(". {note}"));
+        }
         self.sound = Some(sound);
         self.propose_name();
     }
@@ -479,6 +500,12 @@ impl Model {
     /// the opened file nor in those of the last export.  A loop that has only moved
     /// with an edit is not named.
     pub fn unsaved(&self) -> Option<&'static str> {
+        if self.project_changed() {
+            return Some(if self.is_edited() { "the edits and project settings" } else { "the project settings" });
+        }
+        if self.project.is_some() && !self.is_edited() {
+            return None;
+        }
         let (sound, editor, (original, vag)) = (self.sound.as_ref()?, self.editor.as_ref()?, self.original.as_ref()?);
         // What is typed and is no loop counts as a change.
         let range = self.typed_loop().ok();
@@ -762,6 +789,11 @@ impl Model {
     /// The files that an export writes.
     pub fn outputs(&self) -> Result<Vec<PathBuf>, String> {
         let paths = self.paths(&self.stem)?;
+        if let Some(file) = self.project_path() {
+            if paths.iter().any(|p| project::same_target(p, file)) {
+                return Err(format!("the output would replace the open project {}", file.display()));
+            }
+        }
         match self.opened_file(&paths) {
             Some(p) => Err(format!("{} is the opened file itself", p.display())),
             None => Ok(paths),
@@ -986,6 +1018,10 @@ impl Model {
 
     /// Gives whether the files were written.
     fn write(&mut self, paths: Vec<PathBuf>, contents: Vec<Vec<u8>>, replace: Vec<Existing>) -> bool {
+        if let Err(e) = self.prepare_project_export(&paths) {
+            self.fail_export(e);
+            return false;
+        }
         let names = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" and ");
         let files: Vec<_> = paths.into_iter().zip(contents).collect();
         match write_files(&files, &replace) {

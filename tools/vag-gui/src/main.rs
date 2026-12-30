@@ -12,7 +12,7 @@ struct Cli {
     #[arg(short = 'v', long = "version", action = ArgAction::SetTrue)]
     version: bool,
 
-    /// A WAV or VAG file to open
+    /// A WAV, AIFF, VAG or .vagproj file to open
     file: Option<PathBuf>,
 }
 

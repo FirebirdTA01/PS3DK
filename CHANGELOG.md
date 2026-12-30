@@ -15,6 +15,13 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`vag-gui` opens and saves VAG projects.** Open a WAV, AIFF or AIFF-C
+  sound, set the loop and output, and save a `.vagproj` for `vagconv build`.
+  The editor shows the source and playback rates when a project overrides
+  the rate. It asks before discarding settings and refuses to save a project
+  when edits or a changed source would give a different sound. See
+  [the project guide](docs/tools/vag-gui.md#save-a-vag-project).
+
 - **`pamftool build`: a PAMF from a project file.**  A `.pamfproj` file beside the sources names the
   video, the sound, the settings and the output of one `create`, with paths that work on Windows and
   Linux.  The sound may be a WAV file (48 kHz, 16 bit, stereo).  An unknown, doubled or wrong entry is

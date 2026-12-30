@@ -3301,6 +3301,7 @@ dependencies = [
  "clap",
  "cpal",
  "eframe",
+ "project-file",
  "ps3dk-ui",
  "ps3dk-version",
  "rfd",

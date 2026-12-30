@@ -1,6 +1,6 @@
 # vag-gui
 
-`vag-gui` makes VAG sounds in a window: open a WAV file, cut it to size, set a
+`vag-gui` makes VAG sounds in a window. Open a WAV or AIFF file, cut it to size, set a
 loop, hear the encoded result, and export it.  It uses the encoder and decoder of
 [`vagconv`](vagconv.md), so both write the same files.  The format, the loop
 rules and the quality are described there.
@@ -24,11 +24,12 @@ for a wrong argument or when no window can be opened.
 
 ## Open a sound
 
-Use **Open...**, Ctrl+O, or drop a file on the window.  The content decides what
-it is, not the name:
+Use **Open...**, Ctrl+O, or drop a file on the window. The editor recognizes
+`.vagproj` by its extension and sounds by their contents.
 
-- **WAV**: PCM 16-bit, one or two channels.  It is encoded to VAG.
-- **VAG**: played, and exported as a WAV file, or as a new VAG with another loop or
+- **WAV**, **AIFF** and **AIFF-C** inputs use 16-bit PCM with one or two channels.
+  AIFF-C accepts `NONE` and `sowt`.
+- **VAG** files can be played and exported as a WAV file or as a new VAG with another loop or
   name.  Its samples can be [edited](#edit) too.
 
 The first card shows the channels, the sample rate, the length and the waveform
@@ -39,8 +40,39 @@ Before another file is opened or the window closes, `vag-gui` asks when changes 
 be lost, and names them: the edits, the loop, or both.  It asks when the samples or a
 loop that you have set are neither in the opened file nor in the last VAG or the last
 WAV that you exported.  A VAG with a loop ends at the loop end: new sound behind it
-is not in that file, and the question says so.  A WAV holds it, but no loop.  It does not ask for a changed name, or for a loop that has
-only moved with an edit.
+is not in that file, and the question says so. A WAV holds it, but no loop.
+For a sound opened directly, changing the name alone or moving the loop as
+part of an edit does not trigger a separate warning.
+
+## Save a VAG project
+
+Open a WAV or AIFF sound, select VAG output and choose **Save project** beside
+**Export**. Choose a folder that contains the output folder or is the
+output folder itself. The source must be on the same drive. **Save as...** in the export card
+keeps the sound and output locations and writes the paths relative to the new
+project. Saving to the open project asks for confirmation only if the file
+has changed on disk. **Save as...** asks before replacing an existing file.
+**Export** and Ctrl+S still write the sound files.
+
+The `.vagproj` file keeps the input path, output name and folder, VAG header
+name, optional header rate and loop. For stereo, one output name gives the
+`_L.vag` and `_R.vag` pair. Use a name ending in lowercase `.vag` for mono.
+You can build the same files with [`vagconv build`](vagconv.md). A missing
+output folder below the project is created on export.
+
+Open or drop a `.vagproj` to continue working on it. A header rate supplied
+by the project changes the playback speed without resampling. The sound
+card shows both rates. The editor keeps a stored or whole-sound loop when
+you leave it unchanged. Moving an endpoint saves an explicit range.
+Switching off an active loop saves `none`. The editor asks before dropping
+unsaved project settings, even after you export the VAG.
+
+A project contains no audio, edit history, selection, zoom or playback
+position. It cannot reproduce cuts, effects, crossfades, a stereo mixdown
+or resampling. Undo those edits or export a new WAV and open that file
+before saving a project. For VAG input, export and reopen a WAV first.
+If the source sound has changed on disk, saving stops. Use **Reload**
+to reopen it after preserving any work you want to keep.
 
 ## Look at the waveform and select
 

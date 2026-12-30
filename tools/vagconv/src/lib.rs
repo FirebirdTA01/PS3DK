@@ -28,6 +28,7 @@
 //! A VAG file holds one channel.  A stereo WAV is written as two files,
 //! OUT_L.vag and OUT_R.vag.
 
+pub mod encoding;
 mod pcm;
 
 use thiserror::Error;
