@@ -37,7 +37,7 @@ int main(void)
 	c.readIndexAddr = 0; CHECK(cellMSSystemConfigureLibAudio(&param, &c) == -1);
 	c.readIndexAddr = (__typeof__(c.readIndexAddr))(uintptr_t)&reader; CHECK(cellMSSystemConfigureLibAudio(&param, &c) == 0);
 	float *a, *b;
-	reader = 5;
+	reader = 5; ms_port.bound = 0; a = b = ring; ms_port_period_blocks(&a, &b); CHECK(!a && !b); CHECK(cellMSSystemConfigureLibAudio(&param, &c) == 0);
 	for (int i = 0; i < 2; i++) {   /* pairs 0 and 2, whatever block plays */
 		ms_port_period_blocks(&a, &b); CHECK(a == ring + i * 2 * 256 * 8 && b == a + 256 * 8 && sleeps == 0);
 	}

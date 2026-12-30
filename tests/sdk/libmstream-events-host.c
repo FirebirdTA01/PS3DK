@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "ms_core.h"
+#include "ms_lock.h"
 
 #define EVENTS 20000
 
@@ -26,7 +27,9 @@ static void *mixer(void *arg)
 	(void)arg;
 	pthread_barrier_wait(&start);
 	for (int i = 0; i < EVENTS; i++) {
+		ms_lock();   /* as the planner does */
 		ms_event_push(&sys, 0, 1 + i % 4, buffers[i & 1], i);
+		ms_unlock();
 		if (i % 4 == 0) sched_yield();
 	}
 	__atomic_store_n(&done, 1, __ATOMIC_RELEASE);
@@ -38,7 +41,7 @@ int main(void)
 	const ms_config mc = { 2, 0, 0, 0 };
 	pthread_t t;
 	void *mem = malloc((size_t)ms_needed_size(&mc, 0));
-	if (!mem || ms_system_init(&sys, mem, &mc) || ms_stream_open(&sys) != 0) return 2;
+	if (ms_lock_make() != 0 || !mem || ms_system_init(&sys, mem, &mc) || ms_stream_open(&sys) != 0) return 2;
 	sys.streams[0].callback = heard; sys.streams[0].user = &users[0];
 	pthread_barrier_init(&start, 0, 2);
 	if (pthread_create(&t, 0, mixer, 0)) return 2;

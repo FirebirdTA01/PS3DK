@@ -90,6 +90,7 @@ typedef struct ms_stream {
 	uint8_t info_set;         /* cellMSStreamSetInfo has been accepted */
 	uint8_t late;             /* started by Play and not mixed yet: its sound comes initial_offset output samples late */
 	uint8_t env_on, env_bypass, env_exp;
+	uint8_t since;            /* MS_SINCE_*: calls that have come since the period took its copy of the stream (span_keep) */
 	uint8_t env_points, env_loop;   /* env_loop MS_ENV_NO_LOOP: hold the last point */
 	uint8_t releasing;        /* cellMSCoreStop(KEYOFF) with a release: falling */
 	uint8_t fade_in;          /* silent before the next mixed period (play, resume, mute): it rises */
@@ -199,8 +200,17 @@ typedef struct ms_system {
 	int32_t fx_ready;                   /* a worker with effects runs (set by the scheduler) */
 	uint32_t fx_alive;                  /* the answers of the batch just rendered (set by the renderer) */
 	uint32_t fx_buses;                  /* bit n: in this period bus n has an effect to run */
+	volatile int32_t fx_busy;           /* a batch is with the worker, which may be fetching a page of effects */
+	/* What holds for the whole period: the lock is free between two batches, and what other threads change then is for
+	 * the next period.  Taken by ms_period_begin. */
+	struct {
+		int32_t paused;
+		uint32_t time_buses;            /* as above */
+		uint32_t eq_wet;                /* bit n: the wet path of bus n goes through its equaliser */
+		float wet_in_gain[MS_MAX_SUBS + 1];
+	} now;
 	uint8_t *fx_blocks;                 /* MS_FX_BLOCK_BYTES for the output and each bus; 0 without pages */
-	uint8_t *fx_bands;                  /* MS_FX_BANDS_BYTES for each bus */
+	uint8_t *bus_bands;                 /* MS_FX_BANDS_BYTES for each bus: the factors of this period, copied for those that are on */
 	/* priority banks: threshold (MAX_THRESHOLD) and stream limit (512) by default */
 	float bank_threshold[MS_PRIORITY_BANKS];
 	int32_t bank_limit[MS_PRIORITY_BANKS];
@@ -304,6 +314,11 @@ void ms_old_give(uint32_t what);
 extern ms_old_plan ms_old_planned;
 uint32_t ms_old_free(void);   /* the chunks nobody has, for the tests */
 void ms_stream_counts(const ms_system *sys, int *free_streams, int *used_streams);
+
+enum { MS_SINCE_PLAY = 1, MS_SINCE_ENV = 2, MS_SINCE_DATA = 4 };   /* Play; cellMSEnvSetup; a new first or second buffer */
+
+/* The place where Play begins: the start of the playing buffer, after initialOffset samples. */
+void ms_stream_restart(ms_stream *st);
 
 /* The stream has a buffer to go on with after the playing one. */
 static inline int ms_stream_queued(const ms_stream *st) { return st->buf[1] && st->size[1]; }

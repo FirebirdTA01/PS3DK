@@ -13,7 +13,7 @@ lib=$root/sdk/libmstream
 command -v "$CC" > /dev/null 2>&1 || { echo "$name: FAIL no host C compiler ($CC)"; exit 1; }
 host=$root/tests/sdk/libmstream-adpcm-host.c
 fake=$root/tests/sdk/libmstream-worker
-parts=(ms_api ms_core ms_dsp ms_mix ms_fx_plan ms_fx_render ms_render ms_fft ms_adpcm worker plain effects host)
+parts=(ms_api ms_lock ms_core ms_dsp ms_mix ms_fx_plan ms_fx_render ms_render ms_fft ms_adpcm worker plain effects host)
 one() {   # one SOURCE_DIR PART OUTPUT FLAGS...: one object
     local dir=$1 part=$2 out=$3 src=$1/$2.c; shift 3
     case $part in
@@ -67,7 +67,7 @@ controls=(
     'ms_mix.c|s/if (st->adpcm_state == r->state)/if (1)/|Close, Open and SetInfo under way'
     'ms_mix.c|s/^\t\t\tms_adpcm_batch(voices, n, staging);/(void)0;/|a failed batch'
     'ms_mix.c|s/|| chain || adpcm;/|| chain;/|goes on while the stream is muted'
-    'ms_mix.c|s/base->phase += st->adpcm_at << 16;//|one buffer at 48000'
+    'ms_mix.c|s/base->phase += in->adpcm_at << 16;//|one buffer at 48000'
     'ms_mix.c|s/there = left < unit ? left : unit/there = data ? unit : 0/|AddressSanitizer'
     'ms_mix.c|s/blocks->keep = silent + keep;/blocks->keep = keep + 1u;/|one buffer at 48000'
     'ms_mix.c|s/st->input_type == MS_IN_ADPCM \&\& st->pitch > MS_ADPCM_MAX_PITCH ? MS_ADPCM_MAX_PITCH : st->pitch/st->pitch/|150000 Hz'

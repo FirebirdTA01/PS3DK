@@ -11,7 +11,7 @@ san="-std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-s
 # build <host test> <output> <ms_dsp.c> <ms_dsp_api.c> <ms_core.c>
 build() {
     if [ "$1" = dsp ]; then "$CC" $san -I"$lib" "$3" "$root/tests/sdk/libmstream-dsp-host.c" -o "$2"
-    else "$CC" $san -I"$lib" -I"$root/tests/sdk/libmstream-host-include" -idirafter "$root/sdk/include" "$3" "$4" "$5" \
+    else "$CC" $san -I"$lib" -I"$root/tests/sdk/libmstream-host-include" -idirafter "$root/sdk/include" "$3" "$4" "$5" "$lib/ms_lock.c" \
         "$lib/ms_render.c" "$lib/ms_fft.c" "$root/tests/sdk/libmstream-dspapi-host.c" -lm -o "$2"; fi
 }
 status=0

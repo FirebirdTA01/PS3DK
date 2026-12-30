@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include "ms_api.h"
+#include "ms_lock.h"
 
 #define SEED 0x7a12ee
 static int failures, checks;
@@ -23,10 +24,31 @@ static void kept(const char *name)
 	checks++;
 	if (e != SEED) { failures++; printf("CHANGED %s 0x%x\n", name, (unsigned)e); }
 }
-#define T(name, args) do { ms_set_error(SEED); (void)name args; cleared(#name); } while (0)
-#define K(name, args) do { ms_set_error(SEED); (void)name args; kept(#name); } while (0)
+/* Whatever way a call takes, the lock is free after it, and a call that uses the system has taken it. */
+extern __thread int host_lock_depth;
+extern __thread long host_lock_taken;
+static int without_lock(const char *name)
+{
+	static const char *const list[] = { "cellMSSystemGetNeededMemorySize", "cellMSSystemConfigureSysUtil", "cellMSSystemConfigureSysUtilEx", "cellMSSystemInitSPUThread",
+		"cellMSSystemInitSPURS", "cellMSSystemClose", "cellMSCoreSetRouting8", "cellMSCoreGetRouting8", "cellMSSystemGenerateCallbacks" /* only for an event */ };
+	for (size_t i = 0; i < sizeof list / sizeof list[0]; i++) if (!strcmp(name, list[i])) return 1;
+	return !strncmp(name, "cellMSEQ", 8) || !strncmp(name, "cellMSFX", 8) || !strncmp(name, "cellMSSulpha", 12);
+}
+static void lock_free(const char *name, long before, const char *way)
+{
+	checks++;
+	if (host_lock_depth) { failures++; printf("LOCKED after %s (%s)\n", name, way); while (host_lock_depth) ms_unlock(); }
+	if (!strcmp(name, "cellMSSystemSignalSPU") && !strcmp(way, "early")) return;   /* there is nothing to lock yet */
+	if (!without_lock(name) && host_lock_taken == before) { failures++; printf("NO LOCK in %s (%s)\n", name, way); }
+}
+/* first without a system, so that it leaves early, then for good */
+#define CALL(name, args) do { \
+	if (ms_sys_live) { const long early = host_lock_taken; ms_sys_live = 0; (void)name args; ms_sys_live = 1; lock_free(#name, early, "early"); } \
+	const long before = host_lock_taken; ms_set_error(SEED); (void)name args; const int err = cellMSSystemGetLastError(); lock_free(#name, before, "good"); ms_set_error(err); } while (0)
+#define T(name, args) do { CALL(name, args); cleared(#name); } while (0)
+#define K(name, args) do { CALL(name, args); kept(#name); } while (0)
 /* a call this library always refuses: it says why instead */
-#define N(name, args) do { ms_set_error(SEED); (void)name args; checks++; \
+#define N(name, args) do { CALL(name, args); checks++; \
 	if (cellMSSystemGetLastError() != CELL_MS_ERROR_BADMODE) { failures++; printf("FAIL %s\n", #name); } } while (0)
 #define EXPECT(x) do { checks++; if (!(x)) { failures++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
 
@@ -53,6 +75,10 @@ int main(void)
 	static char masks[8] = { 1, 2, 4, 8, 16, 32, 64, -128 };
 	const CellMSSystemConfig cfg = { 8, 3, 2, CELL_MS_ROUTABLE_STREAMS_FLAG };
 	T(cellMSSystemGetNeededMemorySize, (&cfg));
+	setenv("MSTREAM_NO_MUTEX", "1", 1);   /* no mutex to be had: Init says so, and nothing is left */
+	static uint8_t memory[1 << 20] __attribute__((aligned(128)));
+	EXPECT(cellMSSystemInitSPUThread(memory, &cfg, 100) == -1 && cellMSSystemGetLastError() == CELL_MS_ERROR_RESOURCEUNAVAIL && !ms_sys_live && cellMSStreamOpen() == -1);
+	unsetenv("MSTREAM_NO_MUTEX");
 	void *mem = aligned_alloc(128, ((size_t)cellMSSystemGetNeededMemorySize(&cfg) + 127) & ~(size_t)127);
 	CellAudioPortParam param;
 	CellAudioPortConfig port;

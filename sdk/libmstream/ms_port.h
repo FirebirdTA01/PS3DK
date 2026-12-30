@@ -21,9 +21,15 @@ extern ms_port_state ms_port;
 /* Validate the configuration and lay the system out in the caller's memory.
  * Stops (MULTISTREAM ASSERT) on an invalid configuration, as measured. */
 int ms_start(const void *systemMemory, const CellMSSystemConfig *systemConfig);
+/* Takes back what ms_start made: after the worker has ended, or when it could not start. */
+void ms_stop(void);
 
 /* The two ring blocks the next period goes to; waits while they are being
- * played.  Only with a bound port. */
+ * played, without the lock.  Leaves both 0 when no port is bound. */
 void ms_port_period_blocks(float **first, float **second);
+
+/* Waits, without the lock, while the application holds the array of cellMSSystemGetCallbacksNeeded
+ * (measured: no mixing meanwhile). */
+void ms_port_wait_free(void);
 
 #endif

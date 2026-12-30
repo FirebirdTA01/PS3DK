@@ -40,8 +40,6 @@ int ms_fx_begin(ms_system *sys, ms_path *paths)
 	sys->fx_buses = 0;
 	for (int b = 0; b <= sys->config.subs; b++) {
 		if (any_runs(sys, ms_bus_slots(sys, b))) sys->fx_buses |= 1u << b;
-		if (sys->bus_eq_bands[b] && (sys->bus_eq_dry[b] || sys->bus_eq_wet[b]))
-			memcpy(sys->fx_bands + (size_t)b * MS_FX_BANDS_BYTES, sys->bus_eq_bands[b], MS_FX_BANDS_BYTES);
 	}
 	return ms_bus_paths_fx(sys, paths, bus_outs, &bus_out_count, bus_order, &bus_count);
 }
@@ -51,7 +49,8 @@ void ms_fx_batch(void) { chains = outs = 0; }
 /* Half of the table is for the buses, in whichever batch is the last. */
 int ms_fx_room(void) { return chains < MS_FX_MAX_VOICES && outs + MS_MAX_PATHS <= MS_FX_MAX_OUTS - MS_MAX_FX_PATHS; }
 
-static ms_fx_chain *new_chain(const ms_system *sys, const ms_slot *slots, int bus, int time)
+/* An effect that is to start does so in this batch; a cellMSCoreSetDSP that comes while the SPU works marks it again. */
+static ms_fx_chain *new_chain(const ms_system *sys, ms_slot *slots, int bus, int time)
 {
 	ms_fx_chain *c = &fx_chains[chains++];
 	memset(c, 0, sizeof *c);
@@ -63,13 +62,14 @@ static ms_fx_chain *new_chain(const ms_system *sys, const ms_slot *slots, int bu
 		int page;
 		c->slot[i].page = slot_runs(sys, &slots[i], &page, &c->slot[i].entry) ? page : -1;
 		c->slot[i].start = (slots[i].flags & MS_SLOT_START) != 0;
+		if (c->slot[i].page >= 0) slots[i].flags &= ~MS_SLOT_START;
 	}
 	return c;
 }
 
 static int is_raw(const ms_system *sys, int target)
 {
-	return target != MS_TARGET_OUTPUT && (sys->time_buses >> (target - 1) & 1u);
+	return target != MS_TARGET_OUTPUT && (sys->now.time_buses >> (target - 1) & 1u);
 }
 
 static ms_fx_out *new_out(const ms_system *sys, int target, uint32_t eq)
@@ -80,9 +80,8 @@ static ms_fx_out *new_out(const ms_system *sys, int target, uint32_t eq)
 	return o;
 }
 
-void ms_fx_stream(const ms_system *sys, int s, int voice, int state, int audible, const ms_path *paths, int count)
+void ms_fx_stream(const ms_system *sys, int s, const ms_stream *st, int voice, int state, int audible, const ms_path *paths, int count)
 {
-	const ms_stream *st = &sys->streams[s];
 	ms_fx_chain *c;
 	fx_stream[chains] = s;
 	c = new_chain(sys, ms_stream_slots(sys, s), -1, ms_stream_time(sys, st));
@@ -106,11 +105,11 @@ void ms_fx_stream(const ms_system *sys, int s, int voice, int state, int audible
 void ms_fx_close(const ms_system *sys, int final)
 {
 	fx_job.stream_chains = (uint32_t)chains;
-	for (int i = 0; final && !sys->paused && i < bus_count; i++) {
+	for (int i = 0; final && !sys->now.paused && i < bus_count; i++) {
 		const int b = bus_order[i];
-		ms_fx_chain *c = new_chain(sys, ms_bus_slots(sys, b), b, (int)(sys->time_buses >> b & 1u));
-		c->gain[0] = sys->bus_wet_in_gain[b];
-		c->own_eq = !c->time && sys->bus_eq_wet[b] && sys->bus_eq_bands[b];
+		ms_fx_chain *c = new_chain(sys, ms_bus_slots(sys, b), b, (int)(sys->now.time_buses >> b & 1u));
+		c->gain[0] = sys->now.wet_in_gain[b];
+		c->own_eq = !c->time && (sys->now.eq_wet >> b & 1u);
 		memcpy(c->mask, sys->masks[b * MS_DSP_SLOTS], sizeof c->mask);
 		for (int way = 0; way < 2; way++) {
 			const int first = outs;
@@ -125,7 +124,7 @@ void ms_fx_close(const ms_system *sys, int final)
 	fx_job.bus_chains = (uint32_t)chains - fx_job.stream_chains;
 	fx_job.chains_ea = (uint64_t)(uintptr_t)fx_chains;
 	fx_job.outs_ea = (uint64_t)(uintptr_t)fx_outs;
-	fx_job.bands_ea = (uint64_t)(uintptr_t)sys->fx_bands;
+	fx_job.bands_ea = (uint64_t)(uintptr_t)sys->bus_bands;
 	fx_job.blocks_ea = (uint64_t)(uintptr_t)sys->fx_blocks;
 	fx_job.pages_ea = (uint64_t)(uintptr_t)sys->dsp.page[0].image;
 	fx_job.pages = (uint32_t)sys->dsp.count;
@@ -134,10 +133,7 @@ void ms_fx_close(const ms_system *sys, int final)
 
 void ms_fx_done(ms_system *sys, uint32_t alive)
 {
-	for (int i = 0; i < chains; i++) {
-		ms_slot *slots = (ms_slot *)(uintptr_t)fx_chains[i].slots_ea;
-		for (int n = 0; n < MS_DSP_SLOTS; n++) if (fx_chains[i].slot[n].page >= 0) slots[n].flags &= ~MS_SLOT_START;
-		if (i >= (int)fx_job.stream_chains) continue;
+	for (int i = 0; i < (int)fx_job.stream_chains; i++) {
 		sys->streams[fx_stream[i]].fx_alive = alive >> i & 1u;
 		sys->streams[fx_stream[i]].fx_ran = 1;
 	}
@@ -145,6 +141,10 @@ void ms_fx_done(ms_system *sys, uint32_t alive)
 
 void ms_fx_failed(ms_system *sys)
 {
+	for (int i = 0; i < chains; i++) {   /* what should have started has not */
+		ms_slot *slots = (ms_slot *)(uintptr_t)fx_chains[i].slots_ea;
+		for (int n = 0; n < MS_DSP_SLOTS; n++) if (fx_chains[i].slot[n].page >= 0 && fx_chains[i].slot[n].start) slots[n].flags |= MS_SLOT_START;
+	}
 	for (int i = 0; i < (int)fx_job.stream_chains; i++) {
 		ms_stream *st = &sys->streams[fx_stream[i]];
 		if (st->fx_tail && fx_chains[i].state) st->fx_tail = fx_chains[i].state;
