@@ -1015,10 +1015,35 @@ private:
                 isZeroConstant(inst.operands[1]));
     }
 
-    bool valueDependsOnUnsafeSqrt(IRValueID id,
-                                  std::unordered_set<IRValueID>& seen) const
+    // Each search has its own visit number. Keep sparse and global IDs out
+    // of the array, whose size depends only on the number of definitions.
+    class RootVisits {
+        std::vector<uint32_t> marks_;
+        std::unordered_set<IRValueID> sparse_;
+        uint32_t visit_ = 0;
+    public:
+        void begin(size_t definitions)
+        {
+            if (marks_.empty()) marks_.resize(2 * definitions + 1);
+            if (!sparse_.empty()) sparse_.clear();
+            if (++visit_ == 0) {
+                std::fill(marks_.begin(), marks_.end(), 0);
+                visit_ = 1;
+            }
+        }
+
+        bool first(IRValueID id)
+        {
+            if (id >= marks_.size()) return sparse_.insert(id).second;
+            if (marks_[id] == visit_) return false;
+            marks_[id] = visit_;
+            return true;
+        }
+    };
+
+    bool valueDependsOnUnsafeSqrt(IRValueID id, RootVisits& seen) const
     {
-        if (id == InvalidIRValue || !seen.insert(id).second)
+        if (id == InvalidIRValue || !seen.first(id))
             return false;
         auto it = defMap_.find(id);
         if (it == defMap_.end() || !it->second)
@@ -1109,6 +1134,8 @@ private:
         const std::vector<const IRBasicBlock*>& blocks)
     {
         comparisonTreeMemo_.clear();
+        // The pending walk must keep its marks while a nested search runs.
+        RootVisits seen, dependent;
         for (const IRBasicBlock* b : blocks) {
             for (const auto& instPtr : b->instructions) {
                 if (!instPtr ||
@@ -1116,7 +1143,7 @@ private:
                      instPtr->op != IROp::LogicalOr) ||
                     instPtr->operands.size() < 2)
                     continue;
-                std::unordered_set<IRValueID> seen;
+                seen.begin(defMap_.size());
                 if (!valueDependsOnUnsafeSqrt(instPtr->operands[1], seen))
                     continue;
                 // The measured eager shape combines COMPARISONS, never a
@@ -1126,15 +1153,15 @@ private:
                     !isComparisonTree(instPtr->operands[1]))
                     return true;
                 std::vector<IRValueID> pending{instPtr->operands[1]};
-                seen.clear();
+                seen.begin(defMap_.size());
                 while (!pending.empty()) {
                     const IRValueID value = pending.back();
                     pending.pop_back();
-                    if (!seen.insert(value).second) continue;
+                    if (!seen.first(value)) continue;
                     const auto it = defMap_.find(value);
                     if (it == defMap_.end() || !it->second) continue;
                     const IRInstruction& def = *it->second;
-                    std::unordered_set<IRValueID> dependent;
+                    dependent.begin(defMap_.size());
                     // The top comparison may be shared: every consumer gets
                     // its already-normalized boolean, never the raw root.
                     // A value shared only among short-circuit RHS users is
