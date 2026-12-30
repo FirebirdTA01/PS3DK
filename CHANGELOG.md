@@ -299,6 +299,17 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **PSGL loads shaders from files without an extra link option.** Both `cgCreateProgramFromFile`
+  and `psglLoadShaderLibrary` use LV2 directly. Programs that call `cellFs` functions themselves
+  still link with `-lfs_stub`.
+
+- **`-zgenprx -zgenstub` now builds a module that exports no library.** The driver reports that
+  it made no stub and names an old archive matching the output name if one exists. `-zgenstub`
+  alone still requires a library.
+
+- **SPU programs can link with `-ldaisy`.** The SDK now ships an empty archive for this link option.
+  The implementation is in the [Daisy headers](docs/sdk/libdaisy.md).
+
 - **`libmstream`: `cellMSStreamPlay` and `cellMSStreamSetFirstRead` on a stream that is playing** work as on
   the platform.  `Play` had no effect but a fade-in; now it starts the buffer again.  `SetFirstRead` started
   the new buffer at its beginning with a hard cut, which could be heard as a click; now it goes on at the
