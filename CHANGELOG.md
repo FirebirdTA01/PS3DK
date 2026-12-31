@@ -755,8 +755,12 @@ The version stamped into builds is generated from the most recent
   that reads what its earlier turns wrote, such as
   `a[4*i+8..10] = b[4*i+4..6] - a[4*i+3..5]`, could read the old values.  The SPU
   compiler had two more: one element written to a whole group (fixed for the PPU
-  in patch 0082), and stores between two loads of the same vector.  Build SPU
-  and PPU code that uses `-O3` or `-ftree-vectorize` again.
+  in patch 0082), and stores between two loads of the same vector.  Two loops
+  went wrong on both when their arrays overlapped by a few elements and nothing
+  in the source said so: one that handles one whole vector in each turn, such as
+  `a[4*i+0..3] = b[4*i+0..3] + 1`, and one over every second element, such as
+  `a[2*i] = b[2*i] + 1`.  Build SPU and PPU code that uses `-O3` or
+  `-ftree-vectorize` again.
 - **`rsx-cg-compiler`: `inline` after the type of a function,** as in `float inline h(float v)` or
   `float static inline h(float v)`, was refused.  `inline` on a variable is one error now, not several.
 - **`rsx-cg-compiler`: `clamp` of constants whose lower bound is above the upper one** gives the

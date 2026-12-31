@@ -16,8 +16,9 @@
 #  whole  (SPU) moves by whole vectors: must still keep the vector.
 #  may    the same where the arrays may overlap: the check is right.
 #
-# tests/regression/vect-kept-vector checks the values, for these and two more
-# loops, on the PPU and the SPU.
+# tests/regression/vect-kept-vector checks the values of the first six, and of
+# two more loops, on the PPU and the SPU.  whole and may are checked here only,
+# in the dump.
 #
 # usage: vect-kept-vector-test.sh [--ps3dev DIR]
 # Skips without PS3DEV.  Exit 0 pass (or skip), 1 fail, 2 usage.

@@ -1,4 +1,4 @@
-# Kept vectors in vectorised loops (GCC patches ppu 0103 and 0104, spu 0056 and 0057)
+# Kept vectors in vectorised loops (GCC patches ppu 0103 and spu 0056, and GCC PR127407)
 
 The Cell's PPU and SPU load whole aligned vectors.  For an unaligned array GCC
 combines two of them, and may keep the second one for the next iteration.
@@ -10,7 +10,7 @@ stores, although it was wrong:
 | `gap` | 4 elements of every 16 | ppu 0103, spu 0056 |
 | `splat` | one element for a group of 4 | ppu 0082, spu 0056 |
 | `store` | elements that the iteration before stored | ppu 0103, spu 0056 |
-| `order` | elements that earlier iterations stored (GCC PR127407) | ppu 0104, spu 0057 |
+| `order` | elements that earlier iterations stored (GCC PR127407) | in the pinned GCC branch commit (once ppu 0104, spu 0057) |
 | `rows` | 16 bytes of every 128, of two arrays | ppu 0103, spu 0056 |
 | `halves` | 8 shorts of every 64 | ppu 0103, spu 0056 |
 | `turn` | elements that the iteration before stored, one vector for each iteration | ppu 0103, spu 0056 |
@@ -30,7 +30,7 @@ pointers, so that the checks are not vectorised.
 
 Pass: exit 0 and `VECT_KEPT_OK checks=16`.
 
-The v0.39.0 compilers fail 9 of the 12 in both data models (RPCS3): `gap`, `order`,
+Of the original twelve checks (the first six loops) the v0.39.0 compilers fail 9 in both data models (RPCS3): `gap`, `order`,
 `rows` and `halves` on the PPU, all but `rows` on the SPU, which is not vectorised
 there.  `splat` is right on the PPU since patch
 0082.  No loop is known where `store` goes wrong on the PPU; it is there as a

@@ -444,7 +444,7 @@ psgl-scissor-lp64,tests/regression/psgl-scissor/psgl-scissor-lp64.fake.self,120,
 vect-realign-splat-ilp32,tests/regression/vect-realign-splat/vect-realign-splat-ilp32.fake.self,30,RAN-CLEAN,(?m)^VECT_REALIGN checks=64 failures=0\r?$,VECT_REALIGN_FAIL|VECT_REALIGN mismatch
 vect-realign-splat-lp64,tests/regression/vect-realign-splat/vect-realign-splat-lp64.fake.self,30,RAN-CLEAN,(?m)^VECT_REALIGN checks=64 failures=0\r?$,VECT_REALIGN_FAIL|VECT_REALIGN mismatch
 # vect-kept-vector: eight -O3 loops on the PPU and the SPU against the same loops through volatile pointers
-# (GCC patches ppu 0103 and 0104, spu 0056 and 0057).
+# (GCC patches ppu 0103 and spu 0056; the repair of GCC PR127407 is in the pinned branch commit).
 vect-kept-vector-ilp32,tests/regression/vect-kept-vector/vect-kept-vector-ilp32.fake.self,30,RAN-CLEAN,(?m)^VECT_KEPT_OK checks=16\r?$,VECT_KEPT_FAIL|WRONG
 vect-kept-vector-lp64,tests/regression/vect-kept-vector/vect-kept-vector-lp64.fake.self,30,RAN-CLEAN,(?m)^VECT_KEPT_OK checks=16\r?$,VECT_KEPT_FAIL|WRONG
 psgl-fp-uniform-order-ilp32,tests/regression/psgl-fp-uniform-order/psgl-fp-uniform-order-ilp32.fake.self,90,RAN-CLEAN,(?m)^PSGL_FP_ORDER_OK checks=33 failures=0\r?$,PSGL_FP_ORDER_FAIL
