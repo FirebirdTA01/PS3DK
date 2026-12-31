@@ -376,6 +376,7 @@ int main(int argc, const char **argv)
 
 	cellGcmSetFragmentProgram(ctx, fpo, fp_offset);
 	cellGcmSetFragmentProgramParameter(ctx, fpo, u_color, val1, fp_offset);
+	/* Each write patches local memory. Refresh the bound program before the RSX draws. */
 	cellGcmSetUpdateFragmentProgramParameter(ctx, fp_offset);
 
 	for (int tries = 1; tries <= 10; tries++) {
