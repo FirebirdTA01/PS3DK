@@ -179,7 +179,9 @@ The version stamped into builds is generated from the most recent
   program.  Two further repairs from the GCC main line that the branch does not have yet (GCC PR 128322
   and PR 128482) are carried as patches.  The compilers print `16.2.1 20261231`.  Objects and libraries from an earlier package
   must be rebuilt: a few internal libstdc++ names used by `std::format` and by the `<chrono>`
-  leap second tables are gone, so an old object that uses them no longer links.  The reasons are in
+  leap second tables are gone, so an old object that uses them no longer links.  Speed against
+  16.1.0, measured on a PS3: of 18 PPU loops one is slower (inflate, 1.6 %); of 8 SPU loops two are
+  slower (1.7 % and 1.0 %) and one is faster (0.8 %); the others are level.  The reasons are in
   [docs/design/gcc-transition.md](docs/design/gcc-transition.md#the-compiler-version-gcc-1621-branch-commit-c918cc469).
 - **A thread that may throw a C++ exception needs at least 16 KiB of stack.**  With `-mlp64` the first
   throw uses about 9 KiB; this is so with the earlier compiler too.  The `pthread` default is 64 KiB.
@@ -336,7 +338,9 @@ The version stamped into builds is generated from the most recent
   and one of those into RSX memory stops the program on hardware (RPCS3 draws it).  It now makes an
   8-byte integer load or store by itself only where the address is known to be aligned to 8 bytes
   (GCC patch 0105).  `-mdword-access=any` gives the earlier code for a file that never touches such
-  memory.  Rebuild programs and libraries built with an earlier release.  See
+  memory.  The rule has a price, measured on a PS3: decompressors are 2 to 6 % slower, a loop that
+  does nothing but copy 20 bytes or more through places of 4-byte alignment is up to 59 % slower,
+  and a draw call sequence is 15 % faster.  Rebuild programs and libraries built with an earlier release.  See
   [known issues](docs/known-issues.md#an-8-byte-store-the-compiler-makes-into-rsx-memory-stops-the-program-on-hardware).
 - **A loop whose `unsigned char` or `unsigned short` counter steps down no longer gets a wrong constant at `-O2` and `-O3`.**
   The PPU and SPU compilers of earlier packages (GCC 16.1.0) could replace a value computed from such a counter, for example

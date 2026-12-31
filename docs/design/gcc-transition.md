@@ -135,6 +135,30 @@ libraries changed with the move (a few internal libstdc++ names of
 `std::format` and of the `<chrono>` leap second tables are gone, others are
 new), and code built by 16.1.0 keeps whatever faults it has.
 
+Speed, measured on a PS3.  The move was checked for slower code with two
+programs that hold the same sources compiled by 16.1.0 and by the branch
+commit, with the 16.1.0 code linked a second time as a control; every loop is
+timed at eight stack positions, the results of all copies are compared (all
+equal), and a loop counts as slower only when its fastest position with the
+new compiler is more than 1 % above the slowest with the old one.
+
+- PPU, 18 loops (three decompressors, struct and `memcpy` copies of 8 to 64
+  bytes, a hash, a command buffer writer, float vector and matrix code, a
+  draw call sequence): one loop is slower, inflate, by 1.6 % (2.3 % against
+  the second old copy).  Its decode loop is the same instructions with both
+  compilers; the only function of that loop that differs is the Huffman
+  table builder, by register choice and three instructions.  The other 17
+  lie within the difference between the two old copies, which is up to 2.3 %.
+- SPU, 8 loops from the SDK's own SPU libraries (LZO1X decode and encode,
+  deflate, the mixer's resampler, vertex projection, matrix preparation, two
+  blur filters): the two old copies agree exactly.  Matrix preparation is
+  1.7 % slower and one blur filter 1.0 %; the LZO1X encoder is 0.8 % faster;
+  five are level.
+
+The rule for 8-byte accesses (ppu 0105) has its own, larger price in a few
+kinds of loop; it is measured separately in
+[known issues](../known-issues.md#an-8-byte-store-the-compiler-makes-into-rsx-memory-stops-the-program-on-hardware).
+
 ## Stage 2: PPU on GCC 16
 
 **Status: the switch is made in the build and release scripts, effective in
