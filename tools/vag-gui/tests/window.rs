@@ -628,7 +628,7 @@ fn an_edited_vag_warns_about_its_quality() {
     let seen = |w: &Window| {
         // Above the edit buttons: the export has buttons with the same texts.
         let badge = |text: &str| w.texts.iter().any(|(t, at)| t == text && at.top() < w.at("Cut").y);
-        (badge("VAG"), badge("WAV"), w.sees("almost no quality is lost"))
+        (badge("VAG"), badge("WAV"), w.sees("Whole blocks keep later samples aligned"))
     };
     assert_eq!(seen(&w), (true, false, false));
     w.app.model.selection = 0..28;
@@ -806,6 +806,50 @@ fn vag_window(dir: &Path) -> Window {
 }
 
 #[test]
+fn saving_an_opened_vag_keeps_blocks_after_the_end_flag_without_a_warning() {
+    for range in [None, Some((280, 1400))] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("original.vag");
+        let mut original = encode_vag_channel(&[900; 1400], 22_050, "bell", range).unwrap();
+        // Count an extra block in the header, beyond the player's end flag.
+        original.extend_from_slice(&[0x11; vagconv::VAG_BLOCK_SIZE]);
+        let size = (original.len() - vagconv::VAG_HEADER_SIZE) as u32;
+        original[12..16].copy_from_slice(&size.to_be_bytes());
+        fs::write(&path, &original).unwrap();
+        let mut w = Window::open(&path);
+        w.app.model.set_format(Format::Vag);
+        w.app.model.set_stem("saved".into());
+        w.frame(vec![]);
+        assert!(!w.sees("samples behind the end are not written"));
+        assert!(!w.sees("A new loop can change the sound"));
+        w.press("Export");
+        w.wait();
+        assert_eq!(fs::read(dir.path().join("saved.vag")).unwrap(), original);
+
+        w.app.model.loop_on = true;
+        w.app.model.loop_end = "1120".into();
+        w.frame(vec![]);
+        assert!(w.sees("280 samples behind the end are not written"));
+    }
+}
+
+#[test]
+fn the_new_loop_notice_is_for_vag_export_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = vag_window(dir.path());
+    let notice = "A new loop can change the sound";
+    w.app.model.set_format(Format::Vag);
+    w.frame(vec![]);
+    assert!(!w.sees(notice));
+    w.app.model.loop_on = true;
+    w.frame(vec![]);
+    assert!(w.sees(notice));
+    w.app.model.set_format(Format::Wav);
+    w.frame(vec![]);
+    assert!(!w.sees(notice));
+}
+
+#[test]
 fn a_cut_by_mouse_keeps_the_blocks_of_a_vag() {
     let dir = tempfile::tempdir().unwrap();
     for whole in [true, false] {
@@ -818,7 +862,7 @@ fn a_cut_by_mouse_keeps_the_blocks_of_a_vag() {
         assert!(cut.start.abs_diff(5005) < 30 && cut.end.abs_diff(5290) < 30, "{cut:?}");
         assert_eq!((cut.start % 28 == 0, cut.len() % 28 == 0), (whole, whole), "{cut:?}");
         w.key(Key::Delete, Modifiers::NONE);
-        assert_eq!((w.app.model.is_shifted(), w.sees("compressed a second time"), w.sees("almost no quality is lost")), (!whole, !whole, whole));
+        assert_eq!((w.app.model.is_shifted(), w.sees("compressed a second time"), w.sees("Whole blocks keep later samples aligned")), (!whole, !whole, whole));
         w.press("Export");
         w.app.model.answer(true);
         w.wait();
@@ -827,7 +871,7 @@ fn a_cut_by_mouse_keeps_the_blocks_of_a_vag() {
         assert!(new[..cut.start / 28 * 28] == old[..cut.start / 28 * 28], "before the cut");
         assert_eq!(new[cut.start + 3000..old.len()] == old[cut.start + 3000..], whole, "behind it");
         w.key(Key::Z, Modifiers::COMMAND);
-        assert!(!w.sees("compressed a second time") && !w.sees("almost no quality is lost"));
+        assert!(!w.sees("compressed a second time") && !w.sees("Whole blocks keep later samples aligned"));
         w.key(Key::Y, Modifiers::COMMAND);
         assert_eq!(w.sees("compressed a second time"), !whole);
     }
@@ -1103,7 +1147,7 @@ fn a_wav_has_no_warning_about_quality() {
         w.app.model.set_format(format);
         w.frame(vec![]);
         w.frame(vec![]);
-        (w.sees("almost no quality is lost"), w.sees("compressed a second time"))
+        (w.sees("Whole blocks keep later samples aligned"), w.sees("compressed a second time"))
     };
     w.app.model.selection = 0..28;
     w.key(Key::Delete, Modifiers::NONE);
@@ -1179,7 +1223,7 @@ fn silence_in_a_vag_is_not_compressed_twice() {
     w.frame(vec![]);
     w.press("Mute");
     w.frame(vec![]);
-    assert!(w.sees("almost no quality is lost") && !w.sees("compressed a second time"));
+    assert!(w.sees("Whole blocks keep later samples aligned") && !w.sees("compressed a second time"));
     // Only what is beside the silence.
     w.app.model.selection = 252..588;
     w.frame(vec![]);

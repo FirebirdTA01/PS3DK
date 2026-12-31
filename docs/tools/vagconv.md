@@ -308,9 +308,8 @@ rounding ties up. It resamples the intro and the loop by the same ratio
 and adds at most 27 frames of silence before the sound. Filtering wraps
 inside the loop at both ends. The two channels of a stereo pair use the
 same positions, also when exporting just one with `--channel`. A loop
-that already fits gives exactly the ordinary encode. Some very short loops
-can click at the join because the first block uses the preceding samples
-for prediction and those samples can change on repeat.
+that already fits gives exactly the ordinary encode. See [Quality](#quality)
+for how the encoder checks the join.
 
 The input loop needs at least 28 frames. A change of more than 5% or a
 pitch error above one cent after rounding to whole Hz is refused. For a
@@ -324,7 +323,23 @@ crosses 48000 Hz. Each batch input has its own rate. This option is for
 The encoder tries every filter and shift 0 to 12 for each block and keeps the
 one with the smallest squared error, carrying the decoder's own history across
 block boundaries, so a decode of the encoder's output tracks the encoder's
-filter state.  Measured round trip (4410 samples, 44.1 kHz):
+filter state.
+
+At loop entry the decoder can arrive with two different histories, one
+from the intro and one from the end of the loop. A block that sounds
+clean the first time can click on every repeat. The encoder tries the
+entry block with both histories and checks three decoded laps. It keeps
+a change only when the error falls over the whole loop, the entry clearly
+improves and the two repeats agree. This can trade some accuracy on the
+first play for a cleaner repeat. Listen through several laps. A click
+can remain, especially on short loops.
+
+This applies to ordinary and exact loops in the command line, project
+builds, the editor and `ps3_add_vag`. Rebuilding can change encoded
+samples from the loop start on. The intro, loop positions, rate and flags
+stay the same. Files without loops keep their bytes.
+
+Measured round trip (4410 samples, 44.1 kHz):
 
 | Input    | SNR (dB) |
 |----------|----------|
