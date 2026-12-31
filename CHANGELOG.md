@@ -459,6 +459,13 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **PSGL drew old vertices on a PS3 in some draws.**  The RSX keeps vertices it has fetched, and the
+  library wrote new ones to an address it had used before without telling it.  A draw from client
+  arrays showed the vertices of an earlier draw: wrong colours, positions or texture coordinates in
+  single draws.  A buffer object that is changed between two draws could do the same; that case is
+  not measured.  RPCS3 does not show the fault.  Every draw now drops the fetched vertices first, at
+  8 command words (32 bytes) more per draw.  The library never sent that command: all releases with
+  PSGL, v0.11.0 to v0.39.0, are affected.  Link programs that use PSGL again.
 - **SPU: `x = a.fetch_add(x)` and the other atomic operations that return the old value no longer compute with the old value twice.**
   When the result of `fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor` or `fetch_nand`
   (`std::atomic`, `<stdatomic.h>`, the `__atomic_` and `__sync_` builtins) went back into the variable

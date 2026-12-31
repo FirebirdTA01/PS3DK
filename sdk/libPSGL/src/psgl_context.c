@@ -5838,6 +5838,10 @@ void psgl_context_draw_arrays(GLenum mode, GLint first, GLsizei count)
     if (count == 0)  return;   /* legal no-op, not an error */
     if (!psgl_validate_draw_state(context)) return;
     if (!psgl_emit_client_vertex_arrays(context, first, count)) return;
+    /* The RSX keeps vertices it has fetched.  Vertex memory that was written
+       again since an earlier draw (the client-array scratch, a buffer object)
+       is otherwise drawn with the old values on hardware. */
+    cellGcmSetInvalidateVertexCache(context->gcm);
     cellGcmSetDrawArrays(context->gcm, primitive, (uint32_t)first,
                          (uint32_t)count);
 }
@@ -5894,6 +5898,7 @@ void psgl_context_draw_elements(GLenum mode, GLsizei count, GLenum type,
     }
     if (!buffer || !buffer->address) return;
     offset = buffer->offset + (uint32_t)(uintptr_t)indices;
+    cellGcmSetInvalidateVertexCache(context->gcm);   /* as in psgl_context_draw_arrays */
     cellGcmSetDrawIndexArray(context->gcm, (uint8_t)primitive,
                              (uint32_t)count, index_type,
                              buffer->location, offset);

@@ -1726,6 +1726,9 @@ jobs:
       - name: Test PSGL client scratch preserves queued draws
         run: bash tests/host/psgl-client-scratch-test.sh
 
+      - name: Test that every PSGL draw drops the fetched vertices first
+        run: bash tests/host/psgl-draw-invalidate-test.sh
+
       - name: PSGL cube storage lifetime and allocation faults
         run: bash tests/host/psgl-cube-storage-test.sh
 
