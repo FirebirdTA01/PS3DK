@@ -278,6 +278,11 @@ spu-celldma,tests/regression/spu-celldma/spu-celldma.fake.self,60,RAN-CLEAN,CELL
 # zero and boundary lengths, move overlap both ways).  Timing lines are
 # informational; speed is judged on hardware, not here.
 spu-mem-patterns,tests/regression/spu-mem-patterns/spu-mem-patterns.fake.self,120,RAN-CLEAN,SPU_MEM_PATTERNS_OK,SPU_MEM_PATTERNS_(FAIL|INVALID)
+# mstream-resample-run: libmstream's resampler four frames at a time (resample_run) against the
+# one-frame form, on the SPU, by the bits of every frame: three input types, 1, 2 and 8 channels,
+# linear and cubic, t = 0, -0, the end of the data, runs across the 128-frame piece.  The pass with
+# float input of any bits (MSRUN_WIDE) does not decide here; on a PS3 it must report 0.
+mstream-resample-run,tests/regression/mstream-resample-run/mstream-resample-run.fake.self,240,RAN-CLEAN,MSRUN_OK runs 71280,MSRUN_(FAIL|INVALID)
 # spu-sheap: SPU libsheap against the firmware cellSheap (PPU side through
 # libsheap_stub).  *_HLE lines mean the emulator's built-in cellSheap is in
 # use instead of the firmware module: a configuration failure, not a pass.

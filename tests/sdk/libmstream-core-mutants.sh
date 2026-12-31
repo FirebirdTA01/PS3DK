@@ -56,7 +56,7 @@ mutants=(
   'mix:last-period-raises-moredata@} else if (ends) {@} else if (ends) { for (uint32_t n = whole; n-- && (st->status & MS_ST_ON);) ms_stream_consume(sys, s, fb); whole = 0;'
   'render:fade-out-not-mirrored@1.0f - fc : 1.0f + fc@1.0f - fc : 1.0f - fc'
   'mix:stop-finishes-at-once@const int falling = (as->stop_pending || let_go) \&\& (st->status \& MS_ST_ON), stopping = falling \&\& !again;@const int falling = 0, stopping = 0; if (st->stop_pending && (st->status & MS_ST_ON)) { st->stop_pending = 0; ms_event_push(sys, s, MS_CB_FINISHSTREAM, 0, 0); st->status = MS_ST_OFF; continue; }'
-  'render:env-gain-ignored@resample(v, in, &p, ch) \* g);@resample(v, in, &p, ch));'
+  'render:env-gain-ignored@r\[f\] \* g\[f\]);@r[f]);'
   'mix:env-time-frozen@if (st->env_on \&\& same_env) st->env_time += frames;@(void)0;'
   'mix:env-bypass-still-mutes@gain\[k\] = st->env_on \&\& !st->env_bypass ? e : 1.0f;@gain[k] = st->env_on ? e : 1.0f;'
   'env-exp-ignored@if (st->env_exp) p \*= p;@(void)0;'

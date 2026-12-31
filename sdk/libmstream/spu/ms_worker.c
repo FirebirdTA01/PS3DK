@@ -27,6 +27,7 @@
 #include <sys/spu_thread.h>
 #endif
 #include "ms_adpcm.h"
+#include "ms_resample.h"   /* MS_RUN_SPARE */
 #include "ms_job.h"   /* through -I. so the depfile names ./ms_job.h, which make matches */
 #ifdef MS_FX_WORKER
 #include <stddef.h>
@@ -50,7 +51,10 @@ static ms_fx_job fx __attribute__((aligned(128)));
 static uint8_t pages[MS_DSP_MAX_PAGES][MS_DSP_PAGE_BYTES] __attribute__((aligned(128)));
 #else
 #define MAX_VOICES MS_JOB_MAX_VOICES
-static uint8_t stage[MS_JOB_STAGE_BYTES] __attribute__((aligned(128)));
+/* The transfers fill at most MS_JOB_STAGE_BYTES.  A batch may fill all of them, and resample_run reads
+ * MS_RUN_SPARE bytes behind the last sample (ms_resample.h): they lie here, never transferred, never used. */
+static uint8_t stage[MS_JOB_STAGE_BYTES + MS_RUN_SPARE] __attribute__((aligned(128)));
+_Static_assert(MS_JOB_STAGE_BYTES % 16u == 0 && sizeof stage - MS_JOB_STAGE_BYTES >= MS_RUN_SPARE, "room behind a full staging area for the run's loads");
 static float period[MS_PERIOD_FRAMES * MS_CHANNELS] __attribute__((aligned(128)));
 #endif
 static ms_voice voices[MAX_VOICES] __attribute__((aligned(128)));
