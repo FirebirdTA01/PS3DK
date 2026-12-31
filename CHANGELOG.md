@@ -177,11 +177,10 @@ The version stamped into builds is generated from the most recent
 
 - **`gtfconv`: `--help` prints to standard output and ends with 0**, as the other tools do.
 
-- **`libmstream` mixes several times faster on the PS3, with the same sound.**  Sixteen mono 16-bit streams
-  at 44100 Hz take 0.70 ms of a 10.67 ms period, down from 3.73 ms in v0.39.0; eight stereo streams take
-  0.52 ms, down from 3.39 ms.  A period in which volumes change costs about a fifth more than a steady one
-  and no longer twice as much, because the sound before and after the change is read once.  Every output
-  sample is the same as before.  Times per period: `docs/sdk/libmstream.md`.
+- **`libmstream` mixes several times faster on the PS3.**  Sixteen mono 16-bit streams at 44100 Hz take
+  0.70 ms of a 10.67 ms period, down from 3.73 ms in v0.39.0; eight stereo streams take 0.52 ms, down from
+  3.39 ms.  With volumes that change in every period they take 0.82 ms and 0.66 ms (v0.39.0: 3.73 and
+  3.39).  Times per period: `docs/sdk/libmstream.md`.
 
 - **`rsx-cg-compiler`: what `-O0` and `-O4` do is described as it is.**  The documentation and
   `--help` called `-O4` the level for optimisations that are not safe by default.  It is kept for
