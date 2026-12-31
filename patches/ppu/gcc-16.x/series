@@ -78,6 +78,4 @@
 0101-cell64lv2-mprx-gc-sections.patch
 0102-cell64lv2-lane-compare-in-vector-unit.patch
 0103-vect-realign-with-one-token-only-when-right.patch
-0104-vect-order-of-grouped-accesses-pr127407.patch
 0105-cell64lv2-no-dword-access-below-8-byte-alignment.patch
-0106-scev-sign-extend-step-of-peeled-iv-pr125291.patch

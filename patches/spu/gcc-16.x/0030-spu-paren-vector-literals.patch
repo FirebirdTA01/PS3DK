@@ -29,11 +29,9 @@ ordinary meaning.
  gcc/cp/parser.cc        |  98 +++++++++++++++++++++++++++++++--
  6 files changed, 231 insertions(+), 7 deletions(-)
 
-diff --git a/gcc/c-family/c.opt b/gcc/c-family/c.opt
-index 3d96a73ecee..591b556b65d 100644
 --- a/gcc/c-family/c.opt
 +++ b/gcc/c-family/c.opt
-@@ -2318,6 +2318,10 @@ foptional-diags
+@@ -2318,6 +2318,10 @@
  C++ ObjC++ Ignore
  Does nothing.  Preserved for backward compatibility.
  
@@ -44,11 +42,9 @@ index 3d96a73ecee..591b556b65d 100644
  fpch-deps
  C ObjC C++ ObjC++
  
-diff --git a/gcc/c/c-parser.cc b/gcc/c/c-parser.cc
-index 0b8b2387109..bedf3702506 100644
 --- a/gcc/c/c-parser.cc
 +++ b/gcc/c/c-parser.cc
-@@ -1878,6 +1878,8 @@ static struct c_expr c_parser_postfix_expression_after_paren_type (c_parser *,
+@@ -1880,6 +1880,8 @@
  static struct c_expr c_parser_postfix_expression_after_primary (c_parser *,
  								location_t loc,
  								struct c_expr);
@@ -57,7 +53,7 @@ index 0b8b2387109..bedf3702506 100644
  static tree c_parser_transaction (c_parser *, enum rid);
  static struct c_expr c_parser_transaction_expression (c_parser *, enum rid);
  static tree c_parser_transaction_cancel (c_parser *);
-@@ -10622,12 +10624,31 @@ c_parser_cast_expression (c_parser *parser, struct c_expr *after)
+@@ -10644,12 +10646,31 @@
        if (type_name->specs->alignas_p)
  	error_at (type_name->specs->locations[cdw_alignas],
  		  "alignment specified for type name in cast");
@@ -90,9 +86,9 @@ index 0b8b2387109..bedf3702506 100644
        if (ret.value && expr.value)
  	set_c_expr_source_range (&ret, cast_loc, expr.get_finish ());
        ret.original_code = ERROR_MARK;
-@@ -10639,6 +10660,99 @@ c_parser_cast_expression (c_parser *parser, struct c_expr *after)
-     return c_parser_unary_expression (parser);
+@@ -10681,6 +10702,99 @@
  }
+ 
  
 +/* Parse the parenthesised operand of a cast to vector type TYPE when
 +   -fparen-vector-literals is on.  The next token is the '('.
@@ -190,11 +186,9 @@ index 0b8b2387109..bedf3702506 100644
  /* Parse an unary expression (C90 6.3.3, C99 6.5.3, C11 6.5.3).
  
     unary-expression:
-diff --git a/gcc/c/c-tree.h b/gcc/c/c-tree.h
-index e151095c3a1..fd8828b92b9 100644
 --- a/gcc/c/c-tree.h
 +++ b/gcc/c/c-tree.h
-@@ -895,6 +895,8 @@ extern tree build_conditional_expr (location_t, tree, bool, tree, tree,
+@@ -895,6 +895,8 @@
  				    location_t, tree, tree, location_t);
  extern tree build_compound_expr (location_t, tree, tree);
  extern tree c_cast_expr (location_t, struct c_type_name *, tree);
@@ -203,11 +197,9 @@ index e151095c3a1..fd8828b92b9 100644
  extern tree build_c_cast (location_t, tree, tree);
  extern void store_init_value (location_t, tree, tree, tree);
  extern void maybe_warn_string_init (location_t, tree, struct c_expr);
-diff --git a/gcc/c/c-typeck.cc b/gcc/c/c-typeck.cc
-index aa368a6e95a..f3abf5e30fe 100644
 --- a/gcc/c/c-typeck.cc
 +++ b/gcc/c/c-typeck.cc
-@@ -7668,7 +7668,6 @@ c_cast_expr (location_t loc, struct c_type_name *type_name, tree expr)
+@@ -7706,7 +7706,6 @@
    tree type;
    tree type_expr = NULL_TREE;
    bool type_expr_const = true;
@@ -215,7 +207,7 @@ index aa368a6e95a..f3abf5e30fe 100644
    int saved_wsp = warn_strict_prototypes;
  
    /* This avoids warnings about unprototyped casts on
-@@ -7677,6 +7676,19 @@ c_cast_expr (location_t loc, struct c_type_name *type_name, tree expr)
+@@ -7715,6 +7714,19 @@
      warn_strict_prototypes = 0;
    type = groktypename (type_name, &type_expr, &type_expr_const);
    warn_strict_prototypes = saved_wsp;
@@ -235,11 +227,9 @@ index aa368a6e95a..f3abf5e30fe 100644
  
    if (TREE_CODE (expr) == ADDR_EXPR && !VOID_TYPE_P (type)
        && reject_gcc_builtin (expr))
-diff --git a/gcc/config/spu/spu-c.cc b/gcc/config/spu/spu-c.cc
-index d9f25147d32..74b2cbf0960 100644
 --- a/gcc/config/spu/spu-c.cc
 +++ b/gcc/config/spu/spu-c.cc
-@@ -192,6 +192,10 @@ spu_cpu_cpp_builtins (struct cpp_reader *pfile)
+@@ -192,6 +192,10 @@
  {
    cpp_define (pfile, "__SPU__");
    cpp_assert (pfile, "cpu=spu");
@@ -250,11 +240,9 @@ index d9f25147d32..74b2cbf0960 100644
    cpp_assert (pfile, "machine=spu");
    if (spu_arch == PROCESSOR_CELLEDP)
      cpp_define (pfile, "__SPU_EDP__");
-diff --git a/gcc/cp/parser.cc b/gcc/cp/parser.cc
-index 449ed491dd8..b687f6b721c 100644
 --- a/gcc/cp/parser.cc
 +++ b/gcc/cp/parser.cc
-@@ -11365,6 +11365,79 @@ maybe_add_cast_fixit (rich_location *rich_loc, location_t open_paren_loc,
+@@ -11370,6 +11370,79 @@
  }
  
  
@@ -334,7 +322,7 @@ index 449ed491dd8..b687f6b721c 100644
  /* Parse a cast-expression.
  
     cast-expression:
-@@ -11481,11 +11554,26 @@ cp_parser_cast_expression (cp_parser *parser, bool address_p, bool cast_p,
+@@ -11486,11 +11559,26 @@
  	  if (cast_expression > 0)
  	    cp_parser_commit_to_topmost_tentative_parse (parser);
  

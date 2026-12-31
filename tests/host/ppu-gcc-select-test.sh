@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# build-ppu-toolchain.sh builds GCC 16.1.0 only (the GCC 12.4 path was removed at the switchover), checked through
+# build-ppu-toolchain.sh builds GCC 16.2.1 only (the GCC 12.4 path was removed at the switchover), checked through
 # --print-config without building anything:
 #
-#  1. the configuration is GCC 16.1.0 with gcc-16.x, prefix $PS3DEV/ppu, build dir ppu-gcc16;
+#  1. the configuration is GCC 16.2.1 with gcc-16.x, prefix $PS3DEV/ppu, build dir ppu-gcc16;
 #  2. --gcc=16 is accepted and changes nothing; --gcc=12 and --gcc=13 are refused, naming the removed 12.4 path;
 #  3. --host=... is accepted over a native GCC 16 (build dir ppu-gcc16-<host>, prefix <PS3DEV>.win/ppu) and refused
 #     without a native compiler.  The cross prefix's GCC major comes from its install metadata (.ps3dk-gcc-version),
@@ -39,10 +39,10 @@ expect() {
 
 dev="$work/dev"
 run "$dev" --print-config
-if [ $rc -eq 0 ] && expect default gcc_tag releases/gcc-16.1.0 && expect default gcc_ver 16.1.0 \
+if [ $rc -eq 0 ] && expect default gcc_tag c918cc469e1695c74286ed4eddae2a8362e1e242 && expect default gcc_ver 16.2.1 \
    && expect default gcc_patches "$root/patches/ppu/gcc-16.x" \
    && expect default prefix "$dev/ppu" && expect default build "$work/build/ppu-gcc16"; then
-    ok "configuration: GCC 16.1.0, gcc-16.x, build dir ppu-gcc16"
+    ok "configuration: GCC 16.2.1, gcc-16.x, build dir ppu-gcc16"
 else
     [ $rc -eq 0 ] || fail "default: exit $rc"
 fi
@@ -58,7 +58,7 @@ else
 fi
 for v in 12 13; do
     run "$dev" --gcc=$v --print-config
-    if [ $rc -eq 1 ] && grep -q "GCC 16.1.0 is the only PPU compiler" "$work/out"; then
+    if [ $rc -eq 1 ] && grep -q "GCC 16.2.1 is the only PPU compiler" "$work/out"; then
         ok "--gcc=$v is refused"
     else
         fail "--gcc=$v: exit $rc"; sed 's/^/    /' "$work/out"
@@ -72,7 +72,7 @@ fake() {
     chmod +x "$1/ppu/bin/powerpc64-ps3-elf-gcc"
 }
 fake "$work/p12" 12.4.0
-fake "$work/p16" 16.1.0
+fake "$work/p16" 16.2.1
 
 # 3. The Windows-hosted (--host) build.
 run "$dev" --host=x86_64-w64-mingw32 --print-config
@@ -83,7 +83,7 @@ else
 fi
 run "$work/p16" --host=x86_64-w64-mingw32 --print-config
 if [ $rc -eq 0 ] && expect cross16 build "$work/build/ppu-gcc16-x86_64-w64-mingw32" \
-   && expect cross16 prefix "$work/p16.win/ppu" && expect cross16 gcc_ver 16.1.0; then
+   && expect cross16 prefix "$work/p16.win/ppu" && expect cross16 gcc_ver 16.2.1; then
     ok "--host over a native GCC 16: accepted, build dir ppu-gcc16-x86_64-w64-mingw32, prefix .win/ppu"
 else
     [ $rc -eq 0 ] || { fail "--host over a native GCC 16: exit $rc"; sed 's/^/    /' "$work/out"; }
@@ -97,7 +97,7 @@ win() {
     [ "$name" != - ] && printf 'not runnable here\n' > "$d.win/ppu/bin/$name"
     case $meta in
         -) ;;
-        unreadable) echo 16.1.0 > "$d.win/ppu/.ps3dk-gcc-version"; chmod 000 "$d.win/ppu/.ps3dk-gcc-version" ;;
+        unreadable) echo 16.2.1 > "$d.win/ppu/.ps3dk-gcc-version"; chmod 000 "$d.win/ppu/.ps3dk-gcc-version" ;;
         *) printf '%s\n' "$meta" > "$d.win/ppu/.ps3dk-gcc-version" ;;
     esac
 }
@@ -112,7 +112,7 @@ cross() { # <label> <gcc name> <metadata> <want rc> <want message|->
 }
 cross "gcc.exe with 12.4.0 metadata"                   powerpc64-ps3-elf-gcc.exe 12.4.0  1 "holds GCC 12.4.0 (per"
 cross "extensionless gcc with 12.4.0 metadata"         powerpc64-ps3-elf-gcc     12.4.0  1 "holds GCC 12.4.0 (per"
-cross "gcc.exe with 16.1.0 metadata (matching)"        powerpc64-ps3-elf-gcc.exe 16.1.0  0 -
+cross "gcc.exe with 16.2.1 metadata (matching)"        powerpc64-ps3-elf-gcc.exe 16.2.1  0 -
 cross "gcc.exe without metadata (unknown)"             powerpc64-ps3-elf-gcc.exe -       1 "unknown GCC version"
 cross "gcc.exe with malformed metadata"                powerpc64-ps3-elf-gcc.exe banana  1 "not a GCC version"
 cross "gcc.exe with empty metadata"                    powerpc64-ps3-elf-gcc.exe ""      1 "not a GCC version"
@@ -127,7 +127,7 @@ chmod 644 "$work/p16.win/ppu/.ps3dk-gcc-version" 2>/dev/null; rm -rf "$work/p16.
 
 # 4. An earlier GCC 12.4 install is never built over.
 run "$work/p12" --print-config
-if [ $rc -eq 1 ] && grep -q "holds GCC 12.4.0; refusing to build GCC 16.1.0" "$work/out"; then
+if [ $rc -eq 1 ] && grep -q "holds GCC 12.4.0; refusing to build GCC 16.2.1" "$work/out"; then
     ok "a GCC 12 prefix is refused"
 else
     fail "GCC 12 prefix: exit $rc"; sed 's/^/    /' "$work/out"
@@ -151,7 +151,7 @@ unknown() { # <dir> <script body>
 unknown "$work/u127" 'exit 127'
 unknown "$work/uempty" 'exit 0'
 unknown "$work/ujunk" 'echo hello'
-unknown "$work/unoexec" 'echo 16.1.0'; chmod -x "$work/unoexec/ppu/bin/powerpc64-ps3-elf-gcc"
+unknown "$work/unoexec" 'echo 16.2.1'; chmod -x "$work/unoexec/ppu/bin/powerpc64-ps3-elf-gcc"
 for u in u127 uempty ujunk unoexec; do
     if [ $u = unoexec ] && [ -x "$work/$u/ppu/bin/powerpc64-ps3-elf-gcc" ]; then
         echo "ppu-gcc-select: skip $u: chmod -x has no effect on this filesystem (Git Bash); runs on Linux"

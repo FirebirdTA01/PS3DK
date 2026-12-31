@@ -3,7 +3,7 @@
 #
 # Builds:
 #   binutils 2.42  -> $PS3DEV/ppu
-#   GCC 16.1.0     -> $PS3DEV/ppu (stage 1 + newlib + stage 2; patches/ppu/gcc-16.x)
+#   GCC 16.2.1     -> $PS3DEV/ppu (stage 1 + newlib + stage 2; patches/ppu/gcc-16.x)
 #   newlib 4.4.0   -> as part of combined GCC build
 #   GDB 14.2       -> $PS3DEV/ppu
 #
@@ -34,8 +34,10 @@ die() { printf "[ppu] ERROR: %s\n" "$*" >&2; exit 1; }
 # Component versions — bump these if we re-target.
 BINUTILS_TAG="binutils-2_42"
 BINUTILS_VER="2.42"
-GCC_TAG="releases/gcc-16.1.0"
-GCC_VER="16.1.0"
+# A pinned commit of the releases/gcc-16 branch (2026-12-31), not a release tag.
+GCC_TAG="c918cc469e1695c74286ed4eddae2a8362e1e242"
+GCC_TREE="0f2d1f0d94b2ea853c2701b27a5b54fc7434d1d4"
+GCC_VER="16.2.1"
 GCC_PATCH_DIR="gcc-16.x"
 NEWLIB_TAG="newlib-4.4.0"
 NEWLIB_VER="4.4.0"
@@ -44,7 +46,7 @@ GDB_VER="14.2"
 # GDB's expression evaluator needs GMP and MPFR.  The native build takes the
 # system ones; the mingw-w64 cross-build has no packaged mingw-w64 GMP/MPFR on
 # the CI image, so build_gdb() builds them static for the host triple from
-# these pinned tarballs (the same versions GCC 16.1.0's
+# these pinned tarballs (the same versions GCC 16.2.1's
 # contrib/download_prerequisites uses).  sha256 verified per download, one
 # mirror list per file (a wrong-file mirror is not a successful download).
 GMP_VER="6.3.0"
@@ -95,7 +97,7 @@ say "Using $JOBS parallel jobs."
 # CLI: optional --clean wipes build dir; --only <step> runs only that step.
 # Steps: binutils | gcc-newlib | gdb | symlinks (default: all in order).
 #
-# GCC 16.1.0 is the only PPU compiler.  A prefix that already holds another
+# GCC 16.2.1 is the only PPU compiler.  A prefix that already holds another
 # GCC major version (an earlier 12.4 install) is refused, so point PS3DEV at a
 # fresh prefix.  --gcc=16 is still accepted and changes nothing; any other
 # --gcc value is refused.  --print-config prints the resolved configuration
@@ -118,7 +120,7 @@ for arg in "$@"; do
     case "$arg" in
         --clean) CLEAN=1 ;;
         --gcc=16) ;;
-        --gcc=*) die "$arg: GCC 16.1.0 is the only PPU compiler (the GCC 12.4 path was removed)" ;;
+        --gcc=*) die "$arg: GCC 16.2.1 is the only PPU compiler (the GCC 12.4 path was removed)" ;;
         --print-config) PRINT_CONFIG=1 ;;
         --only=*) ONLY="${arg#--only=}" ;;
         --only) shift; ONLY="${1:-}" ;;
@@ -195,7 +197,7 @@ else
 fi
 
 if [[ -n "$PRINT_CONFIG" ]]; then
-    for kv in "gcc_tag=$GCC_TAG" "gcc_ver=$GCC_VER" "gcc_patches=$PATCHES/$GCC_PATCH_DIR" \
+    for kv in "gcc_tag=$GCC_TAG" "gcc_tree=${GCC_TREE:-}" "gcc_ver=$GCC_VER" "gcc_patches=$PATCHES/$GCC_PATCH_DIR" \
               "prefix=$PREFIX" "build=$BUILD"; do
         echo "$kv"
     done
@@ -274,6 +276,16 @@ mkdir -p "$BUILD" "$PREFIX"
 # truncate the tar stream and leave $dest half-populated.  Three
 # attempts with `git fetch --refetch` between each give us coverage
 # against momentary network glitches without the script just dying.
+# The pinned GCC source is named by commit id; its tree id is checked before
+# anything is extracted, so a wrong or damaged mirror cannot be built.
+check_gcc_pin() {
+    [[ -n "${GCC_TREE:-}" ]] || return 0
+    local got
+    got=$(git -C "$UPSTREAM/gcc" rev-parse "$GCC_TAG^{tree}" 2>/dev/null) \
+        || die "$GCC_TAG is not in $UPSTREAM/gcc (run scripts/bootstrap.sh)"
+    [[ "$got" == "$GCC_TREE" ]] || die "GCC source $GCC_TAG has tree $got, want $GCC_TREE"
+}
+
 extract_source() {
     local repo="$1" tag="$2" dest="$3"
     if [[ -d "$dest" ]]; then
@@ -485,7 +497,7 @@ build_binutils() {
 }
 
 # -----------------------------------------------------------------------------
-# 2. GCC 16.1.0 + newlib 4.4.0 (combined-tree build)
+# 2. GCC 16.2.1 + newlib 4.4.0 (combined-tree build)
 #
 #    The combined-tree pattern symlinks newlib/libgloss into the GCC source tree
 #    so a single build produces libgcc, newlib, libstdc++ in one pass. This is
@@ -520,6 +532,7 @@ build_gcc_newlib() {
     }
     check_gcc_thread_model
 
+    check_gcc_pin
     extract_source "$UPSTREAM/gcc" "$GCC_TAG" "$gcc_src"
     apply_patches "$gcc_src" "$PATCHES/$GCC_PATCH_DIR"
 

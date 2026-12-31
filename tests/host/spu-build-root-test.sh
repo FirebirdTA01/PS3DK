@@ -39,24 +39,24 @@ expect() { # <want build root suffix> <want clean 0|1> <want gcc_ver> <args...>
     fi
 }
 
-expect spu-gcc16           0 16.1.0
-expect spu-gcc16           1 16.1.0 --clean
-expect spu-gcc16           0 16.1.0 --gcc=16
-expect spu-gcc16           1 16.1.0 --clean --gcc=16
-expect spu-gcc16           1 16.1.0 --gcc=16 --clean
+expect spu-gcc16           0 16.2.1
+expect spu-gcc16           1 16.2.1 --clean
+expect spu-gcc16           0 16.2.1 --gcc=16
+expect spu-gcc16           1 16.2.1 --clean --gcc=16
+expect spu-gcc16           1 16.2.1 --gcc=16 --clean
 expect spu                 0 9.5.0  --gcc=9
 expect spu                 0 9.5.0  --gcc=9.5
 expect spu                 1 9.5.0  --clean --gcc=9
 expect spu                 1 9.5.0  --gcc=9 --clean
-expect "spu-gcc16-$host"   0 16.1.0 --host=$host
-expect "spu-gcc16-$host"   1 16.1.0 --clean --host=$host
+expect "spu-gcc16-$host"   0 16.2.1 --host=$host
+expect "spu-gcc16-$host"   1 16.2.1 --clean --host=$host
 expect "spu-$host"         0 9.5.0  --gcc=9 --host=$host
 expect "spu-$host"         0 9.5.0  --host=$host --gcc=9
 expect "spu-$host"         1 9.5.0  --clean --host=$host --gcc=9
 expect "spu-$host"         1 9.5.0  --host=$host --gcc=9 --clean
 
 # A cross build over a native compiler of the other release is refused.
-for pair in "16.1.0 --gcc=9" "9.5.0 --gcc=16" "9.5.0 "; do
+for pair in "16.2.1 --gcc=9" "9.5.0 --gcc=16" "9.5.0 "; do
     v=${pair%% *}; a=${pair#* }
     if STUB_VER=$v bash "$script" --print-config --host=$host $a >/dev/null 2>&1; then
         bad "cross ${a:-(default)} over a native $v compiler was accepted"
@@ -65,7 +65,7 @@ for pair in "16.1.0 --gcc=9" "9.5.0 --gcc=16" "9.5.0 "; do
     fi
 done
 # The right version printed by a probe that then fails is refused too.
-if STUB_VER=16.1.0 STUB_RC=23 bash "$script" --print-config --host=$host >/dev/null 2>&1; then
+if STUB_VER=16.2.1 STUB_RC=23 bash "$script" --print-config --host=$host >/dev/null 2>&1; then
     bad "cross over a native compiler whose version probe exits 23 was accepted"
 else
     ok "cross over a native compiler whose version probe exits 23 refused"

@@ -863,8 +863,8 @@ Quick start:
      This prepends bin\\, ppu\\bin\\ and spu\\bin\\ to PATH and exports
      PS3DEV / PSL1GHT as in-session aliases (some legacy code paths
      still read those names).
-  4. powerpc64-ps3-elf-gcc.exe --version    (-> 16.1.0)
-     spu-elf-gcc.exe            --version    (-> 16.1.0)
+  4. powerpc64-ps3-elf-gcc.exe --version    (-> 16.2.1)
+     spu-elf-gcc.exe            --version    (-> 16.2.1)
 
 Building the samples (CMake — recommended):
   Samples build with CMake.  You need cmake (3.20+) and a generator on
