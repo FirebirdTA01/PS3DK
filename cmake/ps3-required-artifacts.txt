@@ -258,6 +258,8 @@ ppu_stub  ppu/lib/libvpost_stub.a
 # Same criterion as ppu_stub, for spu/lib.  The manifest had ZERO spu coverage
 # until 2026-08-27: 14 SPU archives shipped and none were validated.
 spu_lib   spu/lib/libatomic.a
+# SPU Daisy is in headers. This empty archive supplies -ldaisy on the link line.
+spu_lib   spu/lib/libdaisy.a
 spu_lib   spu/lib/libdma.a
 spu_lib   spu/lib/pic/libdma.a
 spu_lib   spu/lib/libfiber.a

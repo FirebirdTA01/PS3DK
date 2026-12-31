@@ -2599,6 +2599,22 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
         }
     }
 
+    // A vector constructor can use part of its final vector, but cannot
+    // discard an entire argument. Swizzle the expression once so its side
+    // effects and the constructor's element type are preserved.
+    if (constructedType.isVector() && !expr->bracedInitializer && argTypes.size() > 1 &&
+        totalComponents > requiredComponents && argTypes.back().isVector())
+    {
+        const int keep = argTypes.back().vectorSize() - (totalComponents - requiredComponents);
+        if (keep > 0)
+        {
+            // C7541 is issued once here, even in an unused function.
+            warning(expr->loc, "C7541: too much data in type constructor");
+            cutToLanes(expr->arguments.back(), argTypes.back(), keep);
+            return constructedType;
+        }
+    }
+
     // Allow single scalar to broadcast, single narrowing, exact match, or any count for struct
     if (totalComponents != requiredComponents &&
         !allowSingleArg &&

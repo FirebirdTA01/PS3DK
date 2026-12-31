@@ -122,10 +122,6 @@ The `Tool version` and `Command` lines at the top of
 added by hand when the published matrix is refreshed, to record which build
 and install tree produced it.
 
-`tools/docs/coverage.md` is an early output kept from the tool's first runs;
-it predates the alias map and most of the SDK and is not maintained. The
-current matrix is `docs/coverage.md`.
-
 ## Errors and exit status
 
 The tool exits 0 on success and 1 on any error, printing the error chain.

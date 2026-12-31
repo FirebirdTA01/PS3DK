@@ -230,7 +230,20 @@ pub fn link(args: Vec<String>, abi: AbiMode) -> Result<()> {
         let data = std::fs::read(&image).with_context(|| format!("reading {}", image.display()))?;
         let libs = libraries(&Elf::parse(data)?)?;
         if libs.is_empty() {
-            bail!("-zgenstub: the module exports no library (SYS_LIB_DECLARE)");
+            if !request.module {
+                bail!("-zgenstub: the module exports no library (SYS_LIB_DECLARE)");
+            }
+            // Stub names come from the library, so the output stem is only a hint.
+            // Leave any previous archive alone, including one from another build.
+            let mut name = output.file_stem().unwrap_or_default().to_owned();
+            name.push("_stub.a");
+            let archive = Path::new(&name);
+            if archive.is_file() {
+                eprintln!("note: the module exports no library, no stub made. Old archive {} is unchanged.", archive.display());
+            } else {
+                eprintln!("note: the module exports no library, no stub made.");
+            }
+            return Ok(());
         }
         let tools = find_program(&dirs, "as")?;
         let tools = tools.parent().context("the assembler has no folder")?;
