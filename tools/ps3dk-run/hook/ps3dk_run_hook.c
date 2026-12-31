@@ -1,5 +1,6 @@
 /* ps3dk-run: run hook (see ps3dk_run_hook.h); protocol 2: every frame tagged under the run key. */
 #include "ps3dk_run_hook.h"
+#include "exit_gate.h"
 #include "../common/prn_hmac.h"
 #include "../common/prn_net.h"
 #include "../common/ps3dk_run_proto.h"
@@ -57,6 +58,7 @@ static struct {
     int have_watchdog;
     int wdog_spawn_failed;                  /* watchdog: release store after its exitspawn returned; waiters: acquire load */
     volatile int latch;                     /* one terminal outcome: EXIT, TIMEOUT or a failed start */
+    int exit_state;                         /* concurrent callers share one process exit */
     _ssize_t (*orig_write)(struct _reent *, int, const void *, size_t);
     void (*orig_exit)(int);
 } H = { .fd = -1 };
@@ -235,15 +237,13 @@ static void hook_sysutil_event(uint64_t status, uint64_t param, void *userdata)
         hook_exit_requested = 1;
 }
 
-/* Runs from newlib's _exit, i.e. after atexit handlers, static destructors and stdio cleanup. */
-static void hooked_exit(int status)
+static void finish_run(int status)
 {
     if (!take_latch()) {
         /* The watchdog owns the outcome (TIMEOUT) and its relaunch; if that relaunch failed, exit plainly.  Nothing
          * else is sent and no second relaunch is tried. */
         wait_watchdog_relaunch_failed(0);
-        if (H.orig_exit) H.orig_exit(status);
-        for (;;) sysUsleep(1000000);        /* no original exit to fall back to (not reached in practice) */
+        return;
     }
     /* drain (bounded), stop the sender, then the terminal frame on the same connection */
     for (int waited = 0; waited < DRAIN_MS; waited += 10) {
@@ -269,6 +269,18 @@ static void hooked_exit(int status)
     /* A quit the system asked for goes back to the XMB: no loader relaunch inside its quit sequence. */
     if (!hook_exit_requested)
         spawn_loader(1);
+}
+
+/* The fallback through newlib itself calls sysProcessExit. At that point
+ * the gate is inactive and the wrapper passes through to the system. */
+void ps3dk_run_before_exit(int status)
+{
+    prn_exit_once(&H.exit_state, status, finish_run);
+}
+
+static void hooked_exit(int status)
+{
+    ps3dk_run_before_exit(status);
     if (H.orig_exit) H.orig_exit(status);   /* system quit, or exitspawn failed: ordinary exit */
 }
 
@@ -420,5 +432,6 @@ int ps3dk_run_hook_start(int *argc, const char ***argv)
     H.orig_exit = __syscalls.exit;
     __syscalls.write_r = hooked_write;
     __syscalls.exit = hooked_exit;
+    __atomic_store_n(&H.exit_state, PRN_ACTIVE, __ATOMIC_RELEASE);
     return 1;
 }

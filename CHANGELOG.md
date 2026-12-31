@@ -300,6 +300,10 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- Programs run with `ps3dk-run` now report their exit code and return to the
+  loader when a thread calls `sys_process_exit` directly. Rebuild with the
+  updated hook to pick up the change.
+
 - **The Linux GDB no longer needs the Python library of the machine that built it.**  The packaged one did not start without `libpython3.14`.
 - **`ps3dk-prof-viewer`, `sfo-gui` and `xmb-media` of the Linux package start on Ubuntu 24.04 again.**  They needed a newer glibc, and so did GDB.  The libraries the Linux packages need are in [docs/building.md](docs/building.md#running-the-linux-packages-of-a-release).
 - **Cg vector constructors can use part of the final argument.** For example,

@@ -73,7 +73,20 @@ def check(root, out):
         '#ifdef __cplusplus\nextern "C" {\n#endif\n'
         'int ps3dk_run_hook_start(int *, const char ***);\n'
         '#ifdef __cplusplus\n}\n#endif\n')
-    (hook / 'hook/ps3dk_run_hook.c').write_text(HOOK_C)
+    (hook / 'hook/ps3dk_run_hook.c').write_text(HOOK_C + r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include "exit_gate.h"
+static int state = PRN_ACTIVE;
+static void report(int code) { printf("EXIT %d\n", code); fflush(stdout); }
+void (*both_done)(void);
+void ps3dk_run_before_exit(int code) {
+    prn_exit_once(&state, code, report);
+    if (both_done) both_done();
+}
+void sysProcessExit(int code) { _Exit(code); }
+void sys_process_exit(int code) { _Exit(code); }
+''')
     (hook / 'hook/ps3dk_run_appfs.c').write_text('int ps3dk_run_appfs_placeholder;\n')
     for name in ('net', 'sha256', 'hmac'):
         (hook / f'common/prn_{name}.c').write_text(f'int prn_{name}(int n) {{ return n + 1; }}\n')
@@ -84,9 +97,46 @@ def check(root, out):
                'cpp_const_args': ('cpp_const_args.cpp', SAMPLE_CPP_CONST_ARGS)}
     for target, (name, text) in samples.items():
         (src / name).write_text(text)
+    # Link the real direct-exit wrappers with stand-ins for the system and the hook.
+    wrapper = root / 'tools/ps3dk-run/hook/ps3dk_run_exit.c'
+    (hook / 'hook' / wrapper.name).write_bytes(wrapper.read_bytes())
+    (hook / 'hook/exit_gate.h').write_bytes(wrapper.with_name('exit_gate.h').read_bytes())
+    (src / 'direct.c').write_text(r'''
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+void sysProcessExit(int);
+void sys_process_exit(int);
+void ps3dk_run_before_exit(int);
+static pthread_barrier_t barrier;
+extern void (*both_done)(void);
+static void wait_for_peer(void) { pthread_barrier_wait(&barrier); }
+static void normal_exit(void) { ps3dk_run_before_exit(7); }
+static void *worker(void *arg) {
+    if (arg) pthread_barrier_wait(&barrier);
+    sys_process_exit(3);
+    return NULL;
+}
+int main(int argc, char **argv) {
+    if (argc == 1) sysProcessExit(3);
+    int race = !strcmp(argv[1], "race");
+    if (race && (pthread_barrier_init(&barrier, NULL, 2) || atexit(normal_exit))) return 6;
+    if (race) both_done = wait_for_peer;
+    pthread_t t;
+    if (pthread_create(&t, NULL, worker, race ? &barrier : NULL)) return 4;
+    if (race) {
+        /* Both paths must reach the gate before either can end the process. */
+        pthread_barrier_wait(&barrier);
+        return 7;
+    }
+    pthread_join(t, NULL);
+    return 5;
+}
+''')
     (src / 'CMakeLists.txt').write_text(
         'cmake_minimum_required(VERSION 3.20)\nproject(hook_argv C CXX)\n'
         'add_library(net INTERFACE)\nadd_library(sysmodule_stub INTERFACE)\nadd_library(fs_stub INTERFACE)\nadd_library(sysutil_game_stub INTERFACE)\n'
+        'add_executable(direct direct.c)\ntarget_link_libraries(direct PRIVATE pthread)\n'
         + ''.join(f'add_executable({t} {n})\n' for t, (n, _) in samples.items()))
     build = out / 'build'
     run(['cmake', '-S', str(src), '-B', str(build), '-G', 'Unix Makefiles',
@@ -94,6 +144,16 @@ def check(root, out):
          f'-DPS3DK_RUN_HOOK_DIR={hook}'])
     run(['cmake', '--build', str(build), '--parallel', '2'])
     fails = 0
+    for args, rounds in (([], 1), (['worker'], 1), (['race'], 200)):
+        codes = (3, 7) if rounds > 1 else (3,)
+        passed = 0
+        for _ in range(rounds):
+            proc = subprocess.run([str(build / 'direct'), *args], capture_output=True, text=True, timeout=5)
+            exits = [line for line in proc.stdout.splitlines() if line.startswith('EXIT ')]
+            passed += proc.returncode in codes and len(exits) == 1 and exits[0] in [f'EXIT {n}' for n in codes]
+        ok = passed == rounds
+        print(f'{"PASS" if ok else "FAIL"} direct exit {args[0] if args else "main"} {passed}/{rounds}')
+        fails += not ok
     for target in samples:
         r = subprocess.run([str(build / target), 'one', 'two words', MARKER], capture_output=True, text=True)
         lines = r.stdout.splitlines()

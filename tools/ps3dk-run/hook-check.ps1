@@ -45,7 +45,7 @@ $wrap = $ins | Where-Object { (Split-Path $_ -Leaf) -match "^hook_main_$([regex]
 $hook = $ins | Where-Object { (Split-Path $_ -Leaf) -match '^ps3dk_run_hook\.c\.(o|obj)$' } | Select-Object -First 1
 $c1 = [bool]$hook -and [bool]$wrap
 $hs = Syms $(if ($hook) { In-Build $hook }); $ws = Syms $(if ($wrap) { In-Build $wrap }); $ms = Syms "$o/$mainRel"
-$newForm = ($ws -match ' [TD] __wrap_main$').Count -gt 0 -and ($ws -match ' U __real_main$').Count -gt 0 -and ($ms -match ' [TD] main$').Count -gt 0
+$newForm = ($ws -match ' [TD] __wrap_main$').Count -gt 0 -and ($ws -match '(^| )U __real_main$').Count -gt 0 -and ($ms -match ' [TD] main$').Count -gt 0
 $oldForm = ($ws -match ' [TD] main$').Count -gt 0 -and ($ws -match '(^| )[Uw] ps3dk_sample_main$').Count -gt 0 -and ($ms -match ' [TD] (ps3dk_sample_main|_Z17ps3dk_sample_main[A-Za-z0-9_]*)$').Count -gt 0
 $c2 = ($hs -match ' [TD] ps3dk_run_hook_start$').Count -gt 0 -and ($newForm -or $oldForm)
 function Output-Candidates($e, [string]$name) {
@@ -57,6 +57,26 @@ function Output-Candidates($e, [string]$name) {
 $elfItem = First-File (Output-Candidates $edge $t)
 $elf = if ($elfItem) { [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($elfItem.FullName)) } else { '' }
 $c3 = $elf.Contains('ps3dk-run-watchdog') -and $elf.Contains('ps3dk-run=')
+# On either PPU ABI the symbol gives the descriptor address and the code size.
+# The descriptor's first word points to the code. Check all direct calls and tail branches.
+function Test-ProcessExitWrapper([string]$file) {
+    $objdump = $nm -replace 'nm(\.exe)?$', 'objdump$1'
+    $sym = & $nm -S $file | Where-Object { $_ -cmatch ' D __wrap_sysProcessExit$' }
+    if ($LASTEXITCODE -ne 0 -or !$sym -or $sym -cnotmatch '^(\w+) (\w+) D ') { return $false }
+    $opd = [Convert]::ToInt64($Matches[1], 16)
+    $size = [Convert]::ToInt64($Matches[2], 16)
+    $desc = & $objdump -s -j .opd "--start-address=$opd" "--stop-address=$($opd + 4)" $file
+    if ($LASTEXITCODE -ne 0 -or ($desc -join "`n") -notmatch '(?m)^\s*[0-9a-f]+ ([0-9a-f]{8})\s') { return $false }
+    $start = [Convert]::ToInt64($Matches[1], 16)
+    $calls = & $objdump -d $file | Select-String '^\s*([0-9a-f]+):.*\bbl?a?\s+[\da-f]+ <__sys_process_exit>$'
+    if ($LASTEXITCODE -ne 0 -or !$calls) { return $false }
+    foreach ($call in $calls) {
+        $address = [Convert]::ToInt64($call.Matches[0].Groups[1].Value, 16)
+        if ($address -lt $start -or $address -ge $start + $size) { return $false }
+    }
+    return $true
+}
+$c6 = $elf.Length -ge 20 -and ([int]$elf[19] -ne 21 -or (Test-ProcessExitWrapper $elfItem.FullName))
 $c4 = $true
 if ($mod) {
     $medge = Find-LinkEdge $mod
@@ -77,5 +97,6 @@ $c5 = $cfg.Count -eq 1 -and [bool]$self -and [bool]$elfItem -and $self.LastWrite
 if ($mod) { "module $mod has no hook: $c4" }
 "configured with run-hook-inject.cmake, SELF not older than its ELF: $c5"
 if ($self) { "self $($self.Name) sha256 $((Get-FileHash -Algorithm SHA256 $self.FullName).Hash.ToLower())" }
-if ($c1 -and $c2 -and $c3 -and $c4 -and $c5) { 'HOOK PRESENT' + $(if ($mod) { ' (module: ABSENT)' } else { '' }); exit 0 }
+"PPU direct branches to the exit import stay inside the wrapper: $c6"
+if ($c1 -and $c2 -and $c3 -and $c4 -and $c5 -and $c6) { 'HOOK PRESENT' + $(if ($mod) { ' (module: ABSENT)' } else { '' }); exit 0 }
 'HOOK CHECK FAILED'; exit 1

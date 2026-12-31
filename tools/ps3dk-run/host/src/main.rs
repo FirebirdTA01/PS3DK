@@ -354,6 +354,12 @@ struct Outcome {
     conns: Vec<ConnLog>,
 }
 
+const NO_EXIT: &str = "child connection closed without EXIT";
+
+fn missing_exit_warning(kind: &str, detail: &str, ready: bool) -> bool {
+    kind == "DISCONNECTED" && !ready && detail.starts_with(NO_EXIT)
+}
+
 fn json_str(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
@@ -657,7 +663,7 @@ fn run_once(o: &Opts, key: &[u8; 32], files: &[(String, Vec<u8>)], staged: &[Sta
                 }
                 if child.as_ref().map(|(c, _)| *c) == Some(conn) && terminal_at.is_none() {
                     out.kind = "DISCONNECTED".into();
-                    out.detail = "child connection closed without EXIT".into();
+                    out.detail = NO_EXIT.into();
                     terminal_at = Some(Instant::now());
                 }
                 streams.retain(|(c, _)| *c != conn);
@@ -729,6 +735,9 @@ fn cmd_run(o: Opts, key: [u8; 32]) -> ! {
             out.dropped,
             out.ready
         );
+        if missing_exit_warning(&out.kind, &out.detail, out.ready) {
+            eprintln!("The program ended or crashed without telling the runner. The loader did not return. Check the PS3.");
+        }
         records.push(format!(
             "{{\"index\":{},\"run_id\":{},\"outcome\":{},\"detail\":{},\"self_sha256\":\"{}\",\"dropped_bytes\":{},\"loader_ready\":{},\"protocol\":2,\"connections\":{}}}",
             i, out.run, json_str(&out.kind), json_str(&out.detail), self_hash, out.dropped, out.ready, conns_json(&out.conns)
@@ -929,6 +938,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_exit_warning_requires_a_missing_loader_too() {
+        let detail = "child connection closed without EXIT; no READY from the loader";
+        assert!(missing_exit_warning("DISCONNECTED", detail, false));
+        assert!(!missing_exit_warning("DISCONNECTED", "child connection closed without EXIT", true));
+        assert!(!missing_exit_warning("DISCONNECTED", "upload failed", false));
+        assert!(!missing_exit_warning("EXITED", "3; no READY from the loader", false));
+    }
 
     #[test]
     fn stage_list_walks_sorts_and_hashes() {

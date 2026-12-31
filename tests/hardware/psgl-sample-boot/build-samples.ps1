@@ -31,6 +31,7 @@ if (-not $HookDir) { $HookDir = "$repo/tools/ps3dk-run" }
 if (-not $Sdk) { throw 'set -Sdk or PS3DK' }
 if (Test-Path $Out) { throw "output exists: $Out" }
 if (-not (Test-Path "$HookDir/hook/ps3dk_run_hook.c")) { throw "no run hook in $HookDir" }
+if (-not (Test-Path "$HookDir/hook/ps3dk_run_exit.c")) { throw "no direct process exit wrapper in $HookDir" }
 New-Item -ItemType Directory $Out | Out-Null
 # powershell -File passes "a,b" as one string: split it.
 $Samples = @($Samples | ForEach-Object { $_ -split ',' } | Where-Object { $_ })

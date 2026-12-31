@@ -20,7 +20,8 @@ so this checks the build that produced it instead:
   4. with --module, that module ELF holds neither string and its link line
      no hook object (a PRX module must not get the hook);
   5. the build was configured with the injection (CMAKE_PROJECT_INCLUDE names
-     run-hook-inject.cmake) and the SELF is newer than its ELF.
+     run-hook-inject.cmake) and the SELF is newer than its ELF;
+  6. on PPU, only the exit wrapper branches to the process exit import.
 
 usage: hook-check.py BUILD_DIR TARGET MAIN_OBJ [--module MODULE] [--nm NM] [--self PATH] [--elf PATH]
   MAIN_OBJ   the target's main object relative to the target's object directory
@@ -137,6 +138,32 @@ REAL_MAIN = r'__real_main'
 SAMPLE_MAIN = r'ps3dk_sample_main|_Z17ps3dk_sample_main\w*'
 
 
+def exit_wrapped(nm, elf, data):
+    """On both PPU ABIs nm gives the descriptor address and the size of the code."""
+    if data[18:20] != b'\x00\x15':  # EM_PPC64, big endian. Host fixtures have no PPU imports.
+        return True
+    objdump = re.sub(r'nm(\.exe)?$', r'objdump\1', nm, flags=re.I)
+
+    def output(*args):
+        return subprocess.check_output([*args, str(elf)], text=True, errors='replace')
+
+    try:
+        sym = re.search(r'(?m)^(\w+) (\w+) D __wrap_sysProcessExit$', output(nm, '-S'))
+        if not sym:
+            return False
+        opd, size = (int(x, 16) for x in sym.groups())
+        desc = output(objdump, '-s', '-j', '.opd', f'--start-address={opd}', f'--stop-address={opd + 4}')
+        entry = re.search(r'(?m)^\s*[0-9a-f]+ ([0-9a-f]{8})\s', desc)
+        if not entry:
+            return False
+        start = int(entry[1], 16)
+        calls = re.findall(r'(?m)^\s*([0-9a-f]+):.*\bbl?a?\s+[\da-f]+ <__sys_process_exit>$', output(objdump, '-d'))
+        return bool(calls) and all(start <= int(a, 16) < start + size for a in calls)
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f'cannot check process exit: {e}', file=sys.stderr)
+        return False
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('build', type=Path)
@@ -211,7 +238,9 @@ def main():
     print(f'configured with run-hook-inject.cmake, SELF not older than its ELF: {c5}')
     if self_path:
         print(f'self {self_path.name} sha256 {hashlib.sha256(self_path.read_bytes()).hexdigest()}')
-    ok = c1 and c2 and c3 and c4 and c5
+    c6 = exit_wrapped(nm, elf, data)
+    print(f'PPU direct branches to the exit import stay inside the wrapper: {c6}')
+    ok = c1 and c2 and c3 and c4 and c5 and c6
     print('HOOK PRESENT' + (' (module: absent)' if a.module and ok else '') if ok else 'HOOK CHECK FAILED')
     return 0 if ok else 1
 

@@ -4,6 +4,8 @@
 //   --spin           spins forever on the main thread (watchdog: TIMEOUT + exitspawn from a second thread)
 //   --flood N        writes N lines of 1 KiB quickly (backpressure / dropped-byte accounting)
 //   --exit-code N    exits with N
+//   --direct-exit    sys_process_exit(3) from main, without C++ teardown
+//   --thread-exit    sys_process_exit(3) from a worker while main waits
 #include "../../hook/ps3dk_run_hook.h"
 
 #include <cstdio>
@@ -14,6 +16,7 @@
 #include <arpa/inet.h>
 #include <net/net.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <sys/process.h>
 #include <sys/socket.h>
 
@@ -54,6 +57,13 @@ struct Teardown {
 
 void at_exit_handler() { std::printf("CHILD teardown: atexit handler ran\n"); }
 
+void *exit_worker(void *)
+{
+    std::puts("CHILD direct exit from worker");
+    std::fflush(stdout);
+    sys_process_exit(3);
+}
+
 std::string dir_of(const char *path)
 {
     std::string p = path ? path : "";
@@ -78,6 +88,17 @@ int main(int argc, const char *argv[])
     long flood = 0;
     for (int i = 0; i < argc; i++) {
         if (!argv[i]) continue;
+        if (!std::strcmp(argv[i], "--direct-exit")) {
+            std::puts("CHILD direct exit from main");
+            std::fflush(stdout);
+            sys_process_exit(3);
+        }
+        if (!std::strcmp(argv[i], "--thread-exit")) {
+            pthread_t worker;
+            if (pthread_create(&worker, nullptr, exit_worker, nullptr) != 0) return 4;
+            pthread_join(worker, nullptr);
+            return 5;
+        }
         if (!std::strcmp(argv[i], "--spin")) spin = true;
         else if (!std::strcmp(argv[i], "--flood") && i + 1 < argc) flood = std::strtol(argv[++i], nullptr, 10);
         else if (!std::strcmp(argv[i], "--exit-code") && i + 1 < argc) exit_code = std::atoi(argv[++i]);
