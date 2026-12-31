@@ -624,6 +624,48 @@ Copy such fields out with `memcpy`.
 
 ---
 
+## An 8-byte store the compiler makes into RSX memory stops the program on hardware
+
+**Status:** fixed in the compiler (GCC patch 0105, `-mdword-access=word`, the
+default).  Programs built with an earlier release need a rebuild.
+
+**Symptom.**  On a real PS3, a program that fills a vertex buffer in RSX
+local memory stops at the line that writes it: nothing is drawn, and the
+process has to be ended from outside.  RPCS3 does not model the fault, so
+the same program draws there.
+
+The cause is an 8-byte integer store (`std`) or load (`ld`) at an address
+that is not a multiple of 8, into that memory.  The source has no such
+access; the compiler made it from narrower ones:
+- assigning a struct of floats, 28 bytes with 4-byte alignment, into an
+  array compiled at -O2 to `std` at offsets 28, 36 and 44;
+- `memcpy` and `memset` of a small constant size, also through `void *`
+  and `char *`, compiled to `ld` and `std` at any address;
+- neighbouring 4-byte stores were joined into one `std`.
+
+**Workaround for an earlier release.**  Compile the files that write to RSX
+memory with `-mstrict-align`.
+
+**Fix.**  With `-mdword-access=word` the compiler makes an 8-byte integer
+load or store by itself only where it knows the address to be aligned to
+8 bytes.  Everywhere else a copy, a clear, a `memcpy` or `memset` of constant
+size and joined accesses use at most 4 bytes at a time.  An access the
+source makes with an 8-byte type (a `double`, a 64-bit integer, a struct
+aligned to 8 bytes) is unchanged, and so are saved registers, spills and
+arguments.  Code size grows by about 1 % in the SDK libraries and 2 % in
+the samples.
+
+**When to use `-mdword-access=any`.**  It gives the earlier code back for
+one file: 8-byte accesses at any address.  Use it only for a file whose data
+never lies in RSX memory and whose inner loop copies short runs of bytes
+through `char` or `void` pointers, such as a decompressor, when a
+measurement shows that the file is slower without it.  Do not use it for
+code that writes vertices, textures or commands.  It cannot help when the
+source itself stores a 64-bit value through a misaligned pointer: write
+such a value in two 4-byte halves.
+
+---
+
 ## A small struct passed by value can be used whole as an address
 
 **Status:** fixed in v0.23.0: the compiler forms every address from a zero-extended
