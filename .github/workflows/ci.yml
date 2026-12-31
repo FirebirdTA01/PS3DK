@@ -1610,7 +1610,7 @@ jobs:
 
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       # A narrow unsigned counter that steps down keeps its values at -O2 and
-      # -O3 (GCC PR125291: ppu 0106, spu 0058).
+      # -O3 (GCC PR125291, repaired upstream in the pinned source).
       - name: Test a narrow counter that steps down keeps its values
         run: bash tests/sdk/scev-narrow-step-test.sh
 

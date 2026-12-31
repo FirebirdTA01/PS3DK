@@ -54,5 +54,3 @@
 0054-spu-vector-comparisons-and-selections.patch
 0055-spu-realign-whole-quadwords-only.patch
 0056-vect-realign-with-one-token-only-when-right.patch
-0057-vect-order-of-grouped-accesses-pr127407.patch
-0058-scev-sign-extend-step-of-peeled-iv-pr125291.patch

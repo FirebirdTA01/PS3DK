@@ -164,6 +164,28 @@ pin_commit() {
         || die "could not check out $commit in $dir"
 }
 
+fetch_commit() {
+    # One exact commit at depth 1, for a source that is pinned between two
+    # releases.  The commit id names the content; the tree id is a second,
+    # independent check of what was received.
+    local dir="$1" commit="$2" tree="$3" got
+    if ! git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null; then
+        say "Fetching $commit into $dir"
+        retry_git "git fetch of $commit in $dir" -C "$dir" \
+            fetch --depth 1 --no-tags origin "$commit" \
+            || die "could not fetch $commit in $dir"
+    else
+        say "$dir already has $commit"
+    fi
+    got=$(git -C "$dir" rev-parse "$commit^{commit}") || die "$commit is not a commit in $dir"
+    [[ "$got" == "$commit" ]] || die "$dir: asked for $commit, got $got"
+    got=$(git -C "$dir" rev-parse "$commit^{tree}") || die "$commit has no tree in $dir"
+    [[ "$got" == "$tree" ]] || die "$dir: tree of $commit is $got, want $tree"
+    # A ref of our own keeps the commit reachable in a cached mirror.
+    git -C "$dir" update-ref "refs/ps3dk/pin/$commit" "$commit" \
+        || die "could not record $commit in $dir"
+}
+
 fetch_tag() {
     # One release tag at depth 1.  The build scripts `git archive` the tag,
     # so the tagged tree's blobs must all be local: no --filter here (a lazy
@@ -199,7 +221,7 @@ say "=== Upstream toolchain mirrors ==="
 UPSTREAM_DIR="$PS3_TOOLCHAIN_ROOT/src/upstream"
 mkdir -p "$UPSTREAM_DIR"
 
-# GCC — need both 16.1.0 (PPU) and 9.5.0 (SPU).
+# GCC — need both the 16.x pin (PPU, SPU) and 9.5.0 (SPU backend).
 # Use the GitHub mirror — gcc.gnu.org's git endpoint has answered
 # at 15-30 s/request under load (HTTP 200 but past the GitHub
 # Actions timeout for git's hundreds-of-requests clone path),
@@ -207,7 +229,10 @@ mkdir -p "$UPSTREAM_DIR"
 # is the official mirror maintained by the GCC team and answers
 # in ~250 ms; tag names match (releases/gcc-16.1.0 etc.).
 init_remote "https://github.com/gcc-mirror/gcc.git" "$UPSTREAM_DIR/gcc"
-fetch_tag "$UPSTREAM_DIR/gcc" "releases/gcc-16.1.0"
+# The PPU and the 16.x SPU compiler are built from one pinned commit of
+# the releases/gcc-16 branch (16.2.1, 2026-12-31), fetched by its id.
+fetch_commit "$UPSTREAM_DIR/gcc" "c918cc469e1695c74286ed4eddae2a8362e1e242" \
+    "0f2d1f0d94b2ea853c2701b27a5b54fc7434d1d4"
 fetch_tag "$UPSTREAM_DIR/gcc" "releases/gcc-9.5.0"
 
 # Binutils + GDB share one repo.
