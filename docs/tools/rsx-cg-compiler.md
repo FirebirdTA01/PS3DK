@@ -878,8 +878,12 @@ section aligned to its `sh_addralign`.
 
 PSGL's fixed-function pipeline draws with precompiled vertex/fragment
 program pairs, one pair per fixed-function state mask. An application
-loads them with `psglLoadShaderLibrary`. `rsx-cg-compiler` builds that
-library:
+loads them with `psglLoadShaderLibrary`. This function and
+`cgCreateProgramFromFile` read files through LV2 on both PPU ABIs.
+Link with `-lfs_stub` only if the program or another library needs
+`cellFs` functions.
+
+To build a fixed-function library, run
 
 ```
 rsx-cg-compiler --psgl-ffp-library state.txt -o shaders.bin

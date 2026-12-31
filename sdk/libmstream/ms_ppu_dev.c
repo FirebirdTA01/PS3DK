@@ -7,7 +7,6 @@
 #ifdef MS_PPU_DEV_BACKEND
 
 #include <string.h>
-#include <sys/ppu_thread.h>
 #include <cell/audio.h>
 #include <cell/mstream.h>
 #include "ms_api.h"
@@ -35,12 +34,11 @@ float *cellMSSystemSignalSPU(void)
 {
 	ms_set_error(0);
 	if (!ms_sys_live) return 0;
-	while (ms_sys.needed_held)   /* measured: no mixing while the needed array is held */
-		sys_ppu_thread_yield();
+	ms_port_wait_free();
 	ms_mix_period(&ms_sys, ms_period, MS_PERIOD_FRAMES);
-	if (!ms_port.bound) return ms_period;
 	float *a, *b;
 	ms_port_period_blocks(&a, &b);
+	if (!a) return ms_period;
 	const size_t half = sizeof ms_period / 2;
 	memcpy(a, ms_period, half);
 	memcpy(b, (const char *)ms_period + half, half);
@@ -52,7 +50,7 @@ void *cellMSSystemClose(void)
 	ms_set_error(0);
 	if (!ms_sys_live) return 0;
 	void *mem = ms_sys.memory;
-	ms_sys_live = 0;
+	ms_stop();
 	ms_port.bound = 0;
 	return mem;
 }

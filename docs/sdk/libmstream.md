@@ -67,9 +67,45 @@ initializer, as for any SPU work.
 advancing its position and raising buffer callbacks), and the SPU decodes,
 resamples and mixes it.  While `cellMSSystemGetCallbacksNeeded` holds the
 array of streams with a callback, `SignalSPU` waits until `cellMSSystemFreeCallbacksNeeded`.
-The hold is a flag, not a lock: call `GetCallbacksNeeded` /
-`FreeCallbacksNeeded` from the thread that calls `SignalSPU`, or serialize them
-with it.
+The hold is a flag that `SignalSPU` looks at before it plans: call
+`GetCallbacksNeeded` / `FreeCallbacksNeeded` from the thread that calls
+`SignalSPU`, or serialize them with it.  Otherwise the array can change while
+you read it.
+
+### Threads
+
+As on the platform, calls may come from any thread at any time, also while
+`cellMSSystemSignalSPU` runs in another one, with the few exceptions below.  Call
+`cellMSSystemSignalSPU` itself from one thread at a time.  One lock for the whole system does this.
+It is free while the SPU works, while a call waits for the audio port and while your
+callbacks run, so a callback may use every call, and may wait for another thread.
+A setting (volume, routing, equaliser, pitch, pause and so on) that arrives while a period is being mixed
+is heard from that period or from the next one on.  So is a Play: a Stop that
+has not been carried out yet is taken back, and no FINISHSTREAM comes.  Close and new buffers act at once.
+
+You may free a buffer after `cellMSStreamClose`, or after `cellMSStreamSetFirstRead` or `cellMSStreamSetSecondRead`
+has replaced it, when no slot of any stream still names it.  Play keeps both buffers.  A callback that is still
+waiting may carry the address of a buffer that you have freed.
+
+- The start-up calls (`cellMSSystemInit...`, `cellMSSystemConfigureLibAudio`, `cellMSSystemConfigureSysUtil`,
+  `cellMSSulphaInit`, `cellMSSulphaShutdown`) and `cellMSSystemClose` must not run beside any other call.  A port
+  that is replaced must stay open until `cellMSSystemSignalSPU` has returned.
+- `cellMSDSPResetPage` waits while the SPU works, because the SPU may be loading an effect from that page.
+- `cellMSSystemGetCallbacksNeeded` belongs to the thread that calls `cellMSSystemSignalSPU` (see above).
+- `cellMSCoreGetVolume8`, `cellMSCoreGetVolume64`, `cellMSCoreGetEQ`, `cellMSCoreGetDSPParamAddr` and
+  `cellMSCoreGetMasks` return an address inside the system.  What you read or write through it is
+  outside the lock.
+- `cellMSFXDelayInit`, `cellMSFXFdnInit`, `cellMSFXI3DL2Init`, `cellMSFXReverbInit` and the four
+  `SetParams` calls of the same effects are not safe from two threads at once on the platform either.
+
+### When a call comes late
+
+The port plays a block every 5.33 ms.  A call that begins N blocks before its pair has at most N times
+that until the first of the two is due.  A pair that is late leaves silence for the rest of the round
+through the ring, and then the sound goes on in order.  In our runs in RPCS3, with a ring of 8 blocks,
+such a hole lasted about 37 ms.  The time was lost waking the worker or between two calls of the
+program, not in the mixing.  Call as early as the ring allows; four blocks ahead is a good aim, but no
+guarantee.  A PS3 may read a block earlier than RPCS3 does.
 
 If the worker cannot be woken (a failed mailbox write or SPURS signal),
 `SignalSPU` returns `NULL` and `cellMSSystemGetLastError` reports
@@ -119,10 +155,6 @@ float, with 1 to 8 channels, or [VAG](#vag-streams) with 1 or 2; a pitch in Hz),
   behind that at some pitches (36000, 192000); this is not copied, and not checked on a PS3.
 
 ### `Play` and `SetFirstRead` while a stream plays
-
-**Threads:** calls that change a stream (open, close, `SetInfo`, `Play`, `SetFirstRead`, `SetSecondRead`)
-must not run while `cellMSSystemSignalSPU` runs in another thread.  Between two such calls they may come
-from any thread, one at a time for each stream.
 
 Both calls take effect in the next period, in which the old sound crosses over into the new one:
 
@@ -279,13 +311,23 @@ with the progress squared (`CELL_MS_ENVELOPE_EXP`).  Before the first point the
 gain is the first `Y`; after the last it holds the last `Y`, or, with
 `LoopStart` set to a point index, time returns to that point and the envelope
 repeats from there.  The envelope is evaluated once per 128 output frames.
-The platform is silent for the first 128 frames of the period in which an
-envelope is set, also when the stream is already playing; this library has no
-such gap.
+On a stream that is playing, whatever changes its gain crosses over in the next
+period: the old envelope goes on and falls while the new one rises from its
+beginning.  That holds for `cellMSEnvSetup`, for `KEYOFF` and for the bypass; a
+pause or a stop in the same gap lets the old envelope fade out.
+The platform keeps the new envelope silent for its first 128 frames, also at a
+start, which makes a step; here it is heard from the first frame, up to 2.7 ms
+earlier (measured in RPCS3, not on a PS3).
+`cellMSStreamPlay` on a stream that has ended or was stopped plays the envelope again as the first time.
+On the platform it does so only after `cellMSEnvSetup`; without it the stream stays nearly silent or
+ends at once.  Call `cellMSEnvSetup` before each such `Play` to restart the envelope on both.
 
 `cellMSStreamSetEnvBypass(stream, CELL_MS_BYPASSED)` stops the envelope
 changing the sound while it keeps advancing; `cellMSStreamGetCurrentEnv` reads
-the last value used (1 without an envelope).  Setup is refused with
+the last value used (1 without an envelope; 0 after a stop or the
+end of a release, while the last value stays when the data runs out and after
+a stop that is carried out in a pause).  A closed stream still reads its value, 0 when it was
+never opened, and that is no error.  Setup is refused with
 `CELL_MS_ERROR_INVALIDENV` for no points or more than 33, `X` not increasing, a
 `LoopStart` past the last point or an unknown `Type`.  `Y` is not
 range-checked.
@@ -294,7 +336,9 @@ range-checked.
 `ReleaseRate` starts the release: the envelope goes on, multiplied by a factor that falls from 1 to 0
 in `ReleaseRate` milliseconds, and then the stream stops (with its
 `CELL_MS_CALLBACK_FINISHSTREAM`).  So a note fades out in the same time whatever its level is.
-`cellMSEnvSetup` during a release starts both again.  Without a release,
+`cellMSEnvSetup` during a release starts both again, with the new `ReleaseRate`; when that is 0
+the stream fades out in the next period and ends.  While the envelope is bypassed there is no release
+to hear: `KEYOFF` then, or the bypass during a release, ends the stream like `CELL_MS_STOP`.  Without a release,
 `KEYOFF` stops the stream like `CELL_MS_STOP`.
 
 Every stream fades in over its first 512 frames after `cellMSStreamPlay` and

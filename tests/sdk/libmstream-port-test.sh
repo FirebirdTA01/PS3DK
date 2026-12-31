@@ -21,8 +21,10 @@ cat > "$work/inc/sys/timer.h" <<'H'
 int host_usleep(unsigned us);
 #define sys_timer_usleep host_usleep
 H
+echo "static inline void sys_ppu_thread_yield(void) { }" > "$work/inc/sys/ppu_thread.h"
 cp "$root/tests/sdk/libmstream-host-include/cell/spurs.h" "$work/inc/cell/"
-build() { "$CC" -std=gnu11 -O1 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I"$work/inc" -I"$lib" -idirafter "$root/sdk/include" "$1" "$root/tests/sdk/libmstream-port-host.c" -lm -o "$2"; }
+cp "$root/tests/sdk/libmstream-host-include/sys/synchronization.h" "$work/inc/sys/"
+build() { "$CC" -std=gnu11 -O1 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I"$work/inc" -I"$lib" -idirafter "$root/sdk/include" "$1" "$lib/ms_lock.c" "$root/tests/sdk/libmstream-port-host.c" -lm -o "$2"; }
 status=0
 build "$lib/ms_port.c" "$work/good" || { echo "$name: FAIL build"; exit 1; }
 timeout 20 "$work/good" || { echo "$name: FAIL host test"; status=1; }
@@ -31,9 +33,10 @@ controls=(
     's/ || portConfig->nBlock % 2//'
     's/ || portConfig->nBlock > UINT32_MAX//'
     's/!portConfig->readIndexAddr || //'
-    's/const uint32_t blk = ms_port.next_block;/const uint32_t blk = (uint32_t)((*ms_port.read_index + 1u) % ms_port.blocks);/'
-    's/(blk + 2u) % ms_port.blocks/blk + 2u/'
-    's/\& ~1u) == blk/\& ~1u) == blk + 99u/'
+    's/const ms_port_state p = ms_port;/ms_port.next_block = (uint32_t)((*ms_port.read_index + 1u) % ms_port.blocks); const ms_port_state p = ms_port;/'
+    's/(p.next_block + 2u) % p.blocks/p.next_block + 2u/'
+    's/\& ~1u) == p.next_block/\& ~1u) == p.next_block + 99u/'
+    's/^\tif (!p.bound) return;$//'
 )
 n=0
 for c in "${controls[@]}"; do

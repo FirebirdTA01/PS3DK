@@ -7,6 +7,8 @@
 #include <cell/mstream.h>
 
 #include "ms_names.h"
+#include "ms_lock.h"
+#include <sys/synchronization.h>
 
 static int last_error, failures, checks;
 void ms_set_error(int err);
@@ -115,6 +117,19 @@ int main(void)
 	CHECK(bytes == SIZE + 32);
 	CHECK(cellMSSulphaInit(mem, SIZE, 1) == 0);
 	CHECK(cellMSSulphaNameObject(1, 7, "fresh") == 0);
+
+	/* every call but the two that start and end it has the lock, and gives it back on each way out */
+	CHECK(ms_lock_make() == 0);
+#define LOCKS(call) do { const long before = host_lock_taken; (void)(call); CHECK(host_lock_taken > before && host_lock_depth == 0); } while (0)
+	for (int on = 1; on >= 0; on--) {
+		LOCKS(cellMSSulphaGetStatus()); LOCKS(cellMSSulphaDECI3Start()); LOCKS(cellMSSulphaFileConnect("a", &cfg)); LOCKS(cellMSSulphaFileConnect(0, 0));
+		LOCKS(cellMSSulphaFileDisconnect()); LOCKS(cellMSSulphaSetDefaultConfig(&cfg)); LOCKS(cellMSSulphaSetDefaultConfig(0)); LOCKS(cellMSSulphaNameObject(1, 7, "a"));
+		LOCKS(cellMSSulphaNameObject(1, 8, 0)); LOCKS(cellMSSulphaNameStaticSample(mem, 4, "a")); LOCKS(cellMSSulphaNameStaticSample(0, 4, "a")); LOCKS(cellMSSulphaClearName(0));
+		LOCKS(cellMSSulphaClearName(-1)); LOCKS(cellMSSulphaAddComment("a")); LOCKS(cellMSSulphaAdd3dShape(&shape)); LOCKS(cellMSSulphaAdd3dShape(0));
+		LOCKS((cellMSSulphaDelete3dShape(0), 0)); LOCKS((cellMSSulphaDelete3dShape(-1), 0));
+		cellMSSulphaShutdown();
+	}
+	ms_lock_end();
 
 	free(mem);
 	printf("libmstream-sulpha: %d checks, %d failures\n", checks, failures);

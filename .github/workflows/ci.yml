@@ -836,6 +836,19 @@ jobs:
               -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build tools/rsx-cg-compiler/build --target rsx-cg-compiler rsxcg2elf cgnv2elf
 
+      - name: Record Linux shader results
+        timeout-minutes: 3
+        run: >-
+          python3 tests/host/rsx-cg-platform-test.py run
+          tools/rsx-cg-compiler/build/rsx-cg-compiler shaders-linux.json --self-test
+      - uses: actions/upload-artifact@v6
+        with:
+          name: shaders-linux
+          path: shaders-linux.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Validate rsx-cg-compiler --version
         run: |
           tools/rsx-cg-compiler/build/rsx-cg-compiler --version
@@ -1598,8 +1611,7 @@ jobs:
       - name: Test that the SPU compiler stores to a vector element with a variable index
         run: bash tests/sdk/spu-vector-element-index-test.sh
 
-      # Skips without PS3DEV.
-      - name: Test that the PSGL runtime needs libfs only to read files
+      - name: Test PSGL file reads and static links without libfs
         run: bash tests/sdk/psgl-file-access-test.sh
 
       # Skips without PS3DEV.
@@ -2062,6 +2074,9 @@ jobs:
       # COPY / REFERENCE forms and COPY-mode cancel misuse fail to compile.
       - name: Test libdaisy port cancel semantics and mode checks
         run: bash tests/sdk/daisy-pipe-host-test.sh
+
+      - name: Test the SPU Daisy link line
+        run: bash tests/sdk/daisy-link-test.sh
 
       # The simdmath f4fast forms on the host: each form over its documented
       # domain against double-precision libm, with 12-bit estimates.
@@ -2567,6 +2582,14 @@ jobs:
       # Play and SetFirstRead on a playing stream: place, history, crossing and the copies, with controls.
       - name: Test Play and SetFirstRead of libmstream while a stream plays, and their controls
         run: bash tests/sdk/libmstream-play-test.sh
+
+      # Another envelope, KEYOFF and the bypass cross over, against the platform's samples, with controls.
+      - name: Test envelope changes of libmstream while a stream plays and their controls
+        run: bash tests/sdk/libmstream-envelope-test.sh
+
+      # Calls from other threads while a period is planned, under two sanitizers, with controls.
+      - name: Test calls of libmstream from several threads and their controls
+        run: bash tests/sdk/libmstream-threads-test.sh
 
       # Every successful libmstream call clears the last error, with two exceptions and controls.
       - name: Test the last error of libmstream and its controls
@@ -3595,6 +3618,19 @@ jobs:
               -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++"
           cmake --build tools/rsx-cg-compiler/build --target rsx-cg-compiler rsxcg2elf cgnv2elf
 
+      - name: Record Windows shader results
+        timeout-minutes: 3
+        run: >-
+          /mingw64/bin/python.exe tests/host/rsx-cg-platform-test.py run
+          tools/rsx-cg-compiler/build/rsx-cg-compiler.exe shaders-windows.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: shaders-windows
+          path: shaders-windows.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Validate --version
         run: |
           set -e
@@ -3629,3 +3665,24 @@ jobs:
             sampler-binding-test.sh short-root-comparison-test.sh
             struct-field-update-test.sh tex1d-test.sh vp-special-output-test.sh
         run: bash tests/shader-compiler/refusal-status-adversary-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler.exe
+
+  compare-host-shaders:
+    name: Compare Linux and Windows shader results
+    needs: [host-tools-cxx, host-tools-windows]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Require both host builds
+        if: needs.host-tools-cxx.result != 'success' || needs.host-tools-windows.result != 'success'
+        run: |
+          echo "::error::Both shader jobs must run and succeed"
+          exit 1
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: shaders-linux
+      - uses: actions/download-artifact@v7
+        with:
+          name: shaders-windows
+      - name: Compare every shader
+        run: python3 tests/host/rsx-cg-platform-test.py compare shaders-linux.json shaders-windows.json

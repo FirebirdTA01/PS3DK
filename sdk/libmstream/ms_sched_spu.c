@@ -63,16 +63,15 @@ float *cellMSSystemSignalSPU(void)
 {
 	ms_set_error(0);
 	if (!ms_sys_live || !ms_sched_running()) return 0;
-	while (ms_sys.needed_held)   /* measured: no mixing while the needed array is held */
-		sys_ppu_thread_yield();
-	struct ms_spu_period p = { 0, 0 };
-	if (ms_port.bound) ms_port_period_blocks(&p.blk0, &p.blk1);
+	ms_port_wait_free();
+	struct ms_spu_period p;
+	ms_port_period_blocks(&p.blk0, &p.blk1);
 	if (ms_signal_period(&ms_sys, MS_PERIOD_FRAMES, ms_tvoices, ms_sys.fx_ready ? MS_FX_MAX_VOICES : MS_JOB_MAX_VOICES,
 	                     ms_tstage, sizeof ms_tstage, run_batch, &p) != 0) {
 		ms_set_error(CELL_MS_ERROR_RESOURCEUNAVAIL);
 		return 0;
 	}
-	return ms_port.bound ? p.blk0 : ms_tperiod;
+	return p.blk0 ? p.blk0 : ms_tperiod;
 }
 
 void *cellMSSystemClose(void)
@@ -81,7 +80,7 @@ void *cellMSSystemClose(void)
 	if (!ms_sys_live) return 0;
 	if (ms_sched_stop() != 0) return 0;   /* the worker still owns the memory: keep it */
 	void *mem = ms_sys.memory;
-	ms_sys_live = 0;
+	ms_stop();
 	ms_port.bound = 0;
 	return mem;
 }

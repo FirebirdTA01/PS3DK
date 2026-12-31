@@ -21,6 +21,10 @@
 #define ms_fatal                   __ps3dk_ms_fatal
 #define ms_frame_bytes             __ps3dk_ms_frame_bytes
 #define ms_jobrec                  __ps3dk_ms_jobrec
+#define ms_lock                    __ps3dk_ms_lock
+#define ms_lock_end                __ps3dk_ms_lock_end
+#define ms_lock_make               __ps3dk_ms_lock_make
+#define ms_lock_when_free               __ps3dk_ms_lock_when_free
 #define ms_mix_period              __ps3dk_ms_mix_period
 #define ms_needed_size             __ps3dk_ms_needed_size
 #define ms_adpcm_left              __ps3dk_ms_adpcm_left
@@ -32,6 +36,7 @@
 #define ms_plan_period             __ps3dk_ms_plan_period
 #define ms_port                    __ps3dk_ms_port
 #define ms_port_period_blocks      __ps3dk_ms_port_period_blocks
+#define ms_port_wait_free          __ps3dk_ms_port_wait_free
 #define ms_priority_update         __ps3dk_ms_priority_update
 #define ms_render_period           __ps3dk_ms_render_period
 #define ms_route_get               __ps3dk_ms_route_get
@@ -42,12 +47,14 @@
 #define ms_set_error               __ps3dk_ms_set_error
 #define ms_signal_period           __ps3dk_ms_signal_period
 #define ms_start                   __ps3dk_ms_start
+#define ms_stop                    __ps3dk_ms_stop
 #define ms_stream_close            __ps3dk_ms_stream_close
 #define ms_stream_consume          __ps3dk_ms_stream_consume
 #define ms_stream_counts           __ps3dk_ms_stream_counts
 #define ms_stream_effective        __ps3dk_ms_stream_effective
 #define ms_stream_finish           __ps3dk_ms_stream_finish
 #define ms_stream_keep             __ps3dk_ms_stream_keep
+#define ms_stream_restart          __ps3dk_ms_stream_restart
 #define ms_stream_mixed            __ps3dk_ms_stream_mixed
 #define ms_stream_open             __ps3dk_ms_stream_open
 #define ms_stream_play             __ps3dk_ms_stream_play
@@ -56,6 +63,7 @@
 #define ms_sys                     __ps3dk_ms_sys
 #define ms_sys_live                __ps3dk_ms_sys_live
 #define ms_system_init             __ps3dk_ms_system_init
+#define ms_unlock                  __ps3dk_ms_unlock
 /* the equaliser (ms_fft.c, ms_render.c) */
 #define ms_eq_filter               __ps3dk_ms_eq_filter
 #define ms_eq_tables               __ps3dk_ms_eq_tables

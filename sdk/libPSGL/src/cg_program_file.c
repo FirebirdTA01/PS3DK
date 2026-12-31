@@ -1,20 +1,11 @@
-/* cgCreateProgramFromFile, apart from the rest of the Cg runtime: only a
- * program that loads a container from a file has to link libfs. */
+/* Keep the file loader in its own archive member. Use LV2 directly so
+ * callers need no filesystem import archive. */
 #include "cg_internal.h"
 
 #include <malloc.h>
-#include <ppu-types.h>
 #include <stddef.h>
-
-#define PSGL_CELL_FS_O_RDONLY 000000
-#define PSGL_CELL_FS_SEEK_SET 0
-#define PSGL_CELL_FS_SEEK_END 2
-
-extern s32 cellFsOpen(const char *path, s32 flags, s32 *fd,
-                      const void *arg, u64 argsize);
-extern s32 cellFsClose(s32 fd);
-extern s32 cellFsRead(s32 fd, void *ptr, u64 len, u64 *read);
-extern s32 cellFsLseek(s32 fd, s64 offset, s32 whence, u64 *position);
+#include <stdio.h>
+#include <sys/file.h>
 
 static void *cg_read_file(const char *path, uint32_t *out_size)
 {
@@ -26,26 +17,26 @@ static void *cg_read_file(const char *path, uint32_t *out_size)
 
     if (out_size) *out_size = 0u;
     if (!path || !out_size) return NULL;
-    if (cellFsOpen(path, PSGL_CELL_FS_O_RDONLY, &fd, NULL, 0) != 0)
+    if (sysLv2FsOpen(path, SYS_O_RDONLY, &fd, 0, NULL, 0) != 0)
         return NULL;
-    if (cellFsLseek(fd, 0, PSGL_CELL_FS_SEEK_END, &end) != 0 ||
+    if (sysLv2FsLSeek64(fd, 0, SEEK_END, &end) != 0 ||
         end == 0u || end > 0xffffffffULL ||
-        cellFsLseek(fd, 0, PSGL_CELL_FS_SEEK_SET, &pos) != 0) {
-        cellFsClose(fd);
+        sysLv2FsLSeek64(fd, 0, SEEK_SET, &pos) != 0) {
+        sysLv2FsClose(fd);
         return NULL;
     }
 
     data = malloc((size_t)end);
     if (!data) {
-        cellFsClose(fd);
+        sysLv2FsClose(fd);
         return NULL;
     }
-    if (cellFsRead(fd, data, end, &got) != 0 || got != end) {
-        cellFsClose(fd);
+    if (sysLv2FsRead(fd, data, end, &got) != 0 || got != end) {
+        sysLv2FsClose(fd);
         free(data);
         return NULL;
     }
-    cellFsClose(fd);
+    sysLv2FsClose(fd);
     *out_size = (uint32_t)got;
     return data;
 }

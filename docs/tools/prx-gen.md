@@ -147,6 +147,13 @@ given alone it writes only the archives and accepts undefined symbols, which
 is how two modules that import from each other are built. `-zlevel=...` and
 `-zfix-rel24` are accepted and change nothing. `-zgenentry` is refused.
 
+With both `-zgenprx` and `-zgenstub`, a module that declares no library
+still builds. The driver prints one note and makes no stub. For output
+`out/demo.prx`, it also names an existing `demo_stub.a` in the working
+directory in that note. It leaves old archives untouched. Check for stale
+archives before linking an importer, especially if the old library name
+differed from the module name. With `-zgenstub` alone, no library is an error.
+
 ## Building a PRX / SPRX module
 
 A module is an ordinary CMake target plus a short export table; the importer

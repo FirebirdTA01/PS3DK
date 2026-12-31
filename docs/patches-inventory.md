@@ -57,7 +57,7 @@ SPU side retains more of the original 7.2.0 shape because GCC 9's `rs6000.c` is 
 
 1. `patches/spu/gcc-9.5.0/0001-spu-ps3-libgcc-tweaks.patch` — small changes to `libgcc/config/spu/` for PS3 runtime expectations, forces `-fno-asynchronous-unwind-tables` as default, provides PS3 SPU spec file entry. Expected ~50 lines.
 
-The existing ps3dev SPU scripts (`scripts/006-gcc-newlib-SPU.sh`) show target=`spu` (not `spu-elf`) and reuse the same GCC patch as PPU — meaning the PPU patch's `rs6000/*` hunks silently don't apply to SPU builds. For our project we'll keep SPU patches entirely separate.
+The SPU scripts of the upstream ps3dev project (its `scripts/006-gcc-newlib-SPU.sh`, not in this repository) show target=`spu` (not `spu-elf`) and reuse the same GCC patch as PPU — meaning the PPU patch's `rs6000/*` hunks silently don't apply to SPU builds. For our project we'll keep SPU patches entirely separate.
 
 ---
 

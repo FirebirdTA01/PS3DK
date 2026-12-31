@@ -302,12 +302,32 @@ The version stamped into builds is generated from the most recent
 
 - **The Linux GDB no longer needs the Python library of the machine that built it.**  The packaged one did not start without `libpython3.14`.
 - **`ps3dk-prof-viewer`, `sfo-gui` and `xmb-media` of the Linux package start on Ubuntu 24.04 again.**  They needed a newer glibc, and so did GDB.  The libraries the Linux packages need are in [docs/building.md](docs/building.md#running-the-linux-packages-of-a-release).
+- **Cg vector constructors can use part of the final argument.** For example,
+  `float3(a.xy, b.zw)` keeps `a.xy` and `b.z` and warns with C7541.
+  A whole extra argument remains an error.
+
+- **PSGL loads shaders from files without an extra link option.** Both `cgCreateProgramFromFile`
+  and `psglLoadShaderLibrary` use LV2 directly. Programs that call `cellFs` functions themselves
+  still link with `-lfs_stub`.
+
+- **`-zgenprx -zgenstub` now builds a module that exports no library.** The driver reports that
+  it made no stub and names an old archive matching the output name if one exists. `-zgenstub`
+  alone still requires a library.
+
+- **SPU programs can link with `-ldaisy`.** The SDK now ships an empty archive for this link option.
+  The implementation is in the [Daisy headers](docs/sdk/libdaisy.md).
+
 - **`libmstream`: `cellMSStreamPlay` and `cellMSStreamSetFirstRead` on a stream that is playing** work as on
   the platform.  `Play` had no effect but a fade-in; now it starts the buffer again.  `SetFirstRead` started
   the new buffer at its beginning with a hard cut, which could be heard as a click; now it goes on at the
   same byte and the two sounds cross over.  **A program that wants the new buffer from its beginning calls
   `Play` after `SetFirstRead`.**  The room for the old sounds makes a program that links the library about
   35 KB larger.  Guide: `docs/sdk/libmstream.md`.
+- **`libmstream`: calls may come from any thread, also during `cellMSSystemSignalSPU`,** as on the platform.
+  Two threads that opened a stream at the same time could get the same number, and the library could still read
+  the old buffer after `cellMSStreamSetFirstRead` had returned, when the program had already freed it.  A close,
+  a play or a pause from another thread could also be lost.  The few exceptions are in the guide,
+  `docs/sdk/libmstream.md`.
 - **`libmstream`: `cellMSStreamPlay` ends a pause and takes back a stop** that no period has carried out yet, as
   on the platform.  A paused stream stayed silent, and a stream that was stopped and played again before the next
   period ended all the same.  After a stop `Play` starts the buffer from its beginning; it went on where the
@@ -318,6 +338,13 @@ The version stamped into builds is generated from the most recent
 - **`libmstream`: `cellMSStreamPlay` starts the envelope from its beginning and ends a release,** also on a
   stream that is playing.  The envelope ran on, and a note that was struck again during its release died away
   all the same.
+- **`libmstream`: a change of the envelope no longer clicks.**  `cellMSEnvSetup`, `CELL_MS_KEYOFF` and
+  `cellMSStreamSetEnvBypass` on a stream that is playing went to the new level at once; now the old envelope
+  falls while the new one rises, within one period, as on the platform.  A new envelope without a `ReleaseRate`
+  during a release cut the sound; now it fades out.  `CELL_MS_KEYOFF` while the envelope is bypassed stops the
+  stream at once; it played on at full level for the time of the release and then broke off.
+  `cellMSStreamGetCurrentEnv` reads 0 after a stop; after one that is carried out in a pause, and when the data
+  runs out, the last value stays.  It also reads a closed stream, without an error.
 - **`libmstream`: an echo in a stream that is stopped sounds one period longer, as on the platform.**  What the
   effects of a stream made in the period of `cellMSCoreStop` was dropped, so the sound was one period short.
 - **`libmstream`: `initialOffset` of `CellMSInfo` has another meaning now, the platform's.**  It is a delay of 0

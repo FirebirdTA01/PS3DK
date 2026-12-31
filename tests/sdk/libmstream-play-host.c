@@ -18,6 +18,7 @@
 #include "ms_mix.h"
 #include "ms_job.h"
 #include "ms_adpcm.h"
+#include "ms_lock.h"
 #include "ms_fx_plan.h"
 #include "worker.h"
 
@@ -577,14 +578,19 @@ static void ways_out(void)
 		int next = 0; uint32_t used = 0;
 		const int r = way == 4 ? (int)ms_plan_period(sys, FRAMES, &next, voices, 3, staging, MS_STAGE_BYTES, &used) == 3 && next == 1 :   /* stream 1 is under way */
 		              ms_signal_period(sys, FRAMES, voices, way ? 3 : 2, staging, MS_STAGE_BYTES, batch, 0); fail_at = 0;
-		int good = batches >= 2 || way == 1 || way >= 3; good &= (r != 0) == (way >= 3);
+		int good = batches >= 2 || way >= 3; good &= (r != 0) == (way >= 3);
 		if (way == 0) good &= batches == 2 && fabsf(period[0] - (0.125f * 0.96f + 0.25f * 0.04f)) < 1e-4f && fabsf(period[511 * 8] - 0.25f) < 0.01f;
 		if (way == 4) { setup(2); (void)open_loud(1, 1, 48000, 0); (void)open_loud(0, 1, 48000, 0); }   /* the last one's plan is not at its end */
 		if (way == 4) { const uint32_t mine = ms_old_take(1); mix(); good &= mine && ms_old_free() == 30; ms_old_give(mine); }   /* and gives nothing back here */
 		if (way == 2) good &= fabsf(period[511 * 8] - 2 * 0.25f * 0.96f) < 0.01f;   /* the new stream rises, over what the first batch has mixed */
 		good &= ms_old_free() == 31; if (!good) printf("    %d batches, result %d, %u free, first %f\n", batches, r, (unsigned)ms_old_free(), (double)period[0]);
+		if (way == 1) {   /* the period is whole, in the next one only the window of the equalised sound falls (channel 7), and then it goes on */
+			good &= fabsf(period[0] - (0.125f * 0.96f + 0.25f * 0.04f)) < 1e-4f && fabsf(period[511 * 8] - 0.25f) < 0.01f; mix();
+			for (int i = 0; i < FRAMES * 8; i++) if ((i % 8 == 7 ? i >= FRAMES * 8 - 8 && fabsf(period[i]) > 0.05f : period[i] != 0.0f) && good) { good = 0; printf("    paused: sample %d of channel %d is %g\n", i / 8, i % 8, (double)period[i]); }
+		}
 		cellMSSystemSetPause(CELL_MS_NOTPAUSED); mix();
-		if (way == 1 || way == 3) good &= fabsf(period[0] - 0.25f * 0.04f) < 1e-4f;   /* the new sound rises */
+		if (way == 1) good &= fabsf(period[0] - 0.25f) < 1e-4f;
+		if (way == 3) good &= fabsf(period[0] - 0.25f * 0.04f) < 1e-4f;   /* the new sound rises */
 		mix(); mix(); good &= ms_old_free() == 31 && fabsf(period[8 * 300] - 0.25f) < 1e-4f && !(sys->streams[1].old.what);
 		check(good, what[way]);
 	}
@@ -635,7 +641,8 @@ static void taken_over(void)
 	const uint32_t state = sys->streams[0].adpcm_state;
 	cellMSStreamClose(0);
 	if (reopen && !blocks) { const int t = type; if (open_loud(0, 1, 48000, 0) != 0) exit(2); type = t; }
-	/* in the same format: with another one the planner, which has looked at it already, plays one period wrongly (t_7c99a885) */
+	/* in the same format: the lock keeps other threads out here, only this test comes in (from the planner's own thread);
+	 * a change of format from another thread is in libmstream-threads-host.c */
 	if (reopen && blocks) {
 		CellMSInfo f; memset(&f, 0, sizeof f); f.SubBusGroup = CELL_MS_MASTER_BUS; f.FirstBuffer = foreign; f.FirstBufferSize = 1 << 18; f.Pitch = 48000; f.numChannels = 1; f.inputType = CELL_MS_ADPCM;
 		if (cellMSStreamOpen() != 0 || cellMSStreamSetInfo(0, &f) != 0) exit(2);
@@ -666,15 +673,15 @@ static void window(void)
 
 /* ---- calls from another thread ---- */
 #include <pthread.h>
-static int go_on, renewed; static pthread_mutex_t opening = PTHREAD_MUTEX_INITIALIZER;
+static int go_on, renewed;
 static uint8_t *two_buffers[2];
 static void *caller(void *x)
 {
-	const int s = (int)(intptr_t)x;
+	int s = (int)(intptr_t)x;
 	for (int i = 0; __atomic_load_n(&go_on, __ATOMIC_RELAXED); i++) {
 		cellMSStreamSetFirstRead(s, two_buffers[i & 1], 1 << 18); if (!(i & 7)) cellMSStreamPlay(s);
-		if (renewed && !(i & 63)) {   /* Open must not run in two threads at once (the number is the lowest one that is free), and Close not during a period: that can be lost, which is t_7c99a885 */
-			pthread_mutex_lock(&opening); cellMSStreamClose(s); if (open_loud(s, 1, 48000, 0) != s) exit(2); pthread_mutex_unlock(&opening);
+		if (renewed && !(i & 63)) {   /* at any place of a period; the number may be one that another thread has just closed */
+			cellMSStreamClose(s); s = open_loud(s, 1, 48000, 0); if (s < 0) exit(2);
 		}
 	}
 	return 0;
@@ -684,9 +691,9 @@ static void threads(void)
 	two_buffers[0] = calloc(1, 1 << 18); two_buffers[1] = calloc(1, 1 << 18); loud = two_buffers[0]; if (!two_buffers[0] || !two_buffers[1]) exit(2);
 	for (renewed = 0; renewed < 2; renewed++) {
 	go_on = 1; setup(4); for (int i = 0; i < 4; i++) (void)open_loud(i, 1 + i % 2, 48000, 0);
-	/* two threads for each stream; with Close and Open one, as the guide asks for */
+	/* two threads for each stream; with Close and Open one, so that nobody closes the stream of another */
 	const int many = renewed ? 4 : 8; pthread_t t[8]; for (int i = 0; i < many; i++) pthread_create(&t[i], 0, caller, (void *)(intptr_t)(renewed ? i : i / 2));
-	for (int i = 0; i < 3000; i++) { if (renewed) pthread_mutex_lock(&opening); mix(); if (renewed) pthread_mutex_unlock(&opening); }
+	for (int i = 0; i < 3000; i++) mix();
 	__atomic_store_n(&go_on, 0, __ATOMIC_RELAXED); for (int i = 0; i < many; i++) pthread_join(t[i], 0);
 	mix(); mix(); check(ms_old_free() == 31, renewed ? "four threads, each with a stream of its own, also with Close and Open: nothing stays taken" : "eight threads call for four streams while 3000 periods are mixed: nothing stays taken");
 	}
@@ -696,6 +703,7 @@ static void threads(void)
 int main(int argc, char **argv)
 {
 	who = argc > 1 && !strcmp(argv[1], "worker") ? WORKER : argc > 1 && !strcmp(argv[1], "effects") ? EFFECTS_WORKER : RENDERER;
+	if (ms_lock_make() != 0) return 2;   /* cellMSSystemInit does this */
 	make_sounds();
 	rules(); run_scripts(); delays(); starts(); envelopes(); pool(); spans(); ways_out(); last_data(); window(); threads();
 	free(memory);

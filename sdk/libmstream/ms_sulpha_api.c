@@ -16,6 +16,7 @@
 #include <cell/mstream.h>
 
 #include "ms_names.h"
+#include "ms_lock.h"
 
 void ms_set_error(int err);
 
@@ -63,16 +64,19 @@ void cellMSSulphaShutdown(void)
 
 int cellMSSulphaGetStatus(void)
 {
+	MS_LOCKED();
 	return enabled ? CELL_MS_SULPHA_ENABLED_INACTIVE : CELL_MS_SULPHA_NOT_ENABLED;
 }
 
 int cellMSSulphaDECI3Start(void)
 {
+	MS_LOCKED();
 	return enabled ? 0 : fail(CELL_MS_ERROR_WRONGSTATE);
 }
 
 int cellMSSulphaFileConnect(const char *fileName, const CellMSSulphaConfiguration *configuration)
 {
+	MS_LOCKED();
 	if (!enabled) return fail(CELL_MS_ERROR_WRONGSTATE);
 	if (!fileName || !configuration) return fail(CELL_MS_ERROR_INVAL);
 	return fail(CELL_MS_ERROR_RESOURCEUNAVAIL);
@@ -80,11 +84,13 @@ int cellMSSulphaFileConnect(const char *fileName, const CellMSSulphaConfiguratio
 
 int cellMSSulphaFileDisconnect(void)
 {
+	MS_LOCKED();
 	return fail(CELL_MS_ERROR_BADMODE);      /* no file is ever connected */
 }
 
 int cellMSSulphaSetDefaultConfig(CellMSSulphaConfiguration *config)
 {
+	MS_LOCKED();
 	if (!config) return fail(CELL_MS_ERROR_INVAL);
 	memset(config, 0, sizeof *config);
 	memset(config->sendSubData[0], 1, sizeof config->sendSubData[0]);    /* the master bus, dry and wet */
@@ -108,6 +114,7 @@ static int take_slot(int type, int location)
 /* An object that has a name keeps its ID when it is named again. */
 int cellMSSulphaNameObject(int type, int location, const char *Name)
 {
+	MS_LOCKED();
 	if (!Name) return fail(CELL_MS_ERROR_INVAL);
 	for (int i = 0; i < name_count; i++)
 		if (names[i].used == 1 && names[i].type == type && names[i].location == location) return i;
@@ -117,6 +124,7 @@ int cellMSSulphaNameObject(int type, int location, const char *Name)
 /* Every call takes a new ID, also for a sample that has a name. */
 int cellMSSulphaNameStaticSample(void *location, int size, const char *Name)
 {
+	MS_LOCKED();
 	(void)size;
 	if (!location || !Name) return fail(CELL_MS_ERROR_INVAL);
 	int id = take_slot(0, 0);
@@ -126,6 +134,7 @@ int cellMSSulphaNameStaticSample(void *location, int size, const char *Name)
 
 int cellMSSulphaClearName(int ID)
 {
+	MS_LOCKED();
 	if (!enabled) return fail(CELL_MS_ERROR_WRONGSTATE);
 	if (ID < 0 || ID >= name_count) return fail(CELL_MS_ERROR_INVAL);
 	names[ID].used = 0;
@@ -134,12 +143,14 @@ int cellMSSulphaClearName(int ID)
 
 int cellMSSulphaAddComment(const char *str)
 {
+	MS_LOCKED();
 	(void)str;
 	return 0;
 }
 
 int cellMSSulphaAdd3dShape(CellMSSulpha3dObject *object)
 {
+	MS_LOCKED();
 	if (!enabled) return fail(CELL_MS_ERROR_WRONGSTATE);
 	if (!object) return fail(CELL_MS_ERROR_INVAL);
 	for (int i = 0; i < MAX_SHAPES; i++)
@@ -152,6 +163,7 @@ int cellMSSulphaAdd3dShape(CellMSSulpha3dObject *object)
 
 void cellMSSulphaDelete3dShape(int id)
 {
+	MS_LOCKED();
 	if (!enabled) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return; }
 	if (id < 0 || id >= MAX_SHAPES) { ms_set_error(CELL_MS_ERROR_INVAL); return; }
 	shapes[id] = 0;

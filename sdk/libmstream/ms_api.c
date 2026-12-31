@@ -8,6 +8,7 @@
 #include "ms_core.h"
 #include "ms_mix.h"
 #include "ms_api.h"
+#include "ms_lock.h"
 
 ms_system ms_sys;          /* the one system (the library is a singleton) */
 int ms_sys_live;           /* set by the Init* adapters, cleared by Close */
@@ -43,19 +44,21 @@ int cellMSSystemGetLastError(void) { return __atomic_load_n(&ms_sys.last_error, 
 void cellMSSystemGetInfo(int *freeStreams, int *usedStreams)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	if (!ms_sys_live) { if (freeStreams) *freeStreams = 0; if (usedStreams) *usedStreams = 0; return; }
 	ms_stream_counts(&ms_sys, freeStreams, usedStreams);
 }
 
-void cellMSSystemSetPause(const CELL_MS_PAUSE pause) { ms_set_error(0); ms_sys.paused = pause == CELL_MS_PAUSED; }
-CELL_MS_PAUSE cellMSSystemGetPause(void) { ms_set_error(0); return ms_sys.paused ? CELL_MS_PAUSED : CELL_MS_NOTPAUSED; }
+void cellMSSystemSetPause(const CELL_MS_PAUSE pause) { ms_set_error(0); MS_LOCKED(); ms_sys.paused = pause == CELL_MS_PAUSED; }
+CELL_MS_PAUSE cellMSSystemGetPause(void) { ms_set_error(0); MS_LOCKED(); return ms_sys.paused ? CELL_MS_PAUSED : CELL_MS_NOTPAUSED; }
 
 void cellMSSystemSetGlobalCallbackFunc(const CELL_MS_CALLBACK_FUNC func)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_sys.global_callback = (ms_callback_fn)func;
 }
-void cellMSSystemSetGlobalCallbackData(void *data) { ms_set_error(0); ms_sys.global_user = data; }
+void cellMSSystemSetGlobalCallbackData(void *data) { ms_set_error(0); MS_LOCKED(); ms_sys.global_user = data; }
 
 /* Measured: GetCallbacksNeeded holds the per-stream array (the same pointer each
  * time, inside the system memory) until FreeCallbacksNeeded; SignalSPU waits
@@ -63,12 +66,13 @@ void cellMSSystemSetGlobalCallbackData(void *data) { ms_set_error(0); ms_sys.glo
 char *cellMSSystemGetCallbacksNeeded(void)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	if (!ms_sys_live) return 0;
 	ms_sys.needed_held = 1;
 	return (char *)ms_sys.needed;
 }
 
-void cellMSSystemFreeCallbacksNeeded(void) { ms_set_error(0); ms_sys.needed_held = 0; }
+void cellMSSystemFreeCallbacksNeeded(void) { ms_set_error(0); MS_LOCKED(); ms_sys.needed_held = 0; }
 
 void cellMSSystemGenerateCallbacks(void)
 {
@@ -91,6 +95,7 @@ static ms_stream *open_stream(int s)
 int cellMSStreamOpen(void)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return -1; }
 	const int s = ms_stream_open(&ms_sys);
 	if (s < 0) ms_set_error(CELL_MS_ERROR_NOFREESTREAMS);
@@ -100,12 +105,14 @@ int cellMSStreamOpen(void)
 void cellMSStreamClose(const int streamNo)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	if (open_stream(streamNo)) ms_stream_close(&ms_sys, streamNo);
 }
 
 int cellMSStreamGetStatus(const int streamNo)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	if (!ms_sys_live || streamNo < 0 || streamNo >= ms_sys.config.streams) return MS_ST_CLOSED;
 	return ms_stream_status(&ms_sys, streamNo);
 }
@@ -113,6 +120,7 @@ int cellMSStreamGetStatus(const int streamNo)
 int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *data)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return -1;
 	if (!data || data->numChannels < 1 || data->numChannels > MS_CHANNELS) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
@@ -141,6 +149,7 @@ int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *data)
 int cellMSStreamGetInfo(const int streamNo, CellMSInfo *data)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = open_stream(streamNo);
 	if (!st || !data) return -1;
 	data->SubBusGroup = st->subbus & ~CELL_MS_BUS_FLAG;
@@ -154,6 +163,7 @@ int cellMSStreamGetInfo(const int streamNo, CellMSInfo *data)
 void cellMSStreamSetFirstRead(const int streamNo, const void *Addr, const int size)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return;
 	const uint32_t bytes = size > 0 ? (uint32_t)size : 0;
@@ -166,15 +176,16 @@ void cellMSStreamSetFirstRead(const int streamNo, const void *Addr, const int si
 		st->offset = 0; st->frac = 0; st->adpcm_at = 0;
 		ms_adpcm_reset(st);
 	}
-	st->buf[0] = (const uint8_t *)Addr; st->size[0] = bytes;
+	st->buf[0] = (const uint8_t *)Addr; st->size[0] = bytes; st->since |= MS_SINCE_DATA;
 }
 
 void cellMSStreamSetSecondRead(const int streamNo, const void *Addr, const int size)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return;
-	st->buf[1] = (const uint8_t *)Addr; st->size[1] = size > 0 ? (uint32_t)size : 0;
+	st->buf[1] = (const uint8_t *)Addr; st->size[1] = size > 0 ? (uint32_t)size : 0; st->since |= MS_SINCE_DATA;
 }
 
 /* Pitch is the input rate in Hz; the stream advances Pitch / 48000 input frames per
@@ -183,6 +194,7 @@ void cellMSStreamSetSecondRead(const int streamNo, const void *Addr, const int s
 void cellMSStreamSetPitch(const int streamNo, const int pitch)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return;
 	st->pitch = pitch > 0 ? pitch : 0;
@@ -194,6 +206,7 @@ void cellMSStreamSetFirstReadSkip(const int streamNo, const void *Addr, const in
                                   const int reserved)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	(void)reserved;
 	cellMSStreamSetFirstRead(streamNo, Addr, size);
 	ms_stream *st = open_stream(streamNo);
@@ -204,6 +217,7 @@ void cellMSStreamSetSecondReadSkip(const int streamNo, const void *Addr, const i
                                    const int reserved)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	(void)reserved;
 	cellMSStreamSetSecondRead(streamNo, Addr, size);
 	ms_stream *st = open_stream(streamNo);
@@ -213,6 +227,7 @@ void cellMSStreamSetSecondReadSkip(const int streamNo, const void *Addr, const i
 void cellMSStreamSetCallbackFunc(const int streamNo, const CELL_MS_CALLBACK_FUNC func)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = open_stream(streamNo);
 	if (st) st->callback = (ms_callback_fn)func;
 }
@@ -220,6 +235,7 @@ void cellMSStreamSetCallbackFunc(const int streamNo, const CELL_MS_CALLBACK_FUNC
 void cellMSStreamSetCallbackData(const int streamNo, const void *Data)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = open_stream(streamNo);
 	if (st) st->user = (void *)Data;
 }
@@ -227,6 +243,7 @@ void cellMSStreamSetCallbackData(const int streamNo, const void *Data)
 void *cellMSStreamGetCallbackFunc(const int streamNo)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = open_stream(streamNo);
 	return st ? (void *)st->callback : 0;
 }
@@ -234,6 +251,7 @@ void *cellMSStreamGetCallbackFunc(const int streamNo)
 void *cellMSStreamGetCallbackData(const int streamNo)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = open_stream(streamNo);
 	return st ? st->user : 0;
 }
@@ -241,6 +259,7 @@ void *cellMSStreamGetCallbackData(const int streamNo)
 void cellMSStreamPlay(const int streamNo)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return;
 	ms_stream_keep(st);
@@ -250,6 +269,7 @@ void cellMSStreamPlay(const int streamNo)
 void cellMSStreamGetCurrentPlayPos(const int streamNo, int *currentOffset, int *bufferAddr)
 {
 	ms_set_error(0);
+	MS_LOCKED();
 	ms_stream *st = open_stream(streamNo);
 	if (currentOffset) *currentOffset = st ? (int)st->offset : 0;
 	if (bufferAddr) *bufferAddr = st ? (int)(uintptr_t)st->buf[0] : 0;
