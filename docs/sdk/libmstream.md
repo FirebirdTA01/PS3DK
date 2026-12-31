@@ -107,6 +107,9 @@ such a hole lasted about 37 ms.  The time was lost waking the worker or between 
 program, not in the mixing.  Call as early as the ring allows; four blocks ahead is a good aim, but no
 guarantee.  A PS3 may read a block earlier than RPCS3 does.
 
+Lateness adds up: six blocks, about 32 ms, are written ahead, and a program whose calls are late by
+more than that in sum plays a short silence (seen in RPCS3).
+
 If the worker cannot be woken (a failed mailbox write or SPURS signal),
 `SignalSPU` returns `NULL` and `cellMSSystemGetLastError` reports
 `CELL_MS_ERROR_RESOURCEUNAVAIL`; that period is not played.  The streams planned
