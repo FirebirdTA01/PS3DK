@@ -25,11 +25,8 @@
 #   - a repeated NON-scalar operand, float4(h, h) with a float2 h, is packed
 #     lane-pair by lane-pair and never broadcast: the width == 1 test is the
 #     boundary, and a review found it unguarded;
-#   - a width mismatch (float3(float2, float2)) still refuses by name and
-#     leaves no artifact.  The established compiler accepts that shape with warning
-#     C7541 and truncates; our refusal is a known portability gap tracked
-#     separately, and this row pins only that the broadcast path does not
-#     swallow it.
+#   - a final vector may extend beyond the result. Only its leading lanes
+#     fit. A whole extra argument or too few components still fails.
 # Shapes covered: struct-member .rgb store, float4 return, float2, and the
 # vertex profile.
 set -euo pipefail
@@ -199,14 +196,14 @@ grep -qE '^[0-9]+ MOV .* s0=TEX0[.]xyyy$' "$work/pair2.insns" \
     && { cat "$work/pair2.insns" >&2; fail "float4(h, h) reads .xyyy - a width-2 operand was broadcast as if it were a scalar"; }
 printf '  %-36s packed: xyzw <- .xyxy, no broadcast\n' "float4(h, h), h float2"
 
-# A width mismatch still refuses by name and leaves nothing behind.
-rc="$(emit fp_scalar_ctor_width_refusal_f)"
-[[ "$rc" -eq 1 ]] || fail "float3(float2, float2) exited $rc, expected exactly 1"
-[[ ! -e "$work/fp_scalar_ctor_width_refusal_f.fpo" ]] || fail "the width refusal left an output artifact"
-# Semantic analysis refuses this before lowering sees it, so the pinned body
-# is the front end's, not the packer's.
-grep -qF "constructor requires 3 components, but 4 were provided" "$work/fp_scalar_ctor_width_refusal_f.log" \
-    || { head -n 3 "$work/fp_scalar_ctor_width_refusal_f.log" >&2; fail "the width mismatch was not refused by name"; }
-printf '  %-36s refused, 4 components for 3\n' "float3(float2, float2)"
+# The last float2 contributes only x. Lane y must not replace it, and
+# repeated arguments must not turn this into a broadcast.
+accept fp_scalar_ctor_tail_f
+grep -q 'warning: C7541:' "$work/fp_scalar_ctor_tail_f.log" || fail "missing truncation warning"
+insns fp_scalar_ctor_tail_f > "$work/tail.insns"
+grep -qE '^[0-9]+ MOV dst=R0 mask=xyz .* s0=TEX0[.]xyx[xyzw]$' "$work/tail.insns" \
+    || { cat "$work/tail.insns" >&2; fail "expected the first three lanes of (uv, uv)"; }
+
+python3 "$repo_root/tests/shader-compiler/constructor_tail_check.py" "$compiler" "$work"
 
 printf 'PASS: scalar-ctor-broadcast-test\n'

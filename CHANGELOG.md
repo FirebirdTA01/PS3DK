@@ -299,6 +299,10 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Cg vector constructors can use part of the final argument.** For example,
+  `float3(a.xy, b.zw)` keeps `a.xy` and `b.z` and warns with C7541.
+  A whole extra argument remains an error.
+
 - **PSGL loads shaders from files without an extra link option.** Both `cgCreateProgramFromFile`
   and `psglLoadShaderLibrary` use LV2 directly. Programs that call `cellFs` functions themselves
   still link with `-lfs_stub`.
