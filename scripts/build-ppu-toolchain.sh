@@ -793,8 +793,8 @@ build_gdb() {
         local i
         for i in "${!gdb_ldflags_args[@]}"; do
             case "${gdb_ldflags_args[$i]}" in
-                CFLAGS=*)   gdb_ldflags_args[$i]="${gdb_ldflags_args[$i]} $_win32_winnt_flag" ;;
-                CXXFLAGS=*) gdb_ldflags_args[$i]="${gdb_ldflags_args[$i]} $_win32_winnt_flag" ;;
+                CFLAGS=*)   gdb_ldflags_args[i]="${gdb_ldflags_args[$i]} $_win32_winnt_flag" ;;
+                CXXFLAGS=*) gdb_ldflags_args[i]="${gdb_ldflags_args[$i]} $_win32_winnt_flag" ;;
             esac
         done
     fi

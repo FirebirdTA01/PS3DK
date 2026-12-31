@@ -22,7 +22,7 @@ if [ "${1:-}" = --install ]; then
     { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends "${packages[@]}"; } > /tmp/apt.log 2>&1 \
         || { cat /tmp/apt.log; say "ERROR the packages cannot be installed"; exit 2; }
 fi
-[ $# = 1 ] && [ -d "$1" ] || { say "ERROR no such folder: ${1:-}"; exit 2; }
+if [ $# != 1 ] || [ ! -d "$1" ]; then say "ERROR no such folder: ${1:-}"; exit 2; fi
 root="$(cd "$1" && pwd)"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 cd "$work" || exit 2
@@ -33,7 +33,7 @@ bad() { say "FAIL $*"; status=1; }
 while IFS= read -r -d '' f; do
     # ELF, 64 bit, little endian, x86-64; a program or a shared library
     read -r magic kind machine < <(od -An -v -tx1 -N20 "$f" | tr -d ' \n' | sed -E 's/^(.{12}).{20}(.{4})(.{4}).*/\1 \2 \3/')
-    [ "$magic" = 7f454c460201 ] && [ "$machine" = 3e00 ] || continue
+    if [ "$magic" != 7f454c460201 ] || [ "$machine" != 3e00 ]; then continue; fi
     case "$kind" in 0200|0300) ;; *) continue ;; esac
     checked=$((checked + 1)); name="${f#"$root"/}"
     if ! out="$(ldd "$f" 2>&1)" || grep -q 'not found' <<< "$out"; then
@@ -50,13 +50,13 @@ while IFS= read -r -d '' f; do
     if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then bad "$name $how did not end within $limit s"; continue; fi
     if [ "$rc" = 126 ] || [ "$rc" = 127 ] || { [ "$rc" -gt 128 ] && [ "$rc" -le 192 ]; }; then bad "$name $how ends with $rc: ${out:0:200}"; fi
     case "$name" in *-gdb|*-gcc|*-ld|*-as)
-        [ "$rc" = 0 ] && [ -n "$out" ] || bad "$name --version ends with $rc: ${out:0:200}" ;;
+        if [ "$rc" != 0 ] || [ -z "$out" ]; then bad "$name --version ends with $rc: ${out:0:200}"; fi ;;
     esac
     case "$name" in *-elf-gcc)
         echo 'int f(int a) { return a + 1; }' > t.c; rm -f t.o
         if out="$(timeout -k 5 "$limit" "$f" -O2 -c t.c -o t.o 2>&1)" && [ -s t.o ]; then compiled=$((compiled + 1)); else bad "$name does not compile: ${out:0:300}"; fi ;;
     esac
 done < <(find "$root" -type f \( -perm /111 -o -name '*.so' -o -name '*.so.*' \) -print0 | sort -z)
-[ "$checked" -gt 0 ] && [ "$started" -gt 0 ] || { say "ERROR no Linux program found in $1"; exit 2; }
+if [ "$checked" = 0 ] || [ "$started" = 0 ]; then say "ERROR no Linux program found in $1"; exit 2; fi
 say "$checked programs and libraries checked, $started started, $compiled compilers used, status $status"
 exit $status

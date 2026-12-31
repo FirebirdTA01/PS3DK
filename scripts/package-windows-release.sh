@@ -140,12 +140,12 @@ if ! command -v "${HOST_TRIPLE}-objdump" >/dev/null 2>&1 && \
 fi
 pe_objdump="${HOST_TRIPLE}-objdump"
 command -v "$pe_objdump" >/dev/null 2>&1 || pe_objdump="objdump"
-gdb_imports="$("$pe_objdump" -p "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe" 2>/dev/null \
-    | awk '/DLL Name:/{print $3}' | sort -u)"
-if ! check_gdb_imports $gdb_imports; then
-    die "powerpc64-ps3-elf-gdb.exe imports a non-system DLL, or its import list is empty / lacks kernel32.dll — the static GMP/MPFR link is not static (check build_gdb()'s -static flags and the pinned prereqs); imports:$gdb_imports"
+mapfile -t gdb_imports < <("$pe_objdump" -p "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe" 2>/dev/null \
+    | awk '/DLL Name:/{print $3}' | sort -u)
+if ! check_gdb_imports "${gdb_imports[@]}"; then
+    die "powerpc64-ps3-elf-gdb.exe imports a non-system DLL, or its import list is empty / lacks kernel32.dll — the static GMP/MPFR link is not static (check build_gdb()'s -static flags and the pinned prereqs); imports: ${gdb_imports[*]}"
 fi
-say "powerpc64-ps3-elf-gdb.exe imports only system DLLs:$(for d in $gdb_imports; do printf ' %s' "$d"; done)"
+say "powerpc64-ps3-elf-gdb.exe imports only system DLLs: ${gdb_imports[*]}"
 
 if ! check_gdb_has_iconv "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe"; then
     die "powerpc64-ps3-elf-gdb.exe carries no iconv (no libiconv_open / _libiconv_version symbol): GDB fell back to its stand-in for iconv and cannot convert a symbol name from the host encoding, so every name lookup fails.  Check that build_gdb() builds GNU libiconv static for the host triple and passes --with-libiconv-prefix, and that the GDB build tree's config.cache is not stale (a cache from before libiconv existed keeps am_cv_func_iconv=no)"
