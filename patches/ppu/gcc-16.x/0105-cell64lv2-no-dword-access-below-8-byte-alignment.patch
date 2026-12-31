@@ -21,6 +21,11 @@ for a file whose data never lies in such memory.
    of under-aligned type that store merging, load merging and the folding
    of an 8-byte memcpy go on making: a 64-bit read from bytes is lwz, lwz,
    rldimi, with no stack slot.
+ - rs6000_emit_move moves a double (DFmode, DDmode) to or from memory that
+   is not known to be 8-aligned as the same two halves.  The FP alignment
+   patch keeps it out of the FPRs, and the GPR alternatives of the move
+   made one ld or std of it: a double of lowered alignment, a double
+   member under #pragma pack (4), each part of a _Complex double.
 
 Not changed: an access that the source makes with an 8-byte type of full
 alignment (a double, a 64-bit integer, an 8-aligned struct), saved
@@ -118,7 +123,45 @@ diff --git a/gcc/config/rs6000/rs6000.cc b/gcc/config/rs6000/rs6000.cc
    return (STRICT_ALIGNMENT
  	  || (!TARGET_EFFICIENT_UNALIGNED_VSX
  	      && ((SCALAR_FLOAT_MODE_NOT_VECTOR_P (mode) && align < 32)
-@@ -29688,6 +29696,84 @@ rs6000_opaque_type_invalid_use_p (gimple
+@@ -11042,6 +11050,37 @@ rs6000_emit_move (rtx dest, rtx source,
+       && GET_MODE_BITSIZE (mode) <= HOST_BITS_PER_WIDE_INT)
+     gcc_unreachable ();
+ 
++#ifdef POWERPC_CELL64LV2
++  /* A double in memory that is not known to be aligned to 8 bytes (a
++     member under #pragma pack (4), a type of lowered alignment, a part of
++     a _Complex double) may not use an FPR (constraint "eF"), and the GPR
++     alternatives would make one 8-byte load or store of it.  Move its bits
++     as two 4-byte halves instead, as for an integer.  */
++  if ((mode == DFmode || mode == DDmode)
++      && TARGET_POWERPC64
++      && can_create_pseudo_p ()
++      && rs6000_dword_misalign_split_p ())
++    {
++      if (MEM_P (dest) && !rs6000_fp_mem_aligned_p (dest))
++	{
++	  rtx val = force_reg (mode, source);
++	  rtx bits = gen_reg_rtx (DImode);
++	  emit_move_insn (bits, simplify_gen_subreg (DImode, val, mode, 0));
++	  rs6000_expand_movmisalign_di (adjust_address (dest, DImode, 0),
++					bits);
++	  return;
++	}
++      if (MEM_P (source) && !rs6000_fp_mem_aligned_p (source))
++	{
++	  rtx bits = gen_reg_rtx (DImode);
++	  rs6000_expand_movmisalign_di (bits,
++					adjust_address (source, DImode, 0));
++	  emit_move_insn (dest, simplify_gen_subreg (mode, bits, DImode, 0));
++	  return;
++	}
++    }
++#endif
++
+ #ifdef HAVE_AS_GNU_ATTRIBUTE
+   /* If we use a long double type, set the flags in .gnu_attribute that say
+      what the long double type is.  This is to allow the linker's warning
+@@ -29688,6 +29727,84 @@ rs6000_opaque_type_invalid_use_p (gimple
     Requiring the mode's natural alignment for the FPR alternatives leaves
     aligned code unchanged and sends the rest through the GPR alternatives.  */
  

@@ -10,7 +10,7 @@
 #
 # Rows compile one TU, in both data models, at -O0, -O2, -Os and -O3, and
 # read the assembly:
-#   - 36 functions copy, clear, fill, join or compare data through types of
+#   - 46 functions copy, clear, fill, join or compare data through types of
 #     4-byte alignment or through void and char pointers, or read and write
 #     64 bits in the reversed byte order from bytes: none may hold an 8-byte
 #     or vector load or store that does not address the stack (base r1, or
@@ -108,6 +108,25 @@ void packed_put(struct packed_rec *r, unsigned long long v) { r->value = v; }
 typedef unsigned long long __attribute__((aligned(4))) u64_at4;
 unsigned long long low_get(const u64_at4 *p) { return *p; }
 void low_put(u64_at4 *p, unsigned long long v) { *p = v; }
+/* A double below 8-byte alignment: no FPR may load or store it there, and
+   the integer registers move it by halves too.  The same for the two parts
+   of a _Complex double, and for a struct under #pragma pack(4). */
+typedef double __attribute__((aligned(4))) dbl_at4;
+double dbl_low_get(const dbl_at4 *p) { return *p; }
+void dbl_low_put(dbl_at4 *p, double v) { *p = v; }
+#pragma pack(push, 4)
+struct pack4_rec { int id; double d; long long n; };
+#pragma pack(pop)
+double pack4_get(const struct pack4_rec *r) { return r->d; }
+void pack4_put(struct pack4_rec *r, double v) { r->d = v; }
+long long pack4_get_int(const struct pack4_rec *r) { return r->n; }
+void pack4_copy(struct pack4_rec *to, const struct pack4_rec *from) { *to = *from; }
+typedef _Complex double __attribute__((aligned(4))) cplx_at4;
+_Complex double cplx_low_get(const cplx_at4 *p) { return *p; }
+void cplx_low_put(cplx_at4 *p, _Complex double v) { *p = v; }
+struct __attribute__((packed)) cplx_rec { unsigned char tag; _Complex double v; };
+_Complex double cplx_packed_get(const struct cplx_rec *r) { return r->v; }
+void cplx_packed_put(struct cplx_rec *r, _Complex double v) { r->v = v; }
 /* Control: the pointer type says 8-byte alignment. */
 unsigned long long keep_le(const unsigned long long *p) { return __builtin_bswap64(*p); }
 EOF
@@ -136,8 +155,8 @@ for line in open(sys.argv[1]):
     if m and not onstack:
         acc[fn].append((m.group(1), m.group(2).strip()))
 errors = []
-if len(acc) != 42:
-    errors.append('%d functions read, 42 expected' % len(acc))
+if len(acc) != 52:
+    errors.append('%d functions read, 52 expected' % len(acc))
 if sys.argv[2] == 'any':
     for name, want in (('store_array', 'std'), ('eq8', 'ld'), ('read64le', 'ldbrx'), ('write64le_shift', 'stdbrx')):
         if not any(op == want for op, _ in acc.get(name, [])):
@@ -168,7 +187,8 @@ synth() {
     for f in store_const store_array copy_struct copy_value load_struct copy_mem copy_mem3 copy_words clear_struct \
              clear_words zero_init store_members load_pair void_copy28 void_copy8 void_copy16 void_clear28 read64 \
              write64 read64_shift keep_clear cmp8 cmp16 eq8 eq12 eq28 scmp8 scmp16 scmp_lit read64le write64le \
-             read64le_shift write64le_shift packed_get packed_put low_get low_put; do
+             read64le_shift write64le_shift packed_get packed_put low_get low_put \
+             dbl_low_get dbl_low_put pack4_get pack4_put pack4_get_int pack4_copy cplx_low_get cplx_low_put cplx_packed_get cplx_packed_put; do
         printf '.L.%s:\n' "$f"; [ "$f" = "$1" ] && printf '\t%s\n' "$2"; printf '\tblr\n\t.size %s, .-.L.%s\n' "$f" "$f"
     done
     printf '.L.keep_double:\n\tlfd 0,0(4)\n\tstfd 0,0(3)\n\tblr\n\t.size keep_double, .-.L.keep_double\n'
@@ -179,7 +199,7 @@ synth() {
 }
 refused=0
 for bad in "store_const|std 9,28(3)" "copy_struct|ld 9,4(4)" "void_copy8|ldx 9,4,5" "clear_words|stdu 9,8(3)" "read64|ldbrx 3,0,3" "copy_mem|lvx 0,0,4" \
-           "eq8|ld 9,0(4)" "write64le|stdbrx 4,0,3" "packed_get|ld 3,1(3)" "low_put|std 4,0(3)"; do
+           "eq8|ld 9,0(4)" "write64le|stdbrx 4,0,3" "packed_get|ld 3,1(3)" "low_put|std 4,0(3)" "dbl_low_get|ld 9,0(3)" "pack4_put|std 9,4(3)" "cplx_packed_get|lfd 1,1(3)"; do
     synth "${bad%%|*}" "${bad#*|}" none > "$work/bad.s"
     if python3 "$work/scan.py" "$work/bad.s" word -O2 >/dev/null 2>&1; then
         echo "ppu-dword-access-codegen: FAIL checker accepts '${bad#*|}' in ${bad%%|*}"; status=1
@@ -194,10 +214,10 @@ if python3 "$work/scan.py" "$work/bad.s" word -O2 >/dev/null 2>&1; then
     echo "ppu-dword-access-codegen: FAIL checker accepts a stack slot in read64"; status=1
 else refused=$((refused + 1)); fi
 synth copy_value "std 4,-16(1)" none > "$work/green.s"
-if python3 "$work/scan.py" "$work/green.s" word -O2 >/dev/null 2>&1 && [ $refused -eq 12 ]; then
-    echo "ppu-dword-access-codegen: ok   checker controls (12 refused, a stack access accepted)"
+if python3 "$work/scan.py" "$work/green.s" word -O2 >/dev/null 2>&1 && [ $refused -eq 15 ]; then
+    echo "ppu-dword-access-codegen: ok   checker controls (15 refused, a stack access accepted)"
 else
-    echo "ppu-dword-access-codegen: FAIL checker controls ($refused of 12 refused)"; status=1
+    echo "ppu-dword-access-codegen: FAIL checker controls ($refused of 15 refused)"; status=1
 fi
 
 for abi in "" -mlp64; do
