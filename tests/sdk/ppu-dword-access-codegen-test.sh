@@ -10,7 +10,7 @@
 #
 # Rows compile one TU, in both data models, at -O0, -O2, -Os and -O3, and
 # read the assembly:
-#   - 32 functions copy, clear, fill, join or compare data through types of
+#   - 36 functions copy, clear, fill, join or compare data through types of
 #     4-byte alignment or through void and char pointers, or read and write
 #     64 bits in the reversed byte order from bytes: none may hold an 8-byte
 #     or vector load or store that does not address the stack (base r1, or
@@ -99,6 +99,15 @@ void write64le_shift(unsigned char *p, unsigned long long v) {
     p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8); p[2] = (unsigned char)(v >> 16); p[3] = (unsigned char)(v >> 24);
     p[4] = (unsigned char)(v >> 32); p[5] = (unsigned char)(v >> 40); p[6] = (unsigned char)(v >> 48); p[7] = (unsigned char)(v >> 56);
 }
+/* An 8-byte member the source places below 8-byte alignment: packed, or a
+   type of lowered alignment.  Its address is not known to be a multiple of
+   8, so it is read and written by halves like a copy. */
+struct __attribute__((packed)) packed_rec { unsigned char tag; unsigned long long value; };
+unsigned long long packed_get(const struct packed_rec *r) { return r->value; }
+void packed_put(struct packed_rec *r, unsigned long long v) { r->value = v; }
+typedef unsigned long long __attribute__((aligned(4))) u64_at4;
+unsigned long long low_get(const u64_at4 *p) { return *p; }
+void low_put(u64_at4 *p, unsigned long long v) { *p = v; }
 /* Control: the pointer type says 8-byte alignment. */
 unsigned long long keep_le(const unsigned long long *p) { return __builtin_bswap64(*p); }
 EOF
@@ -127,8 +136,8 @@ for line in open(sys.argv[1]):
     if m and not onstack:
         acc[fn].append((m.group(1), m.group(2).strip()))
 errors = []
-if len(acc) != 38:
-    errors.append('%d functions read, 38 expected' % len(acc))
+if len(acc) != 42:
+    errors.append('%d functions read, 42 expected' % len(acc))
 if sys.argv[2] == 'any':
     for name, want in (('store_array', 'std'), ('eq8', 'ld'), ('read64le', 'ldbrx'), ('write64le_shift', 'stdbrx')):
         if not any(op == want for op, _ in acc.get(name, [])):
@@ -159,7 +168,7 @@ synth() {
     for f in store_const store_array copy_struct copy_value load_struct copy_mem copy_mem3 copy_words clear_struct \
              clear_words zero_init store_members load_pair void_copy28 void_copy8 void_copy16 void_clear28 read64 \
              write64 read64_shift keep_clear cmp8 cmp16 eq8 eq12 eq28 scmp8 scmp16 scmp_lit read64le write64le \
-             read64le_shift write64le_shift; do
+             read64le_shift write64le_shift packed_get packed_put low_get low_put; do
         printf '.L.%s:\n' "$f"; [ "$f" = "$1" ] && printf '\t%s\n' "$2"; printf '\tblr\n\t.size %s, .-.L.%s\n' "$f" "$f"
     done
     printf '.L.keep_double:\n\tlfd 0,0(4)\n\tstfd 0,0(3)\n\tblr\n\t.size keep_double, .-.L.keep_double\n'
@@ -170,7 +179,7 @@ synth() {
 }
 refused=0
 for bad in "store_const|std 9,28(3)" "copy_struct|ld 9,4(4)" "void_copy8|ldx 9,4,5" "clear_words|stdu 9,8(3)" "read64|ldbrx 3,0,3" "copy_mem|lvx 0,0,4" \
-           "eq8|ld 9,0(4)" "write64le|stdbrx 4,0,3"; do
+           "eq8|ld 9,0(4)" "write64le|stdbrx 4,0,3" "packed_get|ld 3,1(3)" "low_put|std 4,0(3)"; do
     synth "${bad%%|*}" "${bad#*|}" none > "$work/bad.s"
     if python3 "$work/scan.py" "$work/bad.s" word -O2 >/dev/null 2>&1; then
         echo "ppu-dword-access-codegen: FAIL checker accepts '${bad#*|}' in ${bad%%|*}"; status=1
@@ -185,10 +194,10 @@ if python3 "$work/scan.py" "$work/bad.s" word -O2 >/dev/null 2>&1; then
     echo "ppu-dword-access-codegen: FAIL checker accepts a stack slot in read64"; status=1
 else refused=$((refused + 1)); fi
 synth copy_value "std 4,-16(1)" none > "$work/green.s"
-if python3 "$work/scan.py" "$work/green.s" word -O2 >/dev/null 2>&1 && [ $refused -eq 10 ]; then
-    echo "ppu-dword-access-codegen: ok   checker controls (10 refused, a stack access accepted)"
+if python3 "$work/scan.py" "$work/green.s" word -O2 >/dev/null 2>&1 && [ $refused -eq 12 ]; then
+    echo "ppu-dword-access-codegen: ok   checker controls (12 refused, a stack access accepted)"
 else
-    echo "ppu-dword-access-codegen: FAIL checker controls ($refused of 10 refused)"; status=1
+    echo "ppu-dword-access-codegen: FAIL checker controls ($refused of 12 refused)"; status=1
 fi
 
 for abi in "" -mlp64; do
