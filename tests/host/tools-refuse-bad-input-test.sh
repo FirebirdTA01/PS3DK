@@ -582,7 +582,7 @@ mutate_header_and_check hdr-no-phentsize make_self_npdrm \
 # filter), so a non-PT_LOAD segment behind the end is not refused.  The current
 # header reads no p_type, so the mutation reads it inline and filters on it.
 mutate_header_and_check hdr-no-all-seg make_self_npdrm \
-    python3 -c 'import sys;p=sys.argv[1];s=open(p).read();s=s.replace("if (p_filesz > 0 && !ps3dk_has_len(length, p_offset, p_filesz)) {","if (PS3DK_U32(ph + 0x00) == 1 && !ps3dk_has_len(length, p_offset, p_filesz)) {");open(p,"w").write(s)'
+    python3 -c 'import sys;p=sys.argv[1];s=open(p).read();s=s.replace("if (p_filesz != 0 && !ps3dk_has_len(length, p_offset, p_filesz)) {","if (PS3DK_U32(ph + 0x00) == 1 && !ps3dk_has_len(length, p_offset, p_filesz)) {");open(p,"w").write(s)'
 # Mutation 9 (edit 6): package_finalize — remove the 0x60 trailer check.
 mutate_and_check pf-no-trailer package_finalize "$work/gen-package-finalize.c" \
     python3 -c 'import sys;p=sys.argv[1];s=open(p).read();s=s.replace("|| (len - off) - sz < 0x60","");open(p,"w").write(s)'

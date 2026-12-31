@@ -58,7 +58,7 @@ n_fix=$(grep -c 'PS3DK: stored data length' "$dst" || true)
 [[ "$n_fix" -eq 1 ]] || die "data length fix landed $n_fix times in $dst, expected once"
 
 # ---------------------------------------------------------------------------
-# PS3DK input checks (t_9ff3a3f6): make_self must refuse a missing, empty,
+# PS3DK input checks: make_self must refuse a missing, empty,
 # short or unreadable input ELF with one message and exit 1, and never read a
 # header field as an offset or length that lies outside the file.  Upstream's
 # read_elf_file() calls fopen without checking it and malloc/fread without
