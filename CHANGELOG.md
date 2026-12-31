@@ -170,6 +170,20 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **Both compilers are now GCC 16.2.1, branch commit c918cc469; rebuild programs and libraries built with an earlier package.**
+  The PPU and SPU compilers are built from one fixed commit of GCC's own 16 release branch
+  (c918cc469, 2026-12-31) in place of 16.1.0.  It is not an official GCC release: it is 16.2.0 plus
+  the repairs the GCC project has made on that branch since, among them repairs for loops that
+  16.1.0 could compile to code with a wrong result at `-O2` and `-O3`.  Such loops are rare and the
+  SDK's own tests did not show them, but the fault gives no message, so the move is made for every
+  program.  Two further repairs from the GCC main line that the branch does not have yet (GCC PR 128322
+  and PR 128482) are carried as patches.  The compilers print `16.2.1 20261231`.  Objects and libraries from an earlier package
+  must be rebuilt: a few internal libstdc++ names used by `std::format` and by the `<chrono>`
+  leap second tables are gone, so an old object that uses them no longer links.  The reasons are in
+  [docs/design/gcc-transition.md](docs/design/gcc-transition.md#the-compiler-version-gcc-1621-branch-commit-c918cc469).
+- **A thread that may throw a C++ exception needs at least 16 KiB of stack.**  With `-mlp64` the first
+  throw uses about 9 KiB; this is so with the earlier compiler too.  The `pthread` default is 64 KiB.
+
 - **`rsx-cg-compiler` does less work to compile large shaders and emits the same programs.**  Dead code
   elimination indexes the definitions once and removes unused instructions in one pass per block.
   Compiling one large fragment shader took 16.53 billion host instructions, down from 31.34 billion;
@@ -325,9 +339,9 @@ The version stamped into builds is generated from the most recent
   memory.  Rebuild programs and libraries built with an earlier release.  See
   [known issues](docs/known-issues.md#an-8-byte-store-the-compiler-makes-into-rsx-memory-stops-the-program-on-hardware).
 - **A loop whose `unsigned char` or `unsigned short` counter steps down no longer gets a wrong constant at `-O2` and `-O3`.**
-  The PPU and SPU compilers (GCC 16.1) could replace a value computed from such a counter, for example
+  The PPU and SPU compilers of earlier packages (GCC 16.1.0) could replace a value computed from such a counter, for example
   `byte >> bits` with `bits` going 6, 4, 2, 0, by its first value.  The program then gave wrong results
-  without a message.  This is the upstream repair of GCC PR 125291 (PPU patch 0106, SPU patch 0058).
+  without a message.  This is the upstream repair of GCC PR 125291; the compiler source of this release contains it.
   Rebuild programs and libraries built with an earlier release.
 - **The Linux GDB no longer needs the Python library of the machine that built it.**  The packaged one did not start without `libpython3.14`.
 - **`ps3dk-prof-viewer`, `sfo-gui` and `xmb-media` of the Linux package start on Ubuntu 24.04 again.**  They needed a newer glibc, and so did GDB.  The libraries the Linux packages need are in [docs/building.md](docs/building.md#running-the-linux-packages-of-a-release).

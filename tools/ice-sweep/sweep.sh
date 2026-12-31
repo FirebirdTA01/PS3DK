@@ -41,10 +41,10 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-GCC_SRC="$BUILD_ROOT/ppu-gcc16/gcc-16.1.0-src"
+GCC_SRC="$BUILD_ROOT/ppu-gcc16/gcc-16.2.1-src"
 [ -n "$TESTSUITE" ] || TESTSUITE="$GCC_SRC/gcc/testsuite"
-X="$BUILD_ROOT/ppu-gcc16/gcc-16.1.0-build/gcc/xgcc"
-B="-B$BUILD_ROOT/ppu-gcc16/gcc-16.1.0-build/gcc/ -isystem $BUILD_ROOT/ppu-gcc16/gcc-16.1.0-build/gcc/include"
+X="$BUILD_ROOT/ppu-gcc16/gcc-16.2.1-build/gcc/xgcc"
+B="-B$BUILD_ROOT/ppu-gcc16/gcc-16.2.1-build/gcc/ -isystem $BUILD_ROOT/ppu-gcc16/gcc-16.2.1-build/gcc/include"
 if [ "$PASS2" = 1 ]; then
   # Second pass adds the installed newlib headers and the per-file options that
   # the first pass's error classes call for (implicit int -> gnu89, __GIMPLE ->

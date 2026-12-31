@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A counter of unsigned char that steps down keeps its values (GCC PR
-# tree-optimization/125291; ppu 0106 and spu 0058 of patches/*/gcc-16.x).
+# tree-optimization/125291; the fixed commit of the GCC 16 branch has the
+# repair, GCC 16.1.0 needed ppu 0106 and spu 0058).
 #
 # In the loop below `bits` goes 6, 4, 2, 0 by `bits -= 2`.  GCC 16.1 took
 # the step of that narrow unsigned counter as +254 after the conversion to

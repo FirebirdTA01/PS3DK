@@ -227,7 +227,7 @@ mkdir -p "$UPSTREAM_DIR"
 # Actions timeout for git's hundreds-of-requests clone path),
 # returning RPC-failed 502s mid-clone.  github.com/gcc-mirror/gcc
 # is the official mirror maintained by the GCC team and answers
-# in ~250 ms; tag names match (releases/gcc-16.1.0 etc.).
+# in ~250 ms; tag names match (releases/gcc-9.5.0 etc.).
 init_remote "https://github.com/gcc-mirror/gcc.git" "$UPSTREAM_DIR/gcc"
 # The PPU and the 16.x SPU compiler are built from one pinned commit of
 # the releases/gcc-16 branch (16.2.1, 2026-12-31), fetched by its id.

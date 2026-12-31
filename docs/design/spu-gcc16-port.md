@@ -2,17 +2,19 @@
 
 This is a design and status document, for contributors, on the forward-port of
 the PS3 SPU (Cell Broadband Engine SPE) GCC backend from GCC 9.5.0 - the last
-release that carried it - onto GCC 16.1.0, so that PPU and SPU share one GCC
-release line.  The port is the series in `patches/spu/gcc-16.x/`, applied by
+release that carried it - onto GCC 16, so that PPU and SPU share one GCC
+release line.  The source is GCC 16.2.1, the fixed commit c918cc469 of the
+`releases/gcc-16` branch (`docs/design/gcc-transition.md` says why); the port
+was written against 16.1.0.  The port is the series in `patches/spu/gcc-16.x/`, applied by
 `scripts/build-spu-toolchain.sh`, whose default it is; `--gcc=9` still builds
 GCC 9.5.  The companion plan document is `docs/design/gcc-transition.md` (stage 3).
 
 ## 1. Goal and scope
 
-Restore the SPU backend to a modern GCC release (16.1.0) without changing the
+Restore the SPU backend to a modern GCC release line (16) without changing the
 PS3 SPU ABI.  The upstream SPU backend was removed; this port recovers it by
 restoring the 9.5 backend sources and porting the project's patch series onto
-the 16.1.0 tree, then rebuilding the SDK's SPU objects and re-running the SPU
+the GCC 16 tree, then rebuilding the SDK's SPU objects and re-running the SPU
 regression rows against the 9.5 baseline.  Scope is narrow: the SPU compiler
 and its ABI; the PPU compiler is unchanged.
 
@@ -183,8 +185,10 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 | 0054 | `vec_cmp`, `vec_cmpu` and `vcond_mask`: GCC 15 removed the `vcond` patterns the 9.5 backend had, so a comparison of two vectors was done element by element (22 to 135 instructions instead of 1 to 4) and no loop with a condition was vectorised. Also `smin`, `smax`, `umin` and `umax` for vectors, and a branch on "any element differs" for loops that end early ([note](spu-perf/spu-vector-compare.md)) |
 | 0055 | `vec_realign_load` only for whole quadwords. A copy of 2 to 8 bytes between neighbouring elements, from an address of unknown alignment, used the mask for quadwords and read other bytes (wrong code at `-O2` and `-O3`) |
 | 0056 | An unaligned load keeps its last whole vector for the next iteration, with one mask for the loop, only when the accesses move by whole vectors and nothing stores to it in between (wrong code at `-O3`). Has the change of PPU patch 0082; the rest is PPU patch 0103 |
-| 0057 | Backport of GCC PR127407: loads were moved before the stores they need (wrong code at `-O3`). PPU patch 0104. Drop it with the first GCC 16 release after 16.2 |
-| 0058 | Backport of GCC PR125291 (in 16.2): the step of a narrow unsigned counter that steps down was taken as positive, and a shift by the counter became a shift by a constant (wrong code at `-O2` and `-O3`, scalar loops). PPU patch 0106. Drop it with the move to GCC 16.2 or later |
+| 0057, 0058 | Dropped: the backports of GCC PR127407 and PR125291 are in the fixed branch commit |
+| 0059 | Backport of GCC PR128322 from the main line: a read after stores that cover a bit-field only in part took padding bits for the value (wrong code at `-O1` and above). PPU patch 0107. Drop it when the branch commit has it |
+| 0060 | Backport of GCC PR128482 from the main line: the value after a loop was computed from a step that had overflowed (wrong code at `-O1` and above). PPU patch 0108. Drop it when the branch commit has it |
+| 0061 | `spu_expand_atomic_op`: when the result register is the value operand or addresses the memory, the old value is loaded into a fresh register. `x = __atomic_fetch_add(&m, x, ...)` computed old + old (wrong code at `-O1` and above). The PPU counterpart is patch 0109 |
 
 The restored 9.5 backend itself is not in the series: the build script copies
 `gcc/config/spu`, `gcc/common/config/spu` and `libgcc/config/spu` from
