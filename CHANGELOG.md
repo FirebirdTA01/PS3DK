@@ -300,6 +300,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **A loop whose `unsigned char` or `unsigned short` counter steps down no longer gets a wrong constant at `-O2` and `-O3`.**
+  The PPU and SPU compilers (GCC 16.1) could replace a value computed from such a counter, for example
+  `byte >> bits` with `bits` going 6, 4, 2, 0, by its first value.  The program then gave wrong results
+  without a message.  This is the upstream repair of GCC PR 125291 (PPU patch 0106, SPU patch 0058).
+  Rebuild programs and libraries built with an earlier release.
 - **The Linux GDB no longer needs the Python library of the machine that built it.**  The packaged one did not start without `libpython3.14`.
 - **`ps3dk-prof-viewer`, `sfo-gui` and `xmb-media` of the Linux package start on Ubuntu 24.04 again.**  They needed a newer glibc, and so did GDB.  The libraries the Linux packages need are in [docs/building.md](docs/building.md#running-the-linux-packages-of-a-release).
 - **Cg vector constructors can use part of the final argument.** For example,
