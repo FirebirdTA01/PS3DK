@@ -53,6 +53,35 @@ static void render_plain(const ms_voice *v, const uint8_t *in, float *out, uint3
 	}
 }
 
+/* Resample before either envelope. Keep the two gains independent and
+ * accumulate every channel of the falling voice before the rising one. */
+static void render_pair(const ms_voice *v, const uint8_t *in, float *out, uint32_t frames)
+{
+	uint64_t phase = v->phase;
+	float fc = 1.0f, fs = 0.0f;
+	for (uint32_t f = 0; f < frames; f++, phase += v->step) {
+		ms_place p;
+		if (!place_at(v, phase, &p)) return;
+		const uint32_t blk = f / MS_ENV_BLOCK;
+		const float fall = v[0].gain[blk] * (0.04f + 0.46f * (1.0f + fc));
+		const float rise = v[1].gain[blk] * (0.04f + 0.46f * (1.0f - fc));
+		const float nc = fc * MS_FADE_COS - fs * MS_FADE_SIN;
+		fs = fs * MS_FADE_COS + fc * MS_FADE_SIN;
+		fc = nc;
+		float *dst = out + (size_t)f * MS_CHANNELS;
+		const float left = resample(v, in, &p, 0);
+		add_frame(dst, v[0].dry[0], left * fall);
+		if (v->channels == 2) {
+			const float right = resample(v, in, &p, 1);
+			add_frame(dst, v[0].dry[1], right * fall);
+			add_frame(dst, v[1].dry[0], left * rise);
+			add_frame(dst, v[1].dry[1], right * rise);
+		} else {
+			add_frame(dst, v[1].dry[0], left * rise);
+		}
+	}
+}
+
 /* ---- equalised voices ---- */
 
 #define HALF MS_EQ_LOOKAHEAD
@@ -105,7 +134,10 @@ void ms_render_period(const ms_voice *voices, uint32_t count, const uint8_t *sta
 	for (uint32_t i = 0; i < count; i++) {
 		const ms_voice *v = &voices[i];
 		const uint8_t *in = staging + v->in_offset;
-		if (v->eq_offset && frames == HALF) {   /* the block size is fixed: only whole periods are equalised */
+		if (frames <= MS_PERIOD_FRAMES && ms_fade_pair(v, count - i)) {
+			render_pair(v, in, out, frames);
+			i++;
+		} else if (v->eq_offset && frames == HALF) {   /* the block size is fixed: only whole periods are equalised */
 			render_eq(v, in, (const float *)(const void *)(staging + v->eq_offset), out);
 		} else {
 			render_plain(v, in, out, frames, v->fade);

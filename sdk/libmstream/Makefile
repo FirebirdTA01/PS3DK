@@ -34,7 +34,7 @@ SPU_ELF     := $(SPU_DIR)/ms_worker.elf
 # Built against the in-tree SPU libraries (sdk/Makefile orders libsputhread and
 # libspurs_task first), so a clean prefix needs nothing installed beforehand.
 # The SPU headers come before ../include, whose sys/spu_thread.h is the PPU one.
-SPU_CFLAGS  := -Os -Wall -Wextra -Werror -std=c11 -ffunction-sections -fdata-sections \
+SPU_CFLAGS  := -Os -Wall -Wextra -Werror -std=c11 -ffp-contract=off -ffunction-sections -fdata-sections \
                -I. -I../libsputhread/include -I../libspurs_task/include -I../include-spu -I../include \
                -I$(PS3DK)/spu/include
 SPU_LDFLAGS := -Wl,--gc-sections -L../libsputhread/build -lsputhread -lm

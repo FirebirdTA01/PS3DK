@@ -7,6 +7,21 @@
 #include <stddef.h>
 #include "ms_voice.h"
 
+/* A volume change can give the same staged stream two consecutive voices.
+ * Offsets are meaningful only in this batch. A saved copy of an older sound
+ * has its own offset. Only the direct output path reads half a block. */
+static inline int ms_fade_pair(const ms_voice *v, uint32_t remaining)
+{
+	if (v->fade != MS_FADE_OUT || remaining < 2) return 0;
+	const ms_voice *next = v + 1;
+	return next->fade == MS_FADE_IN &&
+	       v->target == MS_TARGET_OUTPUT && next->target == MS_TARGET_OUTPUT &&
+	       !v->eq_offset && !next->eq_offset &&
+	       (v->channels == 1 || v->channels == 2) && v->channels == next->channels &&
+	       v->input_type == next->input_type && v->in_offset == next->in_offset &&
+	       v->in_frames == next->in_frames && v->phase == next->phase && v->step == next->step;
+}
+
 /* One sample of channel `ch` of frame `f` (explicit byte order: right on the
  * big-endian PPU/SPU and on a little-endian host). */
 static float sample_at(const uint8_t *p, int type, int channels, uint32_t f, int ch)

@@ -151,6 +151,29 @@ static void fade(float *x, int kind)
 	}
 }
 
+/* Direct output uses only HALF samples in each scratch channel. Save the
+ * rising voice's copy in the unused half before fading the falling voice.
+ * Both additions finish before a bus or equaliser can use the full block. */
+static void voice_pair(const ms_voice *v, uint64_t staging_ea)
+{
+	const int stereo = v->channels == 2;
+	for (int ch = 0; ch < v->channels; ch++) {
+		float *x = ch ? b : a;
+		memset(x, 0, HALF * sizeof(float));
+		read_channel(v, staging_ea, ch, 1.0f, x, HALF);
+		memcpy(x + HALF, x, HALF * sizeof(float));
+	}
+	for (int i = 0; i < 2; i++) {
+		float *left = a + i * HALF, *right = b + i * HALF;
+		fade(left, v[i].fade);
+		add(left, v[i].dry[0], HALF);
+		if (stereo) {
+			fade(right, v[i].fade);
+			add(right, v[i].dry[1], HALF);
+		}
+	}
+}
+
 static void voice(const ms_voice *v, uint64_t staging_ea)
 {
 	const int whole = v->target != MS_TARGET_OUTPUT || v->eq_offset;   /* a block, or only this period */
@@ -345,7 +368,17 @@ uint32_t ms_fx_render(const ms_fx_job *j, const ms_voice *voices, uint32_t count
 	for (int t = 0; targets; t++, targets >>= 1) {
 		if (!(targets & 1u)) continue;
 		enter(t);
-		for (uint32_t i = 0; i < count; i++) if (voices[i].target == t) voice(&voices[i], staging_ea);
+		for (uint32_t i = 0; i < count; i++) {
+			const ms_voice *v = &voices[i];
+			if (v->target != t) continue;
+			/* read_channel includes the envelope, but not its look-ahead. */
+			if (ms_fade_pair(v, count - i) && !memcmp(v->gain, v[1].gain, MS_ENV_BLOCKS * sizeof(float))) {
+				voice_pair(v, staging_ea);
+				i++;
+			} else {
+				voice(v, staging_ea);
+			}
+		}
 	}
 	uint32_t alive = 0;
 	for (uint32_t i = 0; i < job->stream_chains + job->bus_chains; i++) {
