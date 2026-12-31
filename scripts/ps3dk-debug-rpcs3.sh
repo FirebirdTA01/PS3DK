@@ -37,6 +37,12 @@ done
 
 [ -f "$self" ] || fail "no SELF at '$self' (build the target first)"
 [ -f "$gdbinit" ] || fail "no GDB command file at '$gdbinit'"
+# RPCS3 can listen before the PPU starts. Only sessions that release the
+# CMake helper's pre-main wait can expect a marker lookup from the guest.
+wait_for_guest=0
+if grep -Eq '^[[:space:]]*set[[:space:]]+var[[:space:]]+__ps3dk_debug_go[[:space:]]*=' -- "$gdbinit"; then
+    wait_for_guest=1
+fi
 echo "$server" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$' \
     || fail "--gdb-server must be IPv4 address:port, got '$server'"
 [ -n "$rpcs3" ] || rpcs3=$(command -v rpcs3 || true)
@@ -84,15 +90,22 @@ log=$cfgdir/RPCS3.log
 "$rpcs3" --no-gui --config "$runcfg" "$self" &
 pid=$!
 
-ready=0 waited=0
+ready=0 waited=0 listening=0
 while [ "$waited" -lt $((timeout * 4)) ]; do
-    kill -0 "$pid" 2>/dev/null || fail "RPCS3 exited before its GDB server started; see $log"
+    kill -0 "$pid" 2>/dev/null || fail "RPCS3 exited before the debug session was ready; see $log"
     if [ -f "$log" ] && grep -qF -- "$runcfg" "$log" \
         && grep -qF "GDB: Started listening on '$server'" "$log"; then
-        ready=1; break
+        listening=1
+        # RPCS3 may use UTF-8 curly quotes even in the C locale.
+        if [ "$wait_for_guest" -eq 0 ] || LC_ALL=C grep -Eq 'sys_fs_stat\(path=[^[:alnum:]_./-]{0,3}/app_home/ps3dk-debug-wait[^[:alnum:]_./-]{0,3},' "$log"; then
+            ready=1; break
+        fi
     fi
     sleep 0.25; waited=$((waited + 1))
 done
+if [ "$ready" -eq 0 ] && [ "$listening" -eq 1 ]; then
+    fail "RPCS3 started listening but did not log the guest lookup of /app_home/ps3dk-debug-wait. Check sys_fs logging in $log"
+fi
 [ "$ready" -eq 1 ] || fail "RPCS3's GDB server did not report listening on $server within ${timeout}s; see $log"
 
 if [ "$nogdb" -eq 1 ]; then

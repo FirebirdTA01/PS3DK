@@ -128,7 +128,7 @@ checked=0
 present=0
 while read -r category path target; do
     case "$category" in
-        host_bin|host_file|ppu_stub|sdk_core|spu_lib|alias) ;;
+        host_bin|host_file|ppu_bin|ppu_stub|sdk_core|spu_lib|alias) ;;
         *) continue ;;
     esac
     checked=$((checked+1))

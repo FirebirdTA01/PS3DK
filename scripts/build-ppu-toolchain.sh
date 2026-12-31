@@ -41,6 +41,45 @@ NEWLIB_TAG="newlib-4.4.0"
 NEWLIB_VER="4.4.0"
 GDB_TAG="gdb-14.2-release"
 GDB_VER="14.2"
+# GDB's expression evaluator needs GMP and MPFR.  The native build takes the
+# system ones; the mingw-w64 cross-build has no packaged mingw-w64 GMP/MPFR on
+# the CI image, so build_gdb() builds them static for the host triple from
+# these pinned tarballs (the same versions GCC 16.1.0's
+# contrib/download_prerequisites uses).  sha256 verified per download, one
+# mirror list per file (a wrong-file mirror is not a successful download).
+GMP_VER="6.3.0"
+GMP_SHA256="a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898"
+MPFR_VER="4.2.2"
+MPFR_SHA256="9ad62c7dc910303cd384ff8f1f4767a655124980bb6d8650fe62c815a231bb7b"
+# Mirror order mirrors scripts/build-host-tools-windows.sh's lists: the
+# 2026-12-17 release build stopped when gmplib.org and ftp.gnu.org did not
+# answer at the same time, so several independent mirrors are pinned.
+GMP_URLS=(
+    "https://gmplib.org/download/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://ftp.gnu.org/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://mirror.csclub.uwaterloo.ca/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://mirrors.ocf.berkeley.edu/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://ftp.fau.de/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+)
+MPFR_URLS=(
+    "https://gcc.gnu.org/pub/gcc/infrastructure/mpfr-${MPFR_VER}.tar.bz2"
+    "https://ftp.gnu.org/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
+    "https://mirror.csclub.uwaterloo.ca/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
+    "https://mirrors.ocf.berkeley.edu/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
+    "https://ftp.fau.de/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
+)
+# GNU libiconv: GDB's character-set conversion.  Without it GDB builds with its
+# stand-in for iconv and cannot convert a symbol name from the host encoding
+# (CP1252 on Windows) to UTF-32, so every name lookup (break main, info
+# address) fails.  LGPL v2.1+.  Pinned like GMP and MPFR; see build_host_prereq.
+LIBICONV_VER="1.19.1"
+LIBICONV_SHA256="9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab"
+LIBICONV_URLS=(
+    "https://ftp.gnu.org/gnu/libiconv/libiconv-${LIBICONV_VER}.tar.gz"
+    "https://mirror.csclub.uwaterloo.ca/gnu/libiconv/libiconv-${LIBICONV_VER}.tar.gz"
+    "https://mirrors.ocf.berkeley.edu/gnu/libiconv/libiconv-${LIBICONV_VER}.tar.gz"
+    "https://ftp.fau.de/gnu/libiconv/libiconv-${LIBICONV_VER}.tar.gz"
+)
 
 TARGET="powerpc64-ps3-elf"
 PREFIX="$PS3DEV/ppu"
@@ -293,6 +332,88 @@ apply_patches() {
             || die "Patch $p failed (consider --clean to wipe build root and re-extract)"
     done
 
+    touch "$stamp"
+}
+
+# Fetch a pinned tarball, verifying its sha256 per mirror (the same
+# per-URL-verification rule scripts/build-host-tools-windows.sh uses: a
+# mirror that answers 200 with the wrong bytes is not a successful
+# download).  One mirror list per file, tried in order; an existing file is
+# verified too, so a poisoned cache entry is discarded rather than trusted.
+fetch_pinned() {
+    local tarball="$1" expected="$2" dest="$PS3_BUILD_ROOT/pinned"
+    shift 2
+    local -a urls=("$@")
+    mkdir -p "$dest"
+    local file="$dest/$tarball"
+    if [[ -f "$file" ]]; then
+        if [[ "$(sha256sum "$file" | awk '{print $1}')" == "$expected" ]]; then
+            return 0
+        fi
+        say "Cached $tarball does not match its pin; discarding it"
+        rm -f "$file"
+    fi
+    local url
+    for url in "${urls[@]}"; do
+        say "Fetching $url"
+        if wget --quiet --timeout=30 --dns-timeout=15 --connect-timeout=15 \
+                --read-timeout=30 --tries=3 --waitretry=5 -O "$file" "$url"; then
+            if [[ "$(sha256sum "$file" | awk '{print $1}')" == "$expected" ]]; then
+                return 0
+            fi
+            say "  $url returned content that does not match the pin"
+            rm -f "$file"
+        fi
+    done
+    die "No mirror returned $tarball matching its pin"
+}
+
+# Build a pinned tarball static for the host triple and install it under
+# $PS3_BUILD_ROOT/pinned/$name (prefix layout: include/ + lib/).  Used for
+# the mingw-w64 cross-build of GDB, whose host has no packaged GMP/MPFR.
+# GMP 6.3.0's "long long reliability test 1" includes a K&R-style function
+# definition `void g(){}` then calls `g(...)` with multiple arguments; GCC 15
+# (default C2x) treats `()` as "no args" and rejects the call, so the C99
+# dialect is pinned (the same fix scripts/build-host-tools-windows.sh uses).
+# The -ffile-prefix-map flags match CROSS_LDFLAGS_ARGS so no build-tree path
+# reaches the shipped binaries.  MPFR is told where GMP is, or its configure
+# finds no gmp.h for the Windows host.
+build_host_prereq() {
+    local name="$1" tarball="$2" expected="$3" version="$4"
+    shift 4
+    local -a urls=("$@")
+    local stamp="$PS3_BUILD_ROOT/pinned/.$name-${version}-stamp"
+    [[ -f "$stamp" ]] && { say "$name $version already built"; return 0; }
+
+    fetch_pinned "$tarball" "$expected" "${urls[@]}"
+    local src="$PS3_BUILD_ROOT/pinned/src-$name-$version"
+    rm -rf "$src"
+    mkdir -p "$src"
+    tar -x -C "$src" -f "$PS3_BUILD_ROOT/pinned/$tarball" --strip-components=1 \
+        || die "Failed to extract $tarball"
+
+    local obj="$PS3_BUILD_ROOT/pinned/build-$name-$version"
+    rm -rf "$obj"
+    mkdir -p "$obj"
+    local build_triple
+    build_triple="$(uname -m)-pc-linux-gnu"
+    say "Building $name $version static for $HOST_TRIPLE"
+    local gmp_arg=()
+    [[ "$name" == "mpfr" ]] && gmp_arg=(--with-gmp="$PS3_BUILD_ROOT/pinned/gmp")
+    (cd "$obj" && \
+        "$src/configure" \
+            --prefix="$PS3_BUILD_ROOT/pinned/$name" \
+            --build="$build_triple" \
+            --host="$HOST_TRIPLE" \
+            --disable-shared \
+            --enable-static \
+            --disable-assembly \
+            "${gmp_arg[@]}" \
+            CC="$HOST_TRIPLE-gcc -std=gnu99" \
+            CC_FOR_BUILD="gcc -std=gnu99" \
+            "CFLAGS=-g -O2 -ffile-prefix-map=$PS3_BUILD_ROOT=/ps3dk-build -ffile-prefix-map=$PS3_TOOLCHAIN_ROOT=." && \
+        make -j"$JOBS" && \
+        make install)
     touch "$stamp"
 }
 
@@ -614,13 +735,17 @@ copy_target_libs_from_native() {
 # -----------------------------------------------------------------------------
 build_gdb() {
     if [[ -n "$HOST_TRIPLE" ]]; then
-        # GDB 14 requires GMP and MPFR for its expression evaluator.  Ubuntu
-        # doesn't ship mingw-w64 builds of those, so we'd have to add a
-        # separate prerequisites build for the cross GDB.  Defer until
-        # there's demand: Windows users can debug via WSL-hosted gdb or
-        # RPCS3's built-in debugger.
-        say "Skipping GDB cross-build (host=$HOST_TRIPLE) — mingw-w64 GMP/MPFR not yet packaged; deferred."
-        return 0
+        # GDB 14 requires GMP and MPFR for its expression evaluator.  The
+        # mingw-w64 cross-build has no packaged mingw-w64 GMP/MPFR on the CI
+        # image, so build them static for the host triple from the pinned
+        # tarballs above.  Both are built once and cached under
+        # $PS3_BUILD_ROOT/pinned; the stamps make re-runs cheap.
+        build_host_prereq gmp "gmp-${GMP_VER}.tar.xz" "$GMP_SHA256" "$GMP_VER" "${GMP_URLS[@]}"
+        build_host_prereq mpfr "mpfr-${MPFR_VER}.tar.bz2" "$MPFR_SHA256" "$MPFR_VER" "${MPFR_URLS[@]}"
+        # GDB's character-set conversion.  Without a real iconv, GDB builds with
+        # its stand-in and cannot convert a symbol name from the host encoding
+        # (CP1252 on Windows) to UTF-32, so every name lookup fails.
+        build_host_prereq libiconv "libiconv-${LIBICONV_VER}.tar.gz" "$LIBICONV_SHA256" "$LIBICONV_VER" "${LIBICONV_URLS[@]}"
     fi
 
     local src="$BUILD/gdb-$GDB_VER-src"
@@ -638,25 +763,64 @@ build_gdb() {
     say "Configuring GDB -> $PREFIX (target=$TARGET${HOST_TRIPLE:+, host=$HOST_TRIPLE})"
 
     local cross_args=()
-    local python_arg="--with-python=yes"
+    local prereq_args=()
+    # GDB's Python integration links the build host's libpython, so the
+    # shipped gdb carries that host's soname exactly (ubuntu-26.04 ->
+    # libpython3.14) and will not start on a distro without it.
+    # Nothing we ship needs GDB's Python: the debug flow is pure GDB command
+    # files (scripts/ps3dk-debug-rpcs3.sh, samples/debug/hello-debug-rpcs3).
+    # Build without it on every host; re-add a bundled libpython only if a
+    # shipped feature ever needs it.
+    local python_arg="--without-python"
     local readline_arg="--with-system-readline"
+    # GDB-only flags.  CROSS_LDFLAGS_ARGS is shared with the binutils and GCC
+    # host builds, so a flag that only GDB needs must not go there: it would
+    # change the shipped compiler programs too.  This copy adds the Windows
+    # thread-model define to GDB's own CFLAGS/CXXFLAGS and nothing else.
+    local -a gdb_ldflags_args=("${CROSS_LDFLAGS_ARGS[@]}")
+    local _win32_winnt_flag=""
+    if [[ -n "$HOST_TRIPLE" && ( "$HOST_TRIPLE" == *mingw* || "$HOST_TRIPLE" == *w64* ) ]]; then
+        # The win32 thread model of the mingw-w64 C++ runtime exposes
+        # std::mutex / std::condition_variable (and the __gthread_cond_t they
+        # need) only when _WIN32_WINNT >= 0x0600; GDB's
+        # gdbsupport/common-defs.h and gdbsupport/common.m4 raise a value
+        # below 0x0501 to 0x0501 but keep one that is already >= 0x0501, so a
+        # command-line -D_WIN32_WINNT=0x0601 survives both and GDB's configure
+        # std::thread check passes.  Without it the build stops in
+        # gdbsupport/thread-pool on the Windows host triple.  The Linux host
+        # triple does not define __MINGW32__ and needs nothing.
+        _win32_winnt_flag="-D_WIN32_WINNT=0x0601"
+        local i
+        for i in "${!gdb_ldflags_args[@]}"; do
+            case "${gdb_ldflags_args[$i]}" in
+                CFLAGS=*)   gdb_ldflags_args[i]="${gdb_ldflags_args[$i]} $_win32_winnt_flag" ;;
+                CXXFLAGS=*) gdb_ldflags_args[i]="${gdb_ldflags_args[$i]} $_win32_winnt_flag" ;;
+            esac
+        done
+    fi
     if [[ -n "$HOST_TRIPLE" ]]; then
         cross_args+=(--host="$HOST_TRIPLE" --build="$BUILD_TRIPLE")
-        # Cross-built GDB skips Python integration: configure runs python-config
-        # against the build host, which produces Linux libpython refs the
-        # Windows .exe can't link against.  Re-add via a Windows libpython
-        # bundled in a follow-up.
-        python_arg="--without-python"
         # mingw-w64 ships its own readline; let GDB use it via curses.
         readline_arg=""
+        # The pinned static GMP/MPFR built above for the host triple.
+        prereq_args=(
+            "--with-gmp-include=$PS3_BUILD_ROOT/pinned/gmp/include"
+            "--with-gmp-lib=$PS3_BUILD_ROOT/pinned/gmp/lib"
+            "--with-mpfr-include=$PS3_BUILD_ROOT/pinned/mpfr/include"
+            "--with-mpfr-lib=$PS3_BUILD_ROOT/pinned/mpfr/lib"
+            # The pinned static libiconv, so GDB converts names from the host
+            # encoding instead of using its stand-in for iconv.
+            "--with-libiconv-prefix=$PS3_BUILD_ROOT/pinned/libiconv"
+        )
     fi
 
     (cd "$obj" && \
-        env "${CROSS_LDFLAGS_ARGS[@]}" \
+        env "${gdb_ldflags_args[@]}" \
         "$src/configure" \
         --prefix="$CONF_PREFIX" \
         --target="$TARGET" \
         "${cross_args[@]}" \
+        "${prereq_args[@]}" \
         --disable-nls \
         --disable-werror \
         --disable-dependency-tracking \

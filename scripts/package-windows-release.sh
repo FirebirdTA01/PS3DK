@@ -72,6 +72,85 @@ done
     || die "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gcc.exe not found — run build-ppu-toolchain.sh --host=$HOST_TRIPLE"
 [[ -x "$WIN_PREFIX/spu/bin/spu-elf-gcc.exe" ]] \
     || die "$WIN_PREFIX/spu/bin/spu-elf-gcc.exe not found — run build-spu-toolchain.sh --host=$HOST_TRIPLE"
+# The shipped PPU GDB: the Windows SDK carries a working
+# powerpc64-ps3-elf-gdb.exe, built against the pinned static GMP/MPFR.
+[[ -x "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe" ]] \
+    || die "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe not found — build_gdb() must build the cross GDB (pinned GMP/MPFR)"
+# The static link is the point of building GMP/MPFR from source: the .exe must
+# carry no DLL runtime dependency beyond what every Windows install ships.
+# "The .exe exists" cannot prove that; read its import table instead.  Any DLL
+# name that is not a Windows system DLL (kernel32, msvcrt, user32, ...) means a
+# support library leaked into the dependency list (libgmp-10.dll, libmpfr-6.dll,
+# libstdc++-6.dll, libgcc_s_seh-1.dll, libwinpthread-1.dll must not appear).
+#
+# check_gdb_imports <dll-name>... : every name must be a Windows system DLL.
+# mingw-w64 import libraries write the classic names in upper case (KERNEL32.dll),
+# so each name is lower-cased before the comparison; the UCRT names
+# (api-ms-win-crt-*.dll, ucrtbase.dll) are system DLLs too.  An empty list, or
+# one without kernel32.dll, is a failure: an objdump that errored would print
+# nothing and must not pass as "all good".
+check_gdb_imports() {
+    local -a names=("$@")
+    if [[ ${#names[@]} -eq 0 ]]; then
+        return 1
+    fi
+    local has_kernel32=0
+    local dll
+    for dll in "${names[@]}"; do
+        dll="${dll,,}"
+        case "$dll" in
+            kernel32.dll) has_kernel32=1 ;;
+            msvcrt.dll|user32.dll|advapi32.dll|shell32.dll|ws2_32.dll| \
+            bcrypt.dll|ncrypt.dll|gdi32.dll|ole32.dll|version.dll|winmm.dll| \
+            iphlpapi.dll|psapi.dll|setupapi.dll|dbghelp.dll|uxtheme.dll| \
+            dwmapi.dll|shlwapi.dll|oleaut32.dll|wininet.dll|crypt32.dll|secur32.dll| \
+            ucrtbase.dll|api-ms-win-crt-*.dll)
+                ;;
+            *) return 1 ;;
+        esac
+    done
+    [[ $has_kernel32 -eq 1 ]]
+}
+
+# check_gdb_has_iconv <exe> : the shipped GDB .exe must carry a real iconv, not
+# GDB's stand-in for it.  Without iconv, GDB cannot convert a symbol name from
+# the host encoding (CP1252 on Windows) to UTF-32, so every name lookup
+# (break main, info address) fails with "could not convert ... to UTF-32" and
+# "set host-charset UTF-8" is refused.  The mingw-w64 cross-build has no
+# packaged iconv, so build_gdb() builds GNU libiconv static for the host triple
+# and points GDB at it with --with-libiconv-prefix; this check is the gate that
+# that actually happened.  A GDB built with the stand-in has no libiconv symbol,
+# so the check looks for the libiconv symbol table entries (libiconv_open /
+# _libiconv_version) in the .exe; an objdump that errored prints nothing and
+# must not pass.
+check_gdb_has_iconv() {
+    local exe="$1"
+    [[ -s "$exe" ]] || return 1
+    local symtool="${HOST_TRIPLE:-}-nm"
+    command -v "$symtool" >/dev/null 2>&1 || symtool="nm"
+    command -v "$symtool" >/dev/null 2>&1 || return 1
+    local syms
+    syms="$("$symtool" "$exe" 2>/dev/null | awk '{print $3}' | grep -ixE 'libiconv_open|_libiconv_version' | sort -u)"
+    [[ -n "$syms" ]]
+}
+
+if ! command -v "${HOST_TRIPLE}-objdump" >/dev/null 2>&1 && \
+   ! command -v objdump >/dev/null 2>&1; then
+    die "no objdump for $HOST_TRIPLE on PATH; the release job must have the cross binutils installed to verify the GDB .exe import table"
+fi
+pe_objdump="${HOST_TRIPLE}-objdump"
+command -v "$pe_objdump" >/dev/null 2>&1 || pe_objdump="objdump"
+mapfile -t gdb_imports < <("$pe_objdump" -p "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe" 2>/dev/null \
+    | awk '/DLL Name:/{print $3}' | sort -u)
+if ! check_gdb_imports "${gdb_imports[@]}"; then
+    die "powerpc64-ps3-elf-gdb.exe imports a non-system DLL, or its import list is empty / lacks kernel32.dll — the static GMP/MPFR link is not static (check build_gdb()'s -static flags and the pinned prereqs); imports: ${gdb_imports[*]}"
+fi
+say "powerpc64-ps3-elf-gdb.exe imports only system DLLs: ${gdb_imports[*]}"
+
+if ! check_gdb_has_iconv "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe"; then
+    die "powerpc64-ps3-elf-gdb.exe carries no iconv (no libiconv_open / _libiconv_version symbol): GDB fell back to its stand-in for iconv and cannot convert a symbol name from the host encoding, so every name lookup fails.  Check that build_gdb() builds GNU libiconv static for the host triple and passes --with-libiconv-prefix, and that the GDB build tree's config.cache is not stale (a cache from before libiconv existed keeps am_cv_func_iconv=no)"
+fi
+say "powerpc64-ps3-elf-gdb.exe carries a real iconv (libiconv symbols present)"
 
 # Version: from version.sh (matches the rest of the release pipeline).
 VERSION="$("$script_dir/version.sh" --format=plain)"
@@ -462,6 +541,11 @@ validate_windows_release_payload() {
                 required_paths+=("$_path")
                 ;;
             host_file|ppu_stub|sdk_core)
+                required_paths+=("$_path")
+                ;;
+            ppu_bin)
+                # A Windows PPU tool executable that ships in the final package
+                # only (not the host-tools archive): required in the staged tree.
                 required_paths+=("$_path")
                 ;;
             alias)
