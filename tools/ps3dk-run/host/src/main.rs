@@ -11,6 +11,7 @@
 //!   --callback-host <ipv4>   address the child and loader call back to (default: this host's end of the upload
 //!                             connection; the console's view of us is wrong when a NAT router sits between)
 //!   --timeout <s>             child watchdog timeout (0 = none; default 0)
+//!   --exit-journal           record the child's return steps in ps3dk-run-spawn.log
 //!   --repeat <n>              run the same upload n times, each after the loader's READY
 //!   --outcome-json <path>     write the outcome records (JSON array)
 //!   --disconnect-after-ms <n> close the child's connection n ms after HELLO (host-disconnect test)
@@ -180,7 +181,7 @@ type SharedFs = std::sync::Arc<std::sync::Mutex<Option<FsCtx>>>;
 
 fn usage() -> ! {
     eprintln!("usage: ps3dk-run [--key path] <console-ip> <self> [--file local=remote]... [--app-home dir [--stage]] [--callback-port p] [--callback-host ipv4]");
-    eprintln!("                 [--timeout s] [--repeat n] [--outcome-json path] [--disconnect-after-ms n] [-- args...]");
+    eprintln!("                 [--timeout s] [--repeat n] [--exit-journal] [--outcome-json path] [--disconnect-after-ms n] [-- args...]");
     eprintln!("       ps3dk-run keygen <out-dir> | unpair");
     eprintln!("       ps3dk-run [--key path] ls <console> [dir] | get <console> <remote> <local> |");
     eprintln!("                 put <console> <local> <remote> [--replace] | rm <console> <remote> | files-off <console>");
@@ -204,6 +205,7 @@ fn open_err_status(e: &OpenErr) -> i32 {
 fn parse_run(argv: Vec<String>) -> Opts {
     let mut it = argv.into_iter();
     let mut pos = Vec::new();
+    let mut journal = false;
     let mut o = Opts {
         console: String::new(),
         self_path: String::new(),
@@ -229,6 +231,7 @@ fn parse_run(argv: Vec<String>) -> Opts {
             "--callback-port" => o.cb_port = val().parse().unwrap_or_else(|_| usage()),
             "--callback-host" => o.cb_host = Some(val().parse().unwrap_or_else(|_| usage())),
             "--timeout" => o.timeout = val().parse().unwrap_or_else(|_| usage()),
+            "--exit-journal" => journal = true,
             "--repeat" => o.repeat = val().parse().unwrap_or_else(|_| usage()),
             "--outcome-json" => o.outcome_json = Some(val()),
             "--disconnect-after-ms" => o.disconnect_after_ms = Some(val().parse().unwrap_or_else(|_| usage())),
@@ -247,6 +250,18 @@ fn parse_run(argv: Vec<String>) -> Opts {
     }
     o.console = pos[0].clone();
     o.self_path = pos[1].clone();
+    // The installed loader appends its run marker after these arguments.
+    // Reserve space for that marker and its terminator on older loaders.
+    // Escape either private word when it is the application's last argument.
+    const ENABLE: &str = "--ps3dk-exit-journal";
+    const LITERAL: &str = "--ps3dk-literal";
+    if journal || matches!(o.args.last().map(String::as_str), Some(ENABLE | LITERAL)) {
+        if o.args.len() > 62 {
+            eprintln!("the extra runner argument leaves room for 62 application arguments");
+            usage();
+        }
+        o.args.push(if journal { ENABLE } else { LITERAL }.into());
+    }
     o
 }
 
@@ -352,6 +367,12 @@ struct Outcome {
     ready: bool,
     status: i32,
     conns: Vec<ConnLog>,
+}
+
+const NO_EXIT: &str = "child connection closed without EXIT";
+
+fn missing_exit_warning(kind: &str, detail: &str, ready: bool) -> bool {
+    kind == "DISCONNECTED" && !ready && detail.starts_with(NO_EXIT)
 }
 
 fn json_str(s: &str) -> String {
@@ -657,7 +678,7 @@ fn run_once(o: &Opts, key: &[u8; 32], files: &[(String, Vec<u8>)], staged: &[Sta
                 }
                 if child.as_ref().map(|(c, _)| *c) == Some(conn) && terminal_at.is_none() {
                     out.kind = "DISCONNECTED".into();
-                    out.detail = "child connection closed without EXIT".into();
+                    out.detail = NO_EXIT.into();
                     terminal_at = Some(Instant::now());
                 }
                 streams.retain(|(c, _)| *c != conn);
@@ -729,6 +750,9 @@ fn cmd_run(o: Opts, key: [u8; 32]) -> ! {
             out.dropped,
             out.ready
         );
+        if missing_exit_warning(&out.kind, &out.detail, out.ready) {
+            eprintln!("The program ended or crashed without telling the runner. The loader did not return. Check the PS3.");
+        }
         records.push(format!(
             "{{\"index\":{},\"run_id\":{},\"outcome\":{},\"detail\":{},\"self_sha256\":\"{}\",\"dropped_bytes\":{},\"loader_ready\":{},\"protocol\":2,\"connections\":{}}}",
             i, out.run, json_str(&out.kind), json_str(&out.detail), self_hash, out.dropped, out.ready, conns_json(&out.conns)
@@ -929,6 +953,27 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exit_journal_is_opt_in_and_follows_application_arguments() {
+        let parse = |s: &str| parse_run(s.split_whitespace().map(String::from).collect()).args;
+        assert_eq!(parse("host child -- a --exit-journal"), ["a", "--exit-journal"]);
+        assert_eq!(parse("host child --exit-journal -- a b"), ["a", "b", "--ps3dk-exit-journal"]);
+        assert_eq!(parse("host child --exit-journal"), ["--ps3dk-exit-journal"]);
+        for word in ["--ps3dk-exit-journal", "--ps3dk-literal"] {
+            assert_eq!(parse(&format!("host child -- {word}")), [word, "--ps3dk-literal"]);
+            assert_eq!(parse(&format!("host child --exit-journal -- {word}")), [word, "--ps3dk-exit-journal"]);
+        }
+    }
+
+    #[test]
+    fn missing_exit_warning_requires_a_missing_loader_too() {
+        let detail = "child connection closed without EXIT; no READY from the loader";
+        assert!(missing_exit_warning("DISCONNECTED", detail, false));
+        assert!(!missing_exit_warning("DISCONNECTED", "child connection closed without EXIT", true));
+        assert!(!missing_exit_warning("DISCONNECTED", "upload failed", false));
+        assert!(!missing_exit_warning("EXITED", "3; no READY from the loader", false));
+    }
 
     #[test]
     fn stage_list_walks_sorts_and_hashes() {

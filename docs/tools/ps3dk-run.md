@@ -140,9 +140,12 @@ ps3dk-run <console-ip> app.self [options] [-- args...]
    sends HELLO.
 4. Output to fd 1 and fd 2 is forwarded to the host and still reaches the
    console TTY.
-5. When the process exits, after `atexit` handlers, static destructors and
-   stdio cleanup, the hook sends EXIT with the status and relaunches the
-   loader.
+5. On return from `main`, the hook sends EXIT after `atexit` handlers,
+   static destructors and stdio cleanup. A direct `sys_process_exit` or
+   `sysProcessExit` call from any application thread skips that cleanup.
+   In both cases the hook reports the supplied status and relaunches
+   the loader unless the system asked the game to quit. A program that
+   starts another process with `exitspawn` keeps its own destination.
 6. The relaunched loader sends READY, and the host returns.
 
 **Exit status of `ps3dk-run`:**
@@ -337,7 +340,9 @@ return.
 ```cmake
 set(PRN ${PS3DK_REPO}/tools/ps3dk-run)
 target_sources(app PRIVATE ${PRN}/hook/ps3dk_run_hook.c ${PRN}/common/prn_net.c
+                           ${PRN}/hook/ps3dk_run_exit.c
                            ${PRN}/common/prn_sha256.c ${PRN}/common/prn_hmac.c)
+target_link_options(app PRIVATE "-Wl,--wrap=sysProcessExit,--wrap=sys_process_exit")
 target_include_directories(app PRIVATE ${PRN}/hook)
 target_link_libraries(app PRIVATE net sysmodule_stub)
 ```
@@ -374,7 +379,7 @@ then add it at link time from the make command line:
 
 ```bash
 tools/ps3dk-run/build-make-hook.sh <out-dir>     # prints the line below
-make PS3DK_PPU_LINK_EXTRA="-Wl,--wrap=main -L<out-dir>/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub"
+make PS3DK_PPU_LINK_EXTRA="-Wl,--wrap=main,--wrap=sysProcessExit,--wrap=sys_process_exit -L<out-dir>/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub"
 ```
 
 - `PS3DK_PPU_LINK_EXTRA` is appended to every PPU link by the SDK's
@@ -384,6 +389,9 @@ make PS3DK_PPU_LINK_EXTRA="-Wl,--wrap=main -L<out-dir>/lp64 -lps3dk_run_hook -ln
   (`hook/hook_wrap_main.c`), which starts the hook and then calls the
   program's own `main` with the marker removed. `main` is never
   name-mangled, so C and C++ programs work the same way.
+- The two exit options route direct process exits through the hook. Leave
+  them out of ordinary builds. In the test child, `--direct-exit` and
+  `--thread-exit` should both report status 3 followed by READY.
 - Use `<out-dir>/lp64` for PSL1GHT-mode builds (`ppu-gcc`, LP64) and
   `<out-dir>` for ILP32 ones (`-mno-psl1ght`).
 - The hook stays inert without the loader's marker, so the same SELF still
@@ -471,6 +479,34 @@ and adds no link input: an application without sysutil gets no callback, and
 it receives no quit request either. An application that registers its own
 callback in slot 3 replaces the hook's, and then a quit from the XMB
 relaunches the loader as before.
+
+## Following a return to the loader
+
+If the host gets EXIT but no READY, try the run with `--exit-journal` before
+the application arguments. Rebuild the application with the current run
+hook first. The installed loader can stay in place. The option leaves room
+for 62 application arguments.
+
+On a normal exit the hook appends three extra lines to
+`/dev_hdd0/tmp/ps3dk-run-spawn.log`. Each starts with the run number and
+the console clock in microseconds.
+
+```text
+run 7: 12345000 EXIT=0 join=0
+run 7: 12345100 socketclose=0
+run 7: 12345200 quit=0
+```
+
+`join` is the result of joining the sender thread. `EXIT` records the send
+result (0 for success, -1 for failure, -2 if already disconnected).
+`socketclose` records the close result. With `quit=1` the system requested
+a return to the XMB. With `quit=0` look next for the existing `exitspawn`
+line with the loader path. Only a failed launch can reach the following
+`exitspawn returned` line. The watchdog does no file I/O.
+
+Save `/dev_hdd0/tmp/ps3dk-loader-boot.log` before starting the loader
+again. A missing record alone cannot distinguish a failed write from a
+step the program never reached.
 
 ## Watchdog and rescue
 

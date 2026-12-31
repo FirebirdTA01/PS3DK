@@ -8,7 +8,8 @@
  * Without the --ps3dk-run= marker the hook is inert: no network, no threads, no redirection, exit unchanged.
  * With it: the marker is removed from argv; the child connects back to the host and sends HELLO; writes to fd 1/2
  * are framed into a bounded queue (full queue or lost connection: dropped and counted, never blocking) and still
- * reach the TTY; the process-exit hook (after atexit handlers, static destructors and stdio cleanup) sends EXIT and
+ * reach the TTY. The hook runs after C runtime cleanup on a normal return, or immediately on a wrapped
+ * sysProcessExit or sys_process_exit call. It sends EXIT and
  * exitspawns back to the loader; an optional watchdog sends TIMEOUT on its own connection and exitspawns back.
  */
 #ifndef PS3DK_RUN_HOOK_H

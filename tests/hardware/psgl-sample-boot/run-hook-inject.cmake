@@ -53,6 +53,11 @@ function(_ps3dk_inject_in_target t)
         "${hook}/common/prn_net.c"
         "${hook}/common/prn_sha256.c"
         "${hook}/common/prn_hmac.c")
+    # Older external hook providers only handle exits through newlib.
+    if(EXISTS "${hook}/hook/ps3dk_run_exit.c")
+        list(APPEND loader_sources "${hook}/hook/ps3dk_run_exit.c")
+        target_link_options(${t} PRIVATE "-Wl,--wrap=sysProcessExit,--wrap=sys_process_exit")
+    endif()
     target_sources(${t} PRIVATE ${loader_sources})
     # Loader entry and transport can run before profiler registration or
     # after teardown. Keep them outside application function observation.

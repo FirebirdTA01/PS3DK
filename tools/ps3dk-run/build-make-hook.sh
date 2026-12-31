@@ -7,7 +7,7 @@
 # (LP64: the data model of PSL1GHT-mode builds) and prints the make argument
 # that links the hook into an unmodified PSL1GHT Makefile build:
 #
-#   make PS3DK_PPU_LINK_EXTRA="-Wl,--wrap=main -L<out-dir>/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub"
+#   make PS3DK_PPU_LINK_EXTRA="-Wl,--wrap=main,--wrap=sysProcessExit,--wrap=sys_process_exit -L<out-dir>/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub"
 #
 # PS3DK_PPU_LINK_EXTRA is appended to every PPU link by the SDK's ppu_rules and
 # never reaches SPU links.  --wrap=main sends the startup code's call to the
@@ -19,7 +19,7 @@ mkdir -p "$out" && out=$(cd "$out" && pwd)   # absolute: make runs in other dire
 here=$(cd "$(dirname "$0")" && pwd)
 cc=${PPU_CC:-${PS3DEV:?set PS3DEV}/ppu/bin/powerpc64-ps3-elf-gcc}
 ar=${PPU_AR:-${PS3DEV}/ppu/bin/powerpc64-ps3-elf-ar}
-srcs=("$here/hook/ps3dk_run_hook.c" "$here/hook/hook_wrap_main.c" "$here/common/prn_hmac.c"
+srcs=("$here/hook/ps3dk_run_hook.c" "$here/hook/hook_wrap_main.c" "$here/hook/ps3dk_run_exit.c" "$here/common/prn_hmac.c"
       "$here/common/prn_net.c" "$here/common/prn_sha256.c")
 for abi in ilp32 lp64; do
     dir=$out; flags=()
@@ -36,5 +36,6 @@ for abi in ilp32 lp64; do
     echo "built $dir/libps3dk_run_hook.a ($abi)"
 done
 echo "link it with:"
-echo "  make PS3DK_PPU_LINK_EXTRA=\"-Wl,--wrap=main -L$out/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub\"   # PSL1GHT mode (LP64)"
-echo "  make PS3DK_PPU_LINK_EXTRA=\"-Wl,--wrap=main -L$out -lps3dk_run_hook -lnet -lsysmodule_stub\"        # ILP32 (-mno-psl1ght)"
+wrap="-Wl,--wrap=main,--wrap=sysProcessExit,--wrap=sys_process_exit"
+echo "  make PS3DK_PPU_LINK_EXTRA=\"$wrap -L$out/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub\"   # PSL1GHT mode (LP64)"
+echo "  make PS3DK_PPU_LINK_EXTRA=\"$wrap -L$out -lps3dk_run_hook -lnet -lsysmodule_stub\"        # ILP32 (-mno-psl1ght)"
