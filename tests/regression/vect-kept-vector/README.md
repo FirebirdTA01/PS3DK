@@ -35,3 +35,7 @@ Of the original twelve checks (the first six loops) the v0.39.0 compilers fail 9
 there.  `splat` is right on the PPU since patch
 0082.  No loop is known where `store` goes wrong on the PPU; it is there as a
 guard.
+
+`turn` and `second` were wrong on the PPU and the SPU, in both data models, until
+the two conditions for an unknown dependence were added to ppu 0103 and spu 0056
+(PS3: exactly these four of the sixteen checks failed before, none after).

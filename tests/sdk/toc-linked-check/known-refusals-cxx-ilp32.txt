@@ -1,8 +1,8 @@
 # Pinned result of one real-link row of tests/sdk/toc-linked-check-test.sh.
 # Written by known-refusals.py --regen; re-pin only after reviewing every
 # changed line.  Paths are cut to their file or archive member.
-verified 959
-refused-sites 1259
+verified 1069
+refused-sites 1188
 failed-sites 0
 refused crtbegin.o .text.__do_global_dtors_aux+0x0: TOC16_HA has no paired access
 refused crtbegin.o .text.__do_global_dtors_aux+0x14: TOC16_HA has no paired access
@@ -38,96 +38,84 @@ refused crtend.o .text.__do_global_ctors_aux+0x14: computed call through CTR at 
 refused crtend.o .text.__do_global_ctors_aux+0x8: TOC16_HA has no paired access
 refused ilp32-cxx.o .text._ZNSt8_Rb_treeINSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4pairIKS5_dESt10_Select1stIS8_ESt4lessIS5_ESaIS8_EE22_M_emplace_hint_uniqueIJRKSt21piecewise_construct_tSt5tupleIJOS5_EESJ_IJEEEEESt17_Rb_tree_iteratorIS8_ESt23_Rb_tree_const_iteratorIS8_EDpOT_+0x98: TOC16_HA has no paired access
 refused ilp32-cxx.o .text._ZNSt8_Rb_treeINSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4pairIKS5_dESt10_Select1stIS8_ESt4lessIS5_ESaIS8_EE22_M_emplace_hint_uniqueIJRKSt21piecewise_construct_tSt5tupleIJOS5_EESJ_IJEEEEESt17_Rb_tree_iteratorIS8_ESt23_Rb_tree_const_iteratorIS8_EDpOT_+0xb0: a store through r1 at +0xc4 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused ilp32-cxx.o .text.startup.main+0x104: computed call through CTR at +0x564 may enter any instruction of the section with r8 unknown
-refused ilp32-cxx.o .text.startup.main+0x128: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x12c: computed call through CTR at +0x564 may enter any instruction of the section with r10 unknown
-refused ilp32-cxx.o .text.startup.main+0x138: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x13c: computed call through CTR at +0x564 may enter any instruction of the section with r9 unknown
-refused ilp32-cxx.o .text.startup.main+0x168: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x178: computed call through CTR at +0x564 may enter any instruction of the section with r6 unknown
-refused ilp32-cxx.o .text.startup.main+0x1c4: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x10c: computed call through CTR at +0x56c may enter any instruction of the section with r8 unknown
+refused ilp32-cxx.o .text.startup.main+0x130: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x134: computed call through CTR at +0x56c may enter any instruction of the section with r10 unknown
+refused ilp32-cxx.o .text.startup.main+0x140: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x144: computed call through CTR at +0x56c may enter any instruction of the section with r9 unknown
+refused ilp32-cxx.o .text.startup.main+0x170: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x180: computed call through CTR at +0x56c may enter any instruction of the section with r6 unknown
 refused ilp32-cxx.o .text.startup.main+0x1cc: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x1d4: computed call through CTR at +0x564 may enter any instruction of the section with r24 unknown
-refused ilp32-cxx.o .text.startup.main+0x1e0: computed call through CTR at +0x564 may enter any instruction of the section with r9 unknown
-refused ilp32-cxx.o .text.startup.main+0x32c: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x338: computed call through CTR at +0x564 may enter any instruction of the section with r9 unknown
-refused ilp32-cxx.o .text.startup.main+0x414: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x420: computed call through CTR at +0x564 may enter any instruction of the section with r6 unknown
-refused ilp32-cxx.o .text.startup.main+0x444: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x1d4: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x1dc: computed call through CTR at +0x56c may enter any instruction of the section with r24 unknown
+refused ilp32-cxx.o .text.startup.main+0x1e8: computed call through CTR at +0x56c may enter any instruction of the section with r9 unknown
+refused ilp32-cxx.o .text.startup.main+0x334: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x340: computed call through CTR at +0x56c may enter any instruction of the section with r9 unknown
+refused ilp32-cxx.o .text.startup.main+0x41c: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x428: computed call through CTR at +0x56c may enter any instruction of the section with r6 unknown
 refused ilp32-cxx.o .text.startup.main+0x44c: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x450: computed call through CTR at +0x564 may enter any instruction of the section with r4 unknown
-refused ilp32-cxx.o .text.startup.main+0x458: computed call through CTR at +0x564 may enter any instruction of the section with r3 unknown
-refused ilp32-cxx.o .text.startup.main+0x514: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x520: computed call through CTR at +0x564 may enter any instruction of the section with r6 unknown
-refused ilp32-cxx.o .text.startup.main+0x578: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x57c: computed call through CTR at +0x564 may enter any instruction of the section with r9 unknown
+refused ilp32-cxx.o .text.startup.main+0x454: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x458: computed call through CTR at +0x56c may enter any instruction of the section with r4 unknown
+refused ilp32-cxx.o .text.startup.main+0x460: computed call through CTR at +0x56c may enter any instruction of the section with r3 unknown
+refused ilp32-cxx.o .text.startup.main+0x51c: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x528: computed call through CTR at +0x56c may enter any instruction of the section with r6 unknown
 refused ilp32-cxx.o .text.startup.main+0x580: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x588: computed call through CTR at +0x564 may enter any instruction of the section with r9 unknown
-refused ilp32-cxx.o .text.startup.main+0x5a8: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x5b0: computed call through CTR at +0x564 may enter any instruction of the section with r24 unknown
-refused ilp32-cxx.o .text.startup.main+0x5c8: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x5d0: computed call through CTR at +0x564 may enter any instruction of the section with r9 unknown
-refused ilp32-cxx.o .text.startup.main+0x638: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x640: computed call through CTR at +0x564 may enter any instruction of the section with r4 unknown
-refused ilp32-cxx.o .text.startup.main+0x650: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x658: computed call through CTR at +0x564 may enter any instruction of the section with r9 unknown
-refused ilp32-cxx.o .text.startup.main+0x65c: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x660: computed call through CTR at +0x564 may enter any instruction of the section with r9 unknown
+refused ilp32-cxx.o .text.startup.main+0x584: computed call through CTR at +0x56c may enter any instruction of the section with r9 unknown
+refused ilp32-cxx.o .text.startup.main+0x588: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x590: computed call through CTR at +0x56c may enter any instruction of the section with r9 unknown
+refused ilp32-cxx.o .text.startup.main+0x5b0: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x5b8: computed call through CTR at +0x56c may enter any instruction of the section with r24 unknown
+refused ilp32-cxx.o .text.startup.main+0x5d0: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x5d8: computed call through CTR at +0x56c may enter any instruction of the section with r9 unknown
+refused ilp32-cxx.o .text.startup.main+0x640: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x648: computed call through CTR at +0x56c may enter any instruction of the section with r4 unknown
+refused ilp32-cxx.o .text.startup.main+0x658: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x660: computed call through CTR at +0x56c may enter any instruction of the section with r9 unknown
+refused ilp32-cxx.o .text.startup.main+0x664: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x668: computed call through CTR at +0x56c may enter any instruction of the section with r9 unknown
 refused ilp32-cxx.o .text.startup.main+0x68: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x78: computed call through CTR at +0x564 may enter any instruction of the section with r10 unknown
+refused ilp32-cxx.o .text.startup.main+0x74: computed call through CTR at +0x56c may enter any instruction of the section with r9 unknown
 refused ilp32-cxx.o .text.startup.main+0x88: TOC16_HA has no paired access
-refused ilp32-cxx.o .text.startup.main+0x98: computed call through CTR at +0x564 may enter any instruction of the section with r9 unknown
-refused ilp32-cxx.o .text.startup.main+0xf0: TOC16_HA has no paired access
+refused ilp32-cxx.o .text.startup.main+0x98: computed call through CTR at +0x56c may enter any instruction of the section with r9 unknown
+refused ilp32-cxx.o .text.startup.main+0xf8: TOC16_HA has no paired access
 refused libc.a(a-__atexit.o) .text.__register_exitproc+0x0: TOC16_HA has no paired access
 refused libc.a(a-__atexit.o) .text.__register_exitproc+0x20: blr at +0xa8: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-__atexit.o) .text.__register_exitproc+0x3c: TOC16_HA has no paired access
 refused libc.a(a-__atexit.o) .text.__register_exitproc+0x40: blr at +0xa8: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-__atexit.o) .text.__register_exitproc+0xf8: TOC16_HA has no paired access
 refused libc.a(a-__atexit.o) .text.__register_exitproc+0xfc: blr at +0xa8: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
-refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0x158: TOC16_HA has no paired access
-refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0x164: computed call through CTR at +0xac may enter any instruction of the section with r9 unknown
-refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0x18: computed call through CTR at +0xac may enter any instruction of the section with r24 unknown
+refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0x18: computed call through CTR at +0x1b0 may enter any instruction of the section with r23 unknown
+refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0x1bc: TOC16_HA has no paired access
+refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0x1c4: computed call through CTR at +0x1b0 may enter any instruction of the section with r9 unknown
+refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0x220: TOC16_HA has no paired access
+refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0x22c: computed call through CTR at +0x1b0 may enter any instruction of the section with r9 unknown
 refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0x44: TOC16_HA has no paired access
-refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0x48: computed call through CTR at +0xac may enter any instruction of the section with r9 unknown
-refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0xb8: TOC16_HA has no paired access
-refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0xc0: computed call through CTR at +0xac may enter any instruction of the section with r9 unknown
+refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0x48: computed call through CTR at +0x1b0 may enter any instruction of the section with r9 unknown
 refused libc.a(a-__call_atexit.o) .text.__call_exitprocs+0xc: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x1074: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x1078: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libc.a(a-dtoa.o) .text._dtoa_r+0x108: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x108c: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x109c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libc.a(a-dtoa.o) .text._dtoa_r+0x10c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x10dc: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x10f4: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x1124: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x112c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x1148: TOC16_HA has no paired access
 refused libc.a(a-dtoa.o) .text._dtoa_r+0x114: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x1150: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x1158: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x115c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
 refused libc.a(a-dtoa.o) .text._dtoa_r+0x11c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r20 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x136c: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x1374: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x1390: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x1394: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x1658: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x166c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x16c4: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x16c8: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x17ac: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x17b4: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x17b8: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x17cc: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x18ac: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x18b0: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x18b4: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x18b8: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x18e0: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x18e4: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x18e8: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x18ec: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1344: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x134c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1368: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x136c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1610: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1624: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x167c: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1680: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1764: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x176c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1770: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1784: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x184c: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1850: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1854: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1858: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x1898: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x189c: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x18a0: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x18a4: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
 refused libc.a(a-dtoa.o) .text._dtoa_r+0x21c: TOC16_HA has no paired access
 refused libc.a(a-dtoa.o) .text._dtoa_r+0x224: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
 refused libc.a(a-dtoa.o) .text._dtoa_r+0x228: TOC16_HA has no paired access
@@ -150,25 +138,37 @@ refused libc.a(a-dtoa.o) .text._dtoa_r+0x458: TOC16_HA has no paired access
 refused libc.a(a-dtoa.o) .text._dtoa_r+0x468: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libc.a(a-dtoa.o) .text._dtoa_r+0x488: TOC16_HA has no paired access
 refused libc.a(a-dtoa.o) .text._dtoa_r+0x48c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x638: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x63c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x684: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x694: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x6c0: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x6c4: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x610: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x614: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x65c: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x66c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x698: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x69c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x6d4: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x6e4: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libc.a(a-dtoa.o) .text._dtoa_r+0x6fc: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x70c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x724: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0x728: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0x700: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xaa8: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xabc: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libc.a(a-dtoa.o) .text._dtoa_r+0xad0: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0xae4: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0xaf8: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0xafc: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0xb04: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0xb08: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
-refused libc.a(a-dtoa.o) .text._dtoa_r+0xc54: TOC16_HA has no paired access
-refused libc.a(a-dtoa.o) .text._dtoa_r+0xc5c: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xad4: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xadc: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xae0: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xc4c: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xc50: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xc64: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xc74: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xcb4: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xccc: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xcfc: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xd04: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xd20: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xd28: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xd30: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xd34: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
 refused libc.a(a-dtoa.o) .text._dtoa_r+0xd8: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xe38: TOC16_HA has no paired access
+refused libc.a(a-dtoa.o) .text._dtoa_r+0xe40: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-dtoa.o) .text._dtoa_r+0xe8: a store through r1 at +0x174 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-exit.o) .text.exit+0x0: TOC16_HA has no paired access
 refused libc.a(a-exit.o) .text.exit+0x18: computed call through CTR at +0x64 may enter any instruction of the section with r9 unknown
@@ -180,6 +180,7 @@ refused libc.a(a-findfp.o) .text.__sinit+0x40: blr at +0xa4: LR is not provably 
 refused libc.a(a-findfp.o) .text.__sinit+0x44: TOC16_HA has no paired access
 refused libc.a(a-findfp.o) .text.__sinit+0x4: TOC16_HA has no paired access
 refused libc.a(a-findfp.o) .text.__sinit+0x4c: blr at +0xa4: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-findfp.o) .text.global_stdio_init.part.0+0x10: descriptor section: map size 0x30 of .opd in libc.a(a-findfp.o) differs from the object's 0x58
 refused libc.a(a-freer.o) .text._free_r+0x28: TOC16_HA has no paired access
 refused libc.a(a-freer.o) .text._free_r+0x298: TOC16_HA has no paired access
 refused libc.a(a-freer.o) .text._free_r+0x2a8: a store through r1 at +0x16c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
@@ -196,61 +197,60 @@ refused libc.a(a-freer.o) .text._malloc_trim_r+0xcc: TOC16_HA has no paired acce
 refused libc.a(a-freer.o) .text._malloc_trim_r+0xe0: blr at +0xa8: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-getenv_r.o) .text._findenv_r+0x2c: TOC16_HA has no paired access
 refused libc.a(a-getenv_r.o) .text._findenv_r+0x30: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x27c: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x280: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r11 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x3b8: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x3bc: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x1d0: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x1f0: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x26c: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x270: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r11 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x3a8: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x3ac: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x3c: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x3e0: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x3e4: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x3e8: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x3f0: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x3d0: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x3d4: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x3d8: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x3e0: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x444: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x448: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x44: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r11 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x454: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x458: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x464: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x450: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x458: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x45c: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x46c: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x470: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x480: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x488: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x50c: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x51c: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x524: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x528: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x52c: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x474: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x4f8: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x508: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x510: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x514: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x518: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x56c: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x570: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x57c: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x580: TOC16_HA has no paired access
 refused libc.a(a-mallocr.o) .text._malloc_r+0x584: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x590: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x594: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x598: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x5a4: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x5a8: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x5ac: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x5e0: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x5f0: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x628: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x62c: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x598: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x5cc: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x5dc: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x610: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x614: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x64: TOC16_HA has no paired access
 refused libc.a(a-mallocr.o) .text._malloc_r+0x68: TOC16_HA has no paired access
 refused libc.a(a-mallocr.o) .text._malloc_r+0x6c: TOC16_HA has no paired access
 refused libc.a(a-mallocr.o) .text._malloc_r+0x70: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x740: TOC16_HA has no paired access
 refused libc.a(a-mallocr.o) .text._malloc_r+0x74: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x760: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x78: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x808: TOC16_HA has no paired access
 refused libc.a(a-mallocr.o) .text._malloc_r+0x820: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x874: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x878: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x880: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x878: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x880: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x908: TOC16_HA has no paired access
 refused libc.a(a-mallocr.o) .text._malloc_r+0x90c: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x9c4: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x9cc: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x9dc: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x9e0: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0xa2c: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0xa34: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x9d0: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x9dc: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0xa28: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0xa30: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0xa8: TOC16_HA has no paired access
 refused libc.a(a-mallocr.o) .text._malloc_r+0xb0: a store through r1 at +0x60 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0xb8: TOC16_HA has no paired access
@@ -556,10 +556,10 @@ refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x104: TOC16_HA has
 refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x108: a store through r1 at +0xc8 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x13c: TOC16_HA has no paired access
 refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x148: a store through r1 at +0xc8 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x188: TOC16_HA has no paired access
-refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x18c: a store through r1 at +0xc8 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x1a4: TOC16_HA has no paired access
-refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x1ac: a store through r1 at +0xc8 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x190: TOC16_HA has no paired access
+refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x194: a store through r1 at +0xc8 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x1ac: TOC16_HA has no paired access
+refused libgcc.a(unwind-dw2-fde.o) .text.btree_allocate_node+0x1b4: a store through r1 at +0xc8 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libgcc.a(unwind-dw2-fde.o) .text.read_encoded_value_with_base+0x18: TOC16_HA has no paired access
 refused libgcc.a(unwind-dw2-fde.o) .text.read_encoded_value_with_base+0x1c: computed jump through CTR at +0x30 (no proven switch) may enter any instruction of the section with r10 unknown
 refused libgcc.a(unwind-dw2-fde.o) .text.register_pc_range_for_object.constprop.0+0x0: TOC16_HA has no paired access
@@ -590,26 +590,27 @@ refused libgcc.a(unwind-dw2.o) .text.execute_cfa_program_generic+0x94: TOC16_HA 
 refused libgcc.a(unwind-dw2.o) .text.execute_cfa_program_generic+0x9c: computed jump through LR at +0xc may enter any instruction of the section with r5 unknown
 refused libgcc.a(unwind-dw2.o) .text.execute_cfa_program_specialized+0x94: TOC16_HA has no paired access
 refused libgcc.a(unwind-dw2.o) .text.execute_cfa_program_specialized+0x9c: computed jump through LR at +0xc may enter any instruction of the section with r5 unknown
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x1f0: TOC16_HA has no paired access
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x1f8: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r6 unknown
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x33c: TOC16_HA has no paired access
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x344: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r4 unknown
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x408: TOC16_HA has no paired access
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x410: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r4 unknown
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x248: TOC16_HA has no paired access
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x250: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r6 unknown
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x394: TOC16_HA has no paired access
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x39c: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r4 unknown
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x460: TOC16_HA has no paired access
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x468: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r4 unknown
 refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x50: TOC16_HA has no paired access
 refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x58: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r6 unknown
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x770: TOC16_HA has no paired access
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x778: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r6 unknown
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x878: TOC16_HA has no paired access
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x880: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r5 unknown
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x948: TOC16_HA has no paired access
-refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x950: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r6 unknown
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x7c8: TOC16_HA has no paired access
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x7d0: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r6 unknown
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x8d0: TOC16_HA has no paired access
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x8d8: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r5 unknown
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x9a0: TOC16_HA has no paired access
+refused libgcc.a(unwind-dw2.o) .text.execute_stack_op+0x9a8: computed jump through CTR at +0x6c (no proven switch) may enter any instruction of the section with r6 unknown
 refused libgcc.a(unwind-dw2.o) .text.read_encoded_value+0x40: TOC16_HA has no paired access
 refused libgcc.a(unwind-dw2.o) .text.read_encoded_value+0x44: computed jump through CTR at +0x58 (no proven switch) may enter any instruction of the section with r10 unknown
-refused libgcc.a(unwind-dw2.o) .text.uw_install_context_1+0x1dc: TOC16_HA has no paired access
-refused libgcc.a(unwind-dw2.o) .text.uw_install_context_1+0x1e4: blr at +0x1a0: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
-refused libgcc.a(unwind-dw2.o) .text.uw_install_context_1+0x20c: TOC16_HA has no paired access
-refused libgcc.a(unwind-dw2.o) .text.uw_install_context_1+0x210: blr at +0x1a0: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
+refused libgcc.a(unwind-dw2.o) .text.uw_init_context_1+0x64: descriptor section: map size 0xb8 of .opd in libgcc.a(unwind-dw2.o) differs from the object's 0xf0
+refused libgcc.a(unwind-dw2.o) .text.uw_install_context_1+0x1e0: TOC16_HA has no paired access
+refused libgcc.a(unwind-dw2.o) .text.uw_install_context_1+0x1e8: blr at +0x1a0: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
+refused libgcc.a(unwind-dw2.o) .text.uw_install_context_1+0x210: TOC16_HA has no paired access
+refused libgcc.a(unwind-dw2.o) .text.uw_install_context_1+0x214: blr at +0x1a0: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
 refused libgcc.a(unwind-dw2.o) .text.uw_install_context_1+0x60: TOC16_HA has no paired access
 refused libgcc.a(unwind-dw2.o) .text.uw_install_context_1+0x78: blr at +0x1a0: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r24 unknown
 refused libgcc.a(unwind-dw2.o) .text.uw_update_context_1+0x118: TOC16_HA has no paired access
@@ -628,24 +629,6 @@ refused librt.a(globfile.o) .text.__librt_getcwd_r+0x1c: TOC16_HA has no paired 
 refused librt.a(globfile.o) .text.__librt_getcwd_r+0x28: blr at +0xa0: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
 refused librt.a(open.o) .text.__librt_open_r+0x7c: TOC16_HA has no paired access
 refused librt.a(open.o) .text.__librt_open_r+0x80: blr at +0x114: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x178: TOC16_HA has no paired access
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x184: blr at +0x44: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x188: TOC16_HA has no paired access
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x18c: blr at +0x44: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x194: TOC16_HA has no paired access
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x198: blr at +0x44: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x1a4: TOC16_HA has no paired access
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x1ac: blr at +0x44: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r29 unknown
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x1d8: TOC16_HA has no paired access
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x1e0: blr at +0x44: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x218: TOC16_HA has no paired access
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x220: blr at +0x44: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x290: TOC16_HA has no paired access
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x294: blr at +0x44: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r29 unknown
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x298: TOC16_HA has no paired access
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0x29c: blr at +0x44: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0xd0: TOC16_HA has no paired access
-refused librt.a(pthread.o) .text.pt_cond_wait_common+0xd8: blr at +0x44: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
 refused librt.a(pthread.o) .text.pt_cond_wake+0x14: blr at +0x88: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r31 unknown
 refused librt.a(pthread.o) .text.pt_cond_wake+0xc: TOC16_HA has no paired access
 refused librt.a(pthread.o) .text.pt_mutex_resolve+0x170: TOC16_HA has no paired access
@@ -703,87 +686,7 @@ refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xa4: TOC16_HA has no paired access
 refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xa8: a store through r1 at +0xc0 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xb8: TOC16_HA has no paired access
 refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xc8: a store through r1 at +0xc0 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x100: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x104: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x108: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x10: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x118: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x11c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x124: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x12c: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x150: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x160: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x17c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x180: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x184: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x188: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x198: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x19c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1a4: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r8 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1ac: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1c8: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1d4: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1ec: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1f0: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1f4: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1f8: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x200: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x204: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x20: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r30 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x20c: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r11 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x218: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x230: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x23c: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r5 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x25c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x260: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r5 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x29c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x2a8: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x2d0: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x2d4: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x2ec: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x2f0: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x2f8: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x2fc: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x350: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x354: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x3a4: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x3ac: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r5 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x3c8: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x3c: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x3d0: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x3f0: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x400: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x40: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x41c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x420: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x42c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x438: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x458: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x460: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r11 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x464: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x468: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x480: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r12 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x484: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r28 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x48: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x4c4: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x4cc: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x4f4: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x4f8: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x54c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x554: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x55c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x560: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r5 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x8: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x8c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x94: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x9c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0xa4: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0xa8: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r28 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0xc8: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0xd8: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0xf4: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0xf8: blr at +0x33c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0xfc: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0xa8: r28 may change at +0x90 on a path to this use
 refused librt.a(sbrk.o) .text.heap_number+0x50: TOC16_HA has no paired access
 refused librt.a(sbrk.o) .text.heap_number+0x60: computed jump through LR at +0xc8 may enter any instruction of the section with r10 unknown
 refused librt.a(sbrk.o) .text.heap_number+0x88: TOC16_HA has no paired access
@@ -822,7 +725,7 @@ refused libstdc++.a(cp-demangle.o) .text.__cxa_demangle+0x50: blr at +0x118: LR 
 refused libstdc++.a(cp-demangle.o) .text.d_append_num+0x14: computed call through CTR at +0xbc may enter any instruction of the section with r4 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_append_num+0x8: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_demangle_callback.constprop.0+0x70: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_demangle_callback.constprop.0+0x78: computed call through CTR at +0x6c8 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_demangle_callback.constprop.0+0x78: computed call through CTR at +0x6e0 may enter any instruction of the section with r4 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_expr_primary+0x180: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_expr_primary+0x188: a store through r1 at +0x18c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_maybe_print_designated_init+0x23c: TOC16_HA has no paired access
@@ -837,150 +740,150 @@ refused libstdc++.a(cp-demangle.o) .text.d_name+0x3f0: TOC16_HA has no paired ac
 refused libstdc++.a(cp-demangle.o) .text.d_name+0x404: a store through r1 at +0x138 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_name+0x658: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_name+0x66c: a store through r1 at +0x138 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_operator_name+0x11c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_operator_name+0x12c: blr at +0x74: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r11 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_operator_name+0x124: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_operator_name+0x134: blr at +0x74: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r11 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_operator_name+0x1c: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_operator_name+0x2c: blr at +0x74: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r11 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_print_array_type+0x268: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_print_array_type+0x274: computed call through CTR at +0x120 may enter any instruction of the section with r11 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1008: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1018: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x13f8: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x13fc: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x14d8: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x14dc: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1568: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1578: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x164c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1658: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x167c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1684: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x169c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x16a8: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x16c8: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x16d8: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1888: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1898: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x196c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1978: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1984: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1990: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x199c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x19a8: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x19b4: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x19c4: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1a9c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1aac: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1b84: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1b94: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1c90: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1ca0: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1d88: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1d94: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1e48: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1e58: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1f00: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1f10: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2030: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2038: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2178: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2180: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x21f0: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x21f8: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x22c0: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x22c4: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2324: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2330: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x24a8: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x24b8: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x258c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x259c: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2674: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2684: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x275c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x276c: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x285c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x286c: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x29c0: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x29c8: computed call through CTR at +0x810 may enter any instruction of the section with r6 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2a9c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2aac: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2b84: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2b94: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2c40: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2c50: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1408: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x140c: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x14e8: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x14ec: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1578: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1588: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x165c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1668: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x168c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1694: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x16ac: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x16b8: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x16d8: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x16e8: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1898: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x18a8: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x197c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1988: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1994: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x19a0: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x19ac: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x19b8: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x19c4: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x19d4: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1aac: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1abc: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1b94: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1ba4: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1ca0: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1cb0: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1d98: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1da4: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1e58: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1e68: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1f10: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x1f20: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2040: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2048: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2188: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2190: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2200: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2208: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x22d0: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x22d4: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2334: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2340: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x24b8: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x24c8: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x259c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x25ac: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2684: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2694: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x276c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x277c: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x286c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x287c: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x29d0: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x29d8: computed call through CTR at +0x810 may enter any instruction of the section with r6 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2aac: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2abc: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2b94: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2ba4: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2c50: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2c60: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2d74: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2d84: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2ef0: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2f00: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2d84: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2d94: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2f00: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x2f10: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x30: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3144: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3154: computed call through CTR at +0x810 may enter any instruction of the section with r6 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3210: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3220: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x32f4: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3304: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3474: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3480: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3490: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3498: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3690: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x36a0: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x37b8: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x37c4: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x393c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3948: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3b1c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3b20: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3b60: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3b6c: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3d6c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3d74: computed call through CTR at +0x810 may enter any instruction of the section with r6 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3e40: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3e48: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4000: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x400c: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x401c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4028: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4038: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4044: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x412c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4138: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x42a8: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x42b0: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x44c0: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x44c8: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4824: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x482c: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4aa0: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4aac: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3154: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3164: computed call through CTR at +0x810 may enter any instruction of the section with r6 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3220: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3230: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3304: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3314: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3484: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3490: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x34a0: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x34a8: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3670: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3680: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3798: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x37a4: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x391c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3928: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3afc: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3b00: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3b40: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3b4c: computed call through CTR at +0x810 may enter any instruction of the section with r11 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3d4c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3d54: computed call through CTR at +0x810 may enter any instruction of the section with r6 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3e20: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3e28: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3fe0: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3fec: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x3ffc: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4008: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4018: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4024: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x410c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4118: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4288: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4290: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x44a0: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x44a8: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4804: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x480c: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4a80: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4a8c: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x4fc: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x508: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x511c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5124: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5248: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x524c: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x53fc: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5408: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x54d8: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x54e8: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x561c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5624: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5650: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5654: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5670: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5674: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x569c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x56a0: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x57a0: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x57a8: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5880: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5888: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x594c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5950: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5964: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x596c: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5110: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5118: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x523c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5240: computed call through CTR at +0x810 may enter any instruction of the section with r8 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x53f4: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5400: computed call through CTR at +0x810 may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x54d0: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x54e0: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5614: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x561c: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5648: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x564c: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5668: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x566c: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5694: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5698: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x57c0: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x57c8: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x58a0: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x58a8: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x596c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5970: computed call through CTR at +0x810 may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5984: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x598c: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5d0: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x5d8: computed call through CTR at +0x810 may enter any instruction of the section with r4 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_print_comp_inner+0x784: TOC16_HA has no paired access
@@ -1033,8 +936,8 @@ refused libstdc++.a(cp-demangle.o) .text.d_print_mod_list+0x39c: TOC16_HA has no
 refused libstdc++.a(cp-demangle.o) .text.d_print_mod_list+0x3a4: computed call through CTR at +0x1d0 may enter any instruction of the section with r4 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_print_mod_list+0x468: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_print_mod_list+0x46c: computed call through CTR at +0x1d0 may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_source_name+0x1c4: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_source_name+0x1d8: blr at +0xe8: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_source_name+0x1d0: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_source_name+0x1e4: blr at +0xe4: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_special_name+0x16c: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_special_name+0x17c: computed jump through CTR at +0xa0 (no proven switch) may enter any instruction of the section with r8 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_special_name+0x7c: TOC16_HA has no paired access
@@ -1049,36 +952,36 @@ refused libstdc++.a(cp-demangle.o) .text.d_type+0x39c: TOC16_HA has no paired ac
 refused libstdc++.a(cp-demangle.o) .text.d_type+0x3a4: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r10 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_type+0x5c: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_type+0x64: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x7b0: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x7b4: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x7bc: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r4 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x7c4: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r7 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x854: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x860: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r6 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x8a0: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x8ac: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r6 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x8d4: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x8e0: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x91c: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0x92c: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xa28: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xa34: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xa70: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xa80: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xaf8: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xb04: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xb40: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xb50: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xb74: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xb80: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xbbc: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xbcc: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xc54: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xc5c: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r10 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xe38: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xe44: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r8 unknown
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xecc: TOC16_HA has no paired access
-refused libstdc++.a(cp-demangle.o) .text.d_type+0xedc: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x7b8: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x7bc: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x7c4: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r4 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x7cc: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x860: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x86c: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r6 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x8b0: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x8bc: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r6 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x8e4: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x8f0: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x930: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0x940: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xa44: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xa50: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xa90: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xaa0: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xb1c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xb28: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xb68: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xb78: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xb9c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xba8: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xbe8: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xbf8: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xc7c: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xc84: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r10 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xe60: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xe6c: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r7 unknown
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xef8: TOC16_HA has no paired access
+refused libstdc++.a(cp-demangle.o) .text.d_type+0xf08: computed jump through CTR at +0x78 (no proven switch) may enter any instruction of the section with r4 unknown
 refused libstdc++.a(cp-demangle.o) .text.d_unqualified_name+0x3e8: TOC16_HA has no paired access
 refused libstdc++.a(cp-demangle.o) .text.d_unqualified_name+0x3f0: computed jump through CTR at +0x404 (no proven switch) may enter any instruction of the section with r10 unknown
 refused libstdc++.a(eh_alloc.o) .text._ZN12_GLOBAL__N_14pool4freeEPv.constprop.0+0x0: TOC16_HA has no paired access
@@ -1105,12 +1008,35 @@ refused libstdc++.a(eh_alloc.o) .text.__cxa_free_exception+0x0: TOC16_HA has no 
 refused libstdc++.a(eh_alloc.o) .text.__cxa_free_exception+0x10: a store through r1 at +0x40 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libstdc++.a(eh_alloc.o) .text.__cxa_free_exception+0x8: a store through r1 at +0x40 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libstdc++.a(eh_alloc.o) .text.__cxa_free_exception+0xc: TOC16_HA has no paired access
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x180: TOC16_HA has no paired access
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x188: a store through r1 at +0x11c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x1c: TOC16_HA has no paired access
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x264: TOC16_HA has no paired access
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x268: a store through r1 at +0x11c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x278: TOC16_HA has no paired access
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x280: a store through r1 at +0x11c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x28: a store through r1 at +0x11c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x2e0: TOC16_HA has no paired access
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x2e4: a store through r1 at +0x11c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x34: a store through r1 at +0x11c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x38: TOC16_HA has no paired access
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x3c: a store through r1 at +0x11c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x40: TOC16_HA has no paired access
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x44: a store through r1 at +0x11c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x48: TOC16_HA has no paired access
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x4c: a store through r1 at +0x11c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x60: TOC16_HA has no paired access
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x6c: TOC16_HA has no paired access
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x70: a store through r1 at +0x11c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x78: a store through r1 at +0x11c may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libstdc++.a(eh_alloc.o) .text.startup._GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv+0x8: TOC16_HA has no paired access
 refused libstdc++.a(eh_personality.o) .text._ZL28read_encoded_value_with_basehjPKhPj+0x1c: TOC16_HA has no paired access
 refused libstdc++.a(eh_personality.o) .text._ZL28read_encoded_value_with_basehjPKhPj+0x24: computed jump through CTR at +0x38 (no proven switch) may enter any instruction of the section with r10 unknown
 refused libstdc++.a(eh_personality.o) .text.__gxx_personality_v0+0x458: TOC16_HA has no paired access
 refused libstdc++.a(eh_personality.o) .text.__gxx_personality_v0+0x45c: a store through r1 at +0x368 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libstdc++.a(eh_personality.o) .text.__gxx_personality_v0+0x8c8: TOC16_HA has no paired access
 refused libstdc++.a(eh_personality.o) .text.__gxx_personality_v0+0x8cc: a store through r1 at +0x368 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused libstdc++.a(eh_throw.o) .text.__cxa_throw+0x80: descriptor section: map size 0x18 of .opd in libstdc++.a(eh_throw.o) differs from the object's 0x20
 refused libstdc++.a(new_op.o) .text._Znwj+0x84: TOC16_HA has no paired access
 refused libstdc++.a(new_op.o) .text._Znwj+0x88: TOC16_HA has no paired access
 refused libstdc++.a(new_op.o) .text._Znwj+0x8c: computed call through CTR at +0x6c may enter any instruction of the section with r10 unknown
