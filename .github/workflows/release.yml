@@ -999,6 +999,7 @@ jobs:
           bash tests/sdk/vect-kept-vector-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/scev-narrow-step-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/sccvn-bitfield-store-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/scev-step-overflow-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/ppu-lp64-library-folders-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/librt-pthread-names-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-vector-element-index-test.sh --ps3dev "$PS3DEV"

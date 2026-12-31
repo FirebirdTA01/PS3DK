@@ -1621,6 +1621,12 @@ jobs:
         run: bash tests/sdk/sccvn-bitfield-store-test.sh
 
       # Skips without PS3DEV; the release build runs it on the new toolchain.
+      # The value after a loop is not computed from a step that overflowed
+      # (GCC PR128482: ppu 0108, spu 0060).
+      - name: Test the value after a loop with a step of INT_MIN
+        run: bash tests/sdk/scev-step-overflow-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that SPU vector comparisons stay in vectors
         run: bash tests/sdk/spu-vector-compare-test.sh
 
