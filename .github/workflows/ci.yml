@@ -1615,6 +1615,12 @@ jobs:
         run: bash tests/sdk/scev-narrow-step-test.sh
 
       # Skips without PS3DEV; the release build runs it on the new toolchain.
+      # A bit-field read after a bit-field store and a byte store into the
+      # same word stays a read (GCC PR128322: ppu 0107, spu 0059).
+      - name: Test a bit-field read after mixed stores stays a read
+        run: bash tests/sdk/sccvn-bitfield-store-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that SPU vector comparisons stay in vectors
         run: bash tests/sdk/spu-vector-compare-test.sh
 
