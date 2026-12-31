@@ -100,12 +100,15 @@ static inline uint32_t resample_each(const ms_voice *v, const uint8_t *in, int c
  * operation (never a joined multiply and add); a frame whose t is 0 is the sample itself, which
  * for a float input may be -0.  Frames do not read each other, so their order is free.
  *
- * In pieces of MS_RUN_FRAMES: the input a piece reads, at most 4 frames for each output frame and
- * three more, goes into ms_run_in as floats first; behind the last staged frame it is repeated,
- * which is what place_at does with the frames an interpolation reads ahead. */
-#define MS_RUN_FRAMES 128u
-#define MS_RUN_STEP   (4u << 16)   /* above this, and for runs that do not fit 32 bits: resample_each */
-static float ms_run_in[MS_RUN_FRAMES * 4u + 16u] __attribute__((aligned(16)));
+ * In pieces: the input a piece reads, at most 4 frames for each output frame and three more, goes
+ * into the caller's scratch as floats first; behind the last staged frame it is repeated, which
+ * is what place_at does with the frames an interpolation reads ahead.  Above 4x pitch a piece is
+ * one frame. */
+#define MS_RUN_STEP     (4u << 16)
+#define MS_RUN_ROOM(piece) ((piece) * 4u + 16u)   /* floats of scratch for pieces of `piece` frames, 16-byte aligned */
+
+/* What a run needs of its voice: a renderer that stages a voice in parts gives the part. */
+typedef struct ms_run { uint32_t in_frames, step; int input_type, channels; } ms_run;
 
 /* 16 bytes from any address */
 static inline __attribute__((always_inline)) vector unsigned char ms_run_load(const void *p)
@@ -115,57 +118,42 @@ static inline __attribute__((always_inline)) vector unsigned char ms_run_load(co
 	return spu_or(spu_slqwbyte(q[0], by), spu_rlmaskqwbyte(q[1], (int)by - 16));
 }
 
-/* frames [from, from + count) of channel `ch` as floats */
-static inline void ms_run_convert(const uint8_t *in, int type, int channels, int ch, uint32_t from, uint32_t count, float *out)
+/* frames [from, from + count) of channel `ch` as floats: four from one load where four frames lie
+ * within 16 bytes (one or two 16-bit channels, one float channel), else one */
+static inline __attribute__((always_inline)) void ms_run_convert(const uint8_t *in, int type, int channels, int ch, uint32_t from,
+                                                                uint32_t count, float *out)
 {
-	vector float *o = (vector float *)(void *)out;
+	/* the bytes of four samples to their words: 16 bits into the low half; 128 gives 0 */
+	static const vector unsigned char picks[5] = {
+		{ 128, 128, 0, 1, 128, 128, 2, 3, 128, 128, 4, 5, 128, 128, 6, 7 },     /* 16 bits, one channel */
+		{ 128, 128, 0, 1, 128, 128, 4, 5, 128, 128, 8, 9, 128, 128, 12, 13 },   /* two channels */
+		{ 128, 128, 1, 0, 128, 128, 3, 2, 128, 128, 5, 4, 128, 128, 7, 6 },     /* little-endian */
+		{ 128, 128, 1, 0, 128, 128, 5, 4, 128, 128, 9, 8, 128, 128, 13, 12 },
+		{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 },               /* float */
+	};
+	const int is_float = type == MS_IN_FLOAT32;
+	const uint32_t width = is_float ? 4u : 2u, frame = width * (uint32_t)channels;
+	const uint32_t per = 3u * frame + width <= 16u ? 4u : 1u;
+	const vector unsigned char pick = picks[is_float ? 4 : (type == MS_IN_PCM16_LE ? 2 : 0) + (channels == 2)];
 	const vector float unit = spu_splats(1.0f / 32768.0f);
-	if (type == MS_IN_FLOAT32) {
-		const uint8_t *q = in + (size_t)from * 4u * (uint32_t)channels + 4u * (uint32_t)ch;
-		if (channels == 1) {
-			for (uint32_t k = 0; k < count; k += 4, q += 16) *o++ = (vector float)ms_run_load(q);
-		} else {
-			for (uint32_t k = 0; k < count; k++, q += 4u * (uint32_t)channels)
-				out[k] = spu_extract((vector float)ms_run_load(q), 0);
-		}
-		return;
-	}
-	const int le = type == MS_IN_PCM16_LE;
-	const uint8_t *q = in + (size_t)from * 2u * (uint32_t)channels + 2u * (uint32_t)ch;
-	if (channels <= 2) {
-		/* the 16 bits of four frames into the low halves of four words */
-		const unsigned char h = (unsigned char)le, l = (unsigned char)!le, d = (unsigned char)(2 * channels);
-		const vector unsigned char pick = { 128, 128, h, l, 128, 128, (unsigned char)(d + h), (unsigned char)(d + l), 128, 128,
-		                                    (unsigned char)(2 * d + h), (unsigned char)(2 * d + l), 128, 128,
-		                                    (unsigned char)(3 * d + h), (unsigned char)(3 * d + l) };
-		for (uint32_t k = 0; k < count; k += 4, q += 4u * d) {
-			const vector unsigned char b = ms_run_load(q);
-			const vector signed int s = spu_extend((vector signed short)spu_shuffle(b, b, pick));
-			*o++ = spu_mul(spu_convtf(s, 0), unit);
-		}
-		return;
-	}
-	for (uint32_t k = 0; k < count; k++, q += 2u * (uint32_t)channels) {
-		const int16_t s = (int16_t)(uint16_t)(le ? (q[1] << 8) | q[0] : (q[0] << 8) | q[1]);
-		out[k] = (float)s * (1.0f / 32768.0f);
+	const uint8_t *q = in + (size_t)from * frame + width * (uint32_t)ch;
+	for (uint32_t k = 0; k < count; k += per, q += per * frame) {
+		const vector unsigned char b = ms_run_load(q), w = spu_shuffle(b, b, pick);
+		const vector float value = is_float ? (vector float)w : spu_mul(spu_convtf(spu_extend((vector signed short)w), 0), unit);
+		if (per == 4u) *(vector float *)(void *)(out + k) = value;
+		else out[k] = spu_extract(value, 0);
 	}
 }
 
-/* at most MS_RUN_FRAMES frames; the phases fit 32 bits */
-static inline uint32_t ms_run_piece(const ms_voice *v, const uint8_t *in, int ch, uint32_t phase, uint32_t n, float *x)
+/* One piece from input frame `skip` and the fraction `phase` on; its first frame is inside the data.
+ * x is 16-byte aligned. */
+static inline __attribute__((always_inline)) uint32_t ms_run_piece(const ms_run *v, const uint8_t *in, int ch, uint32_t skip, uint32_t phase,
+                                                                  uint32_t n, float *x, float *ms_run_in)
 {
 	const uint32_t step = v->step, frames = v->in_frames;
-#define MS_RUN_SRC(f) (((phase + (f) * step) >> 16) + 1u)
-	if (!frames || MS_RUN_SRC(0u) >= frames) return 0;
-	if (MS_RUN_SRC(n - 1u) >= frames) {   /* the data ends in this piece: the first frame past it */
-		uint32_t low = 0, high = n - 1u;   /* low is inside, high is past */
-		while (high - low > 1u) {
-			const uint32_t mid = (low + high) / 2u;
-			if (MS_RUN_SRC(mid) >= frames) high = mid; else low = mid;
-		}
-		n = high;
-	}
-	const uint32_t base = phase >> 16, last = frames - 1u;   /* base: the frame before the first one */
+#define MS_RUN_SRC(f) (skip + ((phase + (f) * step) >> 16) + 1u)
+	while (MS_RUN_SRC(n - 1u) >= frames) n--;   /* the data ends in this piece; its first frame is inside */
+	const uint32_t base = skip, last = frames - 1u;   /* base: the frame before the first one */
 	uint32_t top = MS_RUN_SRC(n - 1u) + 2u;
 #undef MS_RUN_SRC
 	if (top > last) top = last;
@@ -182,10 +170,10 @@ static inline uint32_t ms_run_piece(const ms_voice *v, const uint8_t *in, int ch
 	                   five = spu_splats(5.0f);
 	const int cubic = step > 0x8000u;
 	vector unsigned int at = { phase, phase + step, phase + 2u * step, phase + 3u * step };
-	const vector unsigned int ahead = spu_splats(4u * step), low16 = spu_splats(0xFFFFu), from = spu_splats(base);
+	const vector unsigned int ahead = spu_splats(4u * step), low16 = spu_splats(0xFFFFu);
 	vector float *o = (vector float *)(void *)x;
 	for (uint32_t f = 0; f < n; f += 4, at = spu_add(at, ahead)) {
-		const vector unsigned int i = spu_sub(spu_rlmask(at, -16), from);
+		const vector unsigned int i = spu_rlmask(at, -16);
 		const vector float q0 = (vector float)ms_run_load(ms_run_in + spu_extract(i, 0));
 		const vector float q1 = (vector float)ms_run_load(ms_run_in + spu_extract(i, 1));
 		const vector float q2 = (vector float)ms_run_load(ms_run_in + spu_extract(i, 2));
@@ -208,20 +196,36 @@ static inline uint32_t ms_run_piece(const ms_voice *v, const uint8_t *in, int ch
 	return n;
 }
 
-/* As resample_each.  x is 16-byte aligned and has room up to the next multiple of 4 frames; what
- * lies behind the returned count is not defined. */
-static inline uint32_t resample_run(const ms_voice *v, const uint8_t *in, int ch, uint64_t phase, uint32_t n, float *x)
+/* As resample_each for a voice with these four values.  x is 16-byte aligned and has room up to the
+ * next multiple of 4 frames; what lies behind the returned count is not defined.  `scratch` holds
+ * MS_RUN_ROOM(piece) floats. */
+static inline __attribute__((always_inline)) uint32_t resample_run(const ms_run *v, const uint8_t *in, int ch, uint64_t phase, uint32_t n,
+                                                                  float *x, float *scratch, uint32_t piece)
 {
-	if (v->step > MS_RUN_STEP || phase >> 31 || n > 4096u) return resample_each(v, in, ch, phase, n, x);
-	for (uint32_t done = 0; done < n; done += MS_RUN_FRAMES) {
-		const uint32_t want = n - done < MS_RUN_FRAMES ? n - done : MS_RUN_FRAMES;
-		const uint32_t made = ms_run_piece(v, in, ch, (uint32_t)phase + done * v->step, want, x + done);
-		if (made < want) return done + made;
+	const uint32_t most = v->step <= MS_RUN_STEP ? piece : 1u;
+	for (uint32_t done = 0; done < n;) {
+		if ((phase >> 16) + 1u >= v->in_frames) return done;   /* past the staged data */
+		const uint32_t want = n - done < most ? n - done : most;
+		vector float one = spu_splats(0.0f);   /* a piece of one frame cannot go to x: it need not be aligned there */
+		const uint32_t made = ms_run_piece(v, in, ch, (uint32_t)(phase >> 16), (uint32_t)phase & 0xFFFFu, want,
+		                                   most > 1u ? x + done : (float *)(void *)&one, scratch);
+		if (most == 1u) x[done] = spu_extract(one, 0);
+		done += made;
+		if (made < want) return done;
+		phase += want * v->step;   /* fits 32 bits: at most `piece` frames of 4x pitch, or one frame */
 	}
 	return n;
 }
 #else
-#define resample_run resample_each
+#define MS_RUN_ROOM(piece) 4u
+typedef struct ms_run { uint32_t in_frames, step; int input_type, channels; } ms_run;
+static inline uint32_t resample_run(const ms_run *r, const uint8_t *in, int ch, uint64_t phase, uint32_t n, float *x, float *scratch, uint32_t piece)
+{
+	ms_voice v;   /* place_at and resample read these four */
+	v.in_frames = r->in_frames; v.step = r->step; v.input_type = r->input_type; v.channels = r->channels;
+	(void)scratch; (void)piece;
+	return resample_each(&v, in, ch, phase, n, x);
+}
 #endif
 
 #endif

@@ -4,8 +4,8 @@
  * count of frames and by the bits of every frame.
  *
  * Runs: the three input types; 1, 2 and 8 channels, first and last channel; steps on both sides of
- * the change from linear to cubic (0x8000), without a fraction, and past the limit of the fast
- * form; phases with and without a fraction; lengths around 4 and around the piece of 128 frames;
+ * the change from linear to cubic (0x8000), without a fraction, and past 4x
+ * pitch, where a piece is one frame; phases with and without a fraction; lengths around 4 and around the piece of 128 frames;
  * staged data that ends at each of the last frames of a run, or holds one to three frames; the
  * input at an odd address.  Float input holds -0 and the smallest numbers; a second pass has any
  * bits, up to the largest numbers of the SPU's range.  That pass is counted apart: the SPU gives
@@ -36,6 +36,7 @@ uint32_t ms_frame_bytes(int input_type, int channels)   /* as in ms_render.c */
 #define IN_MAX  ((MAX_N * 4u + 16u) * 32u + 64u)
 
 static uint8_t input[IN_MAX] __attribute__((aligned(128)));
+static float scratch[MS_RUN_ROOM(128u)] __attribute__((aligned(16)));
 static float want[MAX_N + 8u] __attribute__((aligned(16))), got[MAX_N + 8u] __attribute__((aligned(16)));
 static msrun_results res;
 static uint32_t seed = 0x2545F491u;
@@ -66,7 +67,8 @@ static void one(int type, int channels, int ch, uint32_t step, uint32_t phase, u
     const uint8_t *in = input + shift;
     const uint32_t a = resample_each(&v, in, ch, phase, n, want);
     for (uint32_t i = 0; i < MAX_N + 8u; i++) ((uint32_t *)(void *)got)[i] = 0xDEADBEEFu;
-    const uint32_t b = resample_run(&v, in, ch, phase, n, got);
+    const ms_run run = { in_frames, step, type, channels };
+    const uint32_t b = resample_run(&run, in, ch, phase, n, got, scratch, 128u);
     if (wide) res.wide_cases++; else res.cases++;
     res.frames += a;
     res.vector_runs += !wide && step <= MS_RUN_STEP;
@@ -96,7 +98,8 @@ static uint32_t ticks(int fast, uint32_t step)
     for (int i = 0; i < 16; i++) {
         spu_writech(SPU_WrDec, 0xFFFFFFFFu);
         const uint32_t before = spu_readch(SPU_RdDec);
-        const uint32_t n = fast ? resample_run(&v, input, 0, 0, 512, got) : resample_each(&v, input, 0, 0, 512, got);
+        const ms_run run = { v.in_frames, v.step, v.input_type, v.channels };
+        const uint32_t n = fast ? resample_run(&run, input, 0, 0, 512, got, scratch, 128u) : resample_each(&v, input, 0, 0, 512, got);
         const uint32_t took = before - spu_readch(SPU_RdDec);
         if (n == 512u && took < least) least = took;
     }

@@ -15,13 +15,21 @@
 #define N    MS_FX_BLOCK
 #define HALF (MS_FX_BLOCK / 2)
 
-static union { float block[MS_CHANNELS][N]; uint8_t work[MS_FX_WORK_BYTES]; } shared __attribute__((aligned(128)));
+/* `more` lies behind the block, in memory that is the effects' while they run: it is only used inside bands_of and
+ * inside read_channel, which both leave nothing in it, and no effect runs inside either. */
+static union {
+	float block[MS_CHANNELS][N];
+	uint8_t work[MS_FX_WORK_BYTES];
+	struct { float block[MS_CHANNELS][N]; float more[HALF]; } behind;
+} shared __attribute__((aligned(128)));
+_Static_assert(sizeof shared == MS_FX_WORK_BYTES, "the effects' memory keeps its size");
 static float (*const block)[N] = shared.block;
 static uint8_t *const work = shared.work;     /* only after leave(); nothing in it outlives a chain */
 _Static_assert(sizeof shared.block == MS_FX_BLOCK_BYTES, "a target's block");
 static float store[MS_CHANNELS][N] __attribute__((aligned(128)));
 static float a[N] __attribute__((aligned(128))), b[N] __attribute__((aligned(128)));
-static float bands[HALF] __attribute__((aligned(128))), more[HALF] __attribute__((aligned(128)));
+static float bands[HALF] __attribute__((aligned(128)));
+static float *const more = shared.behind.more;
 static uint8_t param[MS_DSP_SLOTS][MS_DSP_PARAM_STRIDE] __attribute__((aligned(128)));
 static ms_fx_chain chain __attribute__((aligned(128)));
 static ms_fx_out way __attribute__((aligned(128)));
@@ -97,9 +105,9 @@ static void decode(const ms_voice *voices, uint32_t count, uint64_t staging_ea)
 
 /* ---- staged input, as much of it at a time as `store` holds ---- */
 
-static struct { const ms_voice *of; uint32_t from, end; ms_voice v; const uint8_t *in; } piece;
+static struct { const ms_voice *of; uint32_t from, end, phase; ms_run v; const uint8_t *in; } piece;
 
-/* Makes output frames from `f` on readable through piece.v (their phase counts from f);
+/* Makes output frames from `f` on readable through piece.v (their phase, piece.phase, counts from f);
  * returns the first frame that is not, a multiple of MS_ENV_BLOCK. */
 static uint32_t stage(const ms_voice *v, uint64_t staging_ea, uint32_t f, uint32_t frames)
 {
@@ -113,9 +121,9 @@ static uint32_t stage(const ms_voice *v, uint64_t staging_ea, uint32_t f, uint32
 		if (h > low && (h - low) * fb + 32u > sizeof store) break;
 		end = e; high = h;
 	}
-	piece.of = v; piece.from = f; piece.end = end; piece.v = *v;
-	piece.v.phase = (uint32_t)((v->phase + (uint64_t)f * v->step) & 0xFFFFu);
-	piece.v.in_frames = high > low ? high - low : 0;
+	piece.of = v; piece.from = f; piece.end = end;
+	piece.phase = (uint32_t)((v->phase + (uint64_t)f * v->step) & 0xFFFFu);
+	piece.v = (ms_run){ high > low ? high - low : 0, v->step, v->input_type, v->channels };
 	if (high > low) {
 		const uint32_t at = v->in_offset + low * fb;
 		piece.in = (const uint8_t *)store + (at & 15u);
@@ -124,16 +132,23 @@ static uint32_t stage(const ms_voice *v, uint64_t staging_ea, uint32_t f, uint32
 	return end;
 }
 
+#define RUN 64u   /* frames of one resample_run */
+
 /* Adds input channel `ch` times `gain` and the envelope to x[0..frames). */
 static void read_channel(const ms_voice *v, uint64_t staging_ea, int ch, float gain, float *x, uint32_t frames)
 {
 	for (uint32_t f = 0, end; f < frames; f = end) {
 		end = stage(v, staging_ea, f, frames);
-		uint64_t phase = piece.v.phase;
-		for (uint32_t n = f; n < end; n++, phase += v->step) {
-			ms_place p;
-			if (!place_at(&piece.v, phase, &p)) return;   /* past the stream's data */
-			x[n] += resample(&piece.v, piece.in, &p, ch) * (v->gain[n / MS_ENV_BLOCK] * gain);
+		/* f and end are multiples of MS_ENV_BLOCK, so every run has one gain.  `more` is free here: it only
+		 * serves bands_of.  Its first part is the run's scratch, its end the run's samples. */
+		_Static_assert(MS_RUN_ROOM(RUN) + RUN <= HALF && MS_ENV_BLOCK % RUN == 0, "a run fits `more`");
+		float *const r = more + HALF - RUN;
+		uint64_t phase = piece.phase;
+		for (uint32_t n = f; n < end; n += RUN, phase += (uint64_t)v->step * RUN) {
+			const uint32_t made = resample_run(&piece.v, piece.in, ch, phase, RUN, r, more, RUN);
+			const float g = v->gain[n / MS_ENV_BLOCK] * gain;
+			for (uint32_t i = 0; i < made; i++) x[n + i] += r[i] * g;
+			if (made < RUN) return;   /* past the stream's data */
 		}
 	}
 }
