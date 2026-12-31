@@ -1,0 +1,27 @@
+Subject: [PATCH] sccvn: count the head padding when the tail of a partial definition is cut
+
+Backport of ada5b8f08739 from the GCC main line (PR tree-optimization/128322,
+by Richard Biener).  The repair of PR127377, which the GCC 16 branch has since
+2026-09-16, cut a store that reaches past the end of a later load to a size
+that left out the bits before the load.  A bit-field store that does not start
+on a byte boundary could then count as covered by a later byte store, and the
+load after it was replaced by a constant: wrong code at -O1 and above for
+bit-field and byte stores into the same word.  GCC 16.2.0 does not have the
+fault, the GCC 16 branch after it does.  The same patch is in the other
+series.  Drop it when the pinned source has the repair.
+---
+diff --git a/gcc/tree-ssa-sccvn.cc b/gcc/tree-ssa-sccvn.cc
+--- a/gcc/tree-ssa-sccvn.cc
++++ b/gcc/tree-ssa-sccvn.cc
+@@ -2079,8 +2079,9 @@
+ 	  pd.offset += o;
+ 	}
+       if (pd.size + pd.offset > offseti + maxsizei)
+-	pd.size = maxsizei + ((pd.size + pd.offset - (offseti + maxsizei))
+-			      % BITS_PER_UNIT);
++	pd.size = ((offseti - pd.offset + maxsizei)
++		   + ((pd.size + pd.offset - (offseti + maxsizei))
++		      % BITS_PER_UNIT));
+     }
+ 
+   pd.offset -= offseti;
