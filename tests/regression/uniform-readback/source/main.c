@@ -376,6 +376,7 @@ int main(int argc, const char **argv)
 
 	cellGcmSetFragmentProgram(ctx, fpo, fp_offset);
 	cellGcmSetFragmentProgramParameter(ctx, fpo, u_color, val1, fp_offset);
+	cellGcmSetUpdateFragmentProgramParameter(ctx, fp_offset);
 
 	for (int tries = 1; tries <= 10; tries++) {
 		rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLE_STRIP, 0, 4);
@@ -405,6 +406,7 @@ int main(int argc, const char **argv)
 
 	cellGcmSetFragmentProgram(ctx, fpo, fp_offset);
 	cellGcmSetFragmentProgramParameter(ctx, fpo, u_color, val2, fp_offset);
+	cellGcmSetUpdateFragmentProgramParameter(ctx, fp_offset);
 
 	for (int tries = 1; tries <= 10; tries++) {
 		rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLE_STRIP, 0, 4);
