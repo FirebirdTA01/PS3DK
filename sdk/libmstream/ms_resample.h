@@ -92,6 +92,11 @@ static inline uint32_t resample_each(const ms_voice *v, const uint8_t *in, int c
 	return n;
 }
 
+/* On the SPU resample_run loads a sample as the two aligned 16-byte words that hold its first byte, so it reads up to
+ * MS_RUN_SPARE bytes behind input that ends on a 16-byte boundary (31 behind any other end).  Those
+ * bytes never reach a result, but they must belong to the buffer. */
+#define MS_RUN_SPARE    16u
+
 #ifdef __SPU__
 #include <spu_intrinsics.h>
 

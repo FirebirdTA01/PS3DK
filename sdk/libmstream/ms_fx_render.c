@@ -107,6 +107,11 @@ static void decode(const ms_voice *voices, uint32_t count, uint64_t staging_ea)
 
 static struct { const ms_voice *of; uint32_t from, end, phase; ms_run v; const uint8_t *in; } piece;
 
+/* The input starts up to 15 bytes into `store`, and resample_run reads MS_RUN_SPARE bytes behind an end
+ * on a 16-byte boundary: with 32 bytes kept free its loads end inside `store`. */
+#define STORE_SPARE 32u
+_Static_assert(STORE_SPARE >= 15u + MS_RUN_SPARE && sizeof store % 16u == 0, "room in `store` for the run's loads");
+
 /* Makes output frames from `f` on readable through piece.v (their phase, piece.phase, counts from f);
  * returns the first frame that is not, a multiple of MS_ENV_BLOCK. */
 static uint32_t stage(const ms_voice *v, uint64_t staging_ea, uint32_t f, uint32_t frames)
@@ -118,7 +123,7 @@ static uint32_t stage(const ms_voice *v, uint64_t staging_ea, uint32_t f, uint32
 	for (uint32_t e = f + MS_ENV_BLOCK; e <= frames; e += MS_ENV_BLOCK) {
 		uint32_t h = (uint32_t)((v->phase + (uint64_t)(e - 1u) * v->step) >> 16) + 4u;   /* and two past the last */
 		if (h > v->in_frames) h = v->in_frames;
-		if (h > low && (h - low) * fb + 32u > sizeof store) break;
+		if (h > low && (h - low) * fb + STORE_SPARE > sizeof store) break;
 		end = e; high = h;
 	}
 	piece.of = v; piece.from = f; piece.end = end;

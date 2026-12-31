@@ -34,6 +34,16 @@ static int fake_batch(void *ctx, uint32_t count, uint32_t staged, int batch, int
 	return ++calls == fail_at ? -1 : 0;
 }
 
+/* a batch renderer that notes what it was given */
+static int seen_batches;
+static uint32_t seen_count, seen_staged;
+static int seen_batch(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
+{
+	(void)ctx; (void)batch; (void)final;
+	seen_batches++; seen_count = count; seen_staged = staged;
+	return 0;
+}
+
 /* The batch 1 render tests build streams by hand: give them the path SetInfo and
  * an application would (a gain-1 route to master, master volume = identity). */
 static void master_unity(ms_system *sys)
@@ -687,6 +697,35 @@ int main(void)
 		CHECK("every stream advances when the period needs several staging batches", all && n == 40);
 		CHECK("later batches add to the period: 40 streams x 0.25 = 10.0 on FL, 0 on FR",
 		      outp[0] == 10.0f && outp[1] == 0.0f && outp[(MS_PERIOD_FRAMES - 1) * MS_CHANNELS] == 10.0f);
+		for (int i = 0; i < 40; i++) ms_stream_close(&ms, wid[i]);
+
+		/* one batch that fills the staging area to its last byte: two 8-channel float streams and a mono
+		 * 16-bit one, all at four times the output rate.  The last sample of the batch ends the area. */
+		static uint8_t narrow[2][8192];
+		for (int b = 0; b < 2; b++) for (int k = 0; k < 8192; k += 2) narrow[b][k] = 0x40;   /* 0.5 */
+		int fid[3];
+		for (int i = 0; i < 3; i++) {
+			fid[i] = ms_stream_open(&ms);
+			ms_stream *w = &ms.streams[fid[i]];
+			if (i < 2) { w->buf[0] = wide[0]; w->size[0] = 65536; w->buf[1] = wide[1]; w->size[1] = 65536; w->channels = 8; w->input_type = MS_IN_FLOAT32; }
+			else { w->buf[0] = narrow[0]; w->size[0] = 8192; w->buf[1] = narrow[1]; w->size[1] = 8192; w->channels = 1; w->input_type = MS_IN_PCM16_BE; }
+			w->pitch = 4 * MS_OUTPUT_RATE;
+			memset(w->dry, 0, sizeof w->dry);
+			w->dry[0][i < 2 ? 0 : 1] = 1.0f;   /* the float streams to FL, the 16-bit one to FR */
+			to_master(w);
+			ms_stream_play(&ms, fid[i]);
+			w->fade_in = 0;
+		}
+		static ms_voice full_v[8];
+		static uint8_t full_s[MS_STAGE_BYTES];
+		seen_batches = 0; seen_count = seen_staged = 0;
+		ms_signal_period(&ms, MS_PERIOD_FRAMES, full_v, 8, full_s, sizeof full_s, seen_batch, 0);
+		CHECK("three streams at 4x fill one batch's staging area exactly",
+		      seen_batches == 1 && seen_count == 3 && seen_staged == MS_STAGE_BYTES);
+		ms_mix_period(&ms, outp, MS_PERIOD_FRAMES);
+		CHECK("a full staging area renders: 2 x 0.25 on FL, 0.5 on FR, to the last frame",
+		      outp[0] == 0.5f && outp[1] == 0.5f && outp[(MS_PERIOD_FRAMES - 1) * MS_CHANNELS] == 0.5f &&
+		      outp[(MS_PERIOD_FRAMES - 1) * MS_CHANNELS + 1] == 0.5f);
 		free(mm);
 	}
 
