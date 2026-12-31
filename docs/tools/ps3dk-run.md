@@ -480,6 +480,34 @@ it receives no quit request either. An application that registers its own
 callback in slot 3 replaces the hook's, and then a quit from the XMB
 relaunches the loader as before.
 
+## Following a return to the loader
+
+If the host gets EXIT but no READY, try the run with `--exit-journal` before
+the application arguments. Rebuild the application with the current run
+hook first. The installed loader can stay in place. The option leaves room
+for 62 application arguments.
+
+On a normal exit the hook appends three extra lines to
+`/dev_hdd0/tmp/ps3dk-run-spawn.log`. Each starts with the run number and
+the console clock in microseconds.
+
+```text
+run 7: 12345000 EXIT=0 join=0
+run 7: 12345100 socketclose=0
+run 7: 12345200 quit=0
+```
+
+`join` is the result of joining the sender thread. `EXIT` records the send
+result (0 for success, -1 for failure, -2 if already disconnected).
+`socketclose` records the close result. With `quit=1` the system requested
+a return to the XMB. With `quit=0` look next for the existing `exitspawn`
+line with the loader path. Only a failed launch can reach the following
+`exitspawn returned` line. The watchdog does no file I/O.
+
+Save `/dev_hdd0/tmp/ps3dk-loader-boot.log` before starting the loader
+again. A missing record alone cannot distinguish a failed write from a
+step the program never reached.
+
 ## Watchdog and rescue
 
 `--timeout <s>` gives the run a watchdog: a high-priority thread in the

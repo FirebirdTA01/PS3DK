@@ -1,6 +1,7 @@
 /* ps3dk-run: run hook (see ps3dk_run_hook.h); protocol 2: every frame tagged under the run key. */
 #include "ps3dk_run_hook.h"
 #include "exit_gate.h"
+#include "exit_journal.h"
 #include "../common/prn_hmac.h"
 #include "../common/prn_net.h"
 #include "../common/ps3dk_run_proto.h"
@@ -16,6 +17,7 @@
 #include <sys/socket.h>
 #include <sys/syscalls.h>
 #include <sys/systime.h>
+#include <sys/sys_time.h>
 #include <sys/file.h>
 #include <sys/thread.h>
 #include <unistd.h>
@@ -59,6 +61,7 @@ static struct {
     int wdog_spawn_failed;                  /* watchdog: release store after its exitspawn returned; waiters: acquire load */
     volatile int latch;                     /* one terminal outcome: EXIT, TIMEOUT or a failed start */
     int exit_state;                         /* concurrent callers share one process exit */
+    int journal;
     _ssize_t (*orig_write)(struct _reent *, int, const void *, size_t);
     void (*orig_exit)(int);
 } H = { .fd = -1 };
@@ -103,6 +106,15 @@ static void spawn_log(const char *line, int len)
     if (sysLv2FsOpen(PRN_SPAWN_LOG, SYS_O_WRONLY | SYS_O_CREAT | SYS_O_APPEND, &fd, 0666, NULL, 0) != 0) return;
     sysLv2FsWrite(fd, line, (u64)len, &written);
     sysLv2FsClose(fd);
+}
+
+static void journal(const char *step, int result, const int *join)
+{
+    if (H.journal) {
+        char line[192];
+        int n = prn_exit_line(line, H.run_id, sys_time_get_system_time(), step, result, join);
+        spawn_log(line, n);
+    }
 }
 
 static void spawn_loader(int log)
@@ -258,16 +270,20 @@ static void finish_run(int status)
     H.stop = 1;
     pthread_cond_broadcast(&H.cond);
     pthread_mutex_unlock(&H.lock);
-    pthread_join(H.sender, NULL);
+    int join = pthread_join(H.sender, NULL);
     {
         uint8_t p[12];
         prn_put32(p, (uint32_t)status);
         prn_put64(p + 4, H.dropped + H.count);
-        if (!H.disconnected) send_tagged(H.fd, H.kr, PRN_DIR_CHILD, H.seq++, PRN_EXIT, p, sizeof p);
+        int sent = H.disconnected ? -2 : send_tagged(H.fd, H.kr, PRN_DIR_CHILD, H.seq++, PRN_EXIT, p, sizeof p);
+        journal("EXIT", sent, &join);
     }
-    socketclose(H.fd);
+    int closed = socketclose(H.fd);
+    journal("socketclose", closed, NULL);
     /* A quit the system asked for goes back to the XMB: no loader relaunch inside its quit sequence. */
-    if (!hook_exit_requested)
+    int quit = hook_exit_requested;
+    journal("quit", quit, NULL);
+    if (!quit)
         spawn_loader(1);
 }
 
@@ -375,8 +391,7 @@ int ps3dk_run_hook_start(int *argc, const char ***argv)
         if ((*argv)[i] && strncmp((*argv)[i], PRN_MARKER, strlen(PRN_MARKER)) == 0) { at = i; break; }
     if (at < 0) return 0;
     if (parse_marker((*argv)[at]) != 0) return -1;
-    for (int i = at; i < *argc; i++) (*argv)[i] = (*argv)[i + 1];
-    (*argc)--;
+    H.journal = prn_strip_run_args(argc, *argv, at);
     /* Every failure from here on relaunches the loader, so the relaunch is prepared first; read-only afterwards. */
     prepare_spawn();
 

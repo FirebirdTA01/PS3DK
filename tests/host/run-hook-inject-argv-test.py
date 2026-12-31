@@ -24,6 +24,7 @@ MARKER = '--ps3dk-run=7:127.0.0.1:4300:0'
 
 HOOK_C = r'''#include <string.h>
 #include "ps3dk_run_hook.h"
+#include "exit_journal.h"
 /* Stand-in for the real hook's argv handling: find the marker, remove it.  It carries the real hook's two
    strings, so tools/ps3dk-run/hook-check.py can be checked against these builds. */
 const char ps3dk_run_hook_strings[] = "ps3dk-run-watchdog";
@@ -32,8 +33,17 @@ int ps3dk_run_hook_start(int *argc, const char ***argv)
     (void)ps3dk_run_hook_strings;
     for (int i = 0; i < *argc; i++)
         if ((*argv)[i] && strncmp((*argv)[i], "--ps3dk-run=", 12) == 0) {
-            for (int j = i; j < *argc; j++) (*argv)[j] = (*argv)[j + 1];
-            (*argc)--;
+            if (prn_strip_run_args(argc, *argv, i)) {
+                char line[192];
+                int join = -22;
+                int n = prn_exit_line(line, UINT32_MAX, 1234567890123LL, "EXIT", -2, &join);
+                const char expected[] = "run 4294967295: 1234567890123 EXIT=-2 join=-22\n";
+                if (n != sizeof expected - 1 || memcmp(line, expected, n)) return -1;
+                n = prn_exit_line(line, 7, 0, "quit", 0, NULL);
+                const char quit[] = "run 7: 0 quit=0\n";
+                if (n != sizeof quit - 1 || memcmp(line, quit, n)) return -1;
+                return 2;
+            }
             return 1;
         }
     return 0;
@@ -101,6 +111,7 @@ void sys_process_exit(int code) { _Exit(code); }
     wrapper = root / 'tools/ps3dk-run/hook/ps3dk_run_exit.c'
     (hook / 'hook' / wrapper.name).write_bytes(wrapper.read_bytes())
     (hook / 'hook/exit_gate.h').write_bytes(wrapper.with_name('exit_gate.h').read_bytes())
+    (hook / 'hook/exit_journal.h').write_bytes(wrapper.with_name('exit_journal.h').read_bytes())
     (src / 'direct.c').write_text(r'''
 #include <pthread.h>
 #include <stdlib.h>
@@ -154,6 +165,13 @@ int main(int argc, char **argv) {
         ok = passed == rounds
         print(f'{"PASS" if ok else "FAIL"} direct exit {args[0] if args else "main"} {passed}/{rounds}')
         fails += not ok
+    for flag, mode in (('--ps3dk-exit-journal', 2), ('--ps3dk-literal', 1)):
+        for word in ('--ps3dk-exit-journal', '--ps3dk-literal'):
+            r = subprocess.run([str(build / 'c_args'), word, flag, MARKER], capture_output=True, text=True)
+            want = [f'PSGL_SAMPLE_BOOT hook={mode}', 'ARGC 2', f'ARG {word}']
+            ok = r.returncode == 0 and r.stdout.splitlines() == want
+            print(f'{"PASS" if ok else "FAIL"} journal {flag}, application argument {word}: {r.stdout.splitlines()}')
+            fails += not ok
     for target in samples:
         r = subprocess.run([str(build / target), 'one', 'two words', MARKER], capture_output=True, text=True)
         lines = r.stdout.splitlines()
