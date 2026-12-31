@@ -510,6 +510,14 @@ echo "=== mutation run ==="
 # Each mutation removes one check from the generated copy and rebuilds the tool;
 # the bad-input matrix must then FAIL for at least one input.  We run the matrix
 # against the mutated tool and require a non-zero fail count.
+# A mutated tool may write into its input (package_finalize works in place),
+# so every mutated run gets its own copy.
+fresh_copy() {
+    rm -f "$work/mut-in"
+    [ -e "$1" ] && cp -p "$1" "$work/mut-in" 2>/dev/null
+    return 0
+}
+inp_before_md5="$(md5sum "$inp"/* 2>/dev/null | sort)"
 mutate_and_check() {
     local name="$1" tool="$2" src="$3"; shift 3
     local mutated="$work/mut-$name.c"
@@ -530,8 +538,9 @@ mutate_and_check() {
     fi
     local caught=0
     for input in "${bad_inputs[@]}"; do
+        fresh_copy "$input"
         local out="$work/mut-out.$$"; rm -f "$out"
-        "$mout" "$input" "$out" UP0001-AAAAAAAAA_00-AAAAAAAAAAAAAAAA >/dev/null 2>&1
+        "$mout" "$work/mut-in" "$out" UP0001-AAAAAAAAA_00-AAAAAAAAAAAAAAAA >/dev/null 2>&1
         local rc=$?
         [ "$rc" -ne 1 ] && caught=1
         rm -f "$out"
@@ -585,8 +594,9 @@ mutate_header_and_check() {
     fi
     local caught=0
     for input in "${bad_inputs[@]}"; do
+        fresh_copy "$input"
         local out="$work/mut-out.$$"; rm -f "$out"
-        "$mout" "$input" "$out" UP0001-AAAAAAAAA_00-AAAAAAAAAAAAAAAA >/dev/null 2>&1
+        "$mout" "$work/mut-in" "$out" UP0001-AAAAAAAAA_00-AAAAAAAAAAAAAAAA >/dev/null 2>&1
         local rc=$?
         [ "$rc" -ne 1 ] && caught=1
         rm -f "$out"
@@ -614,6 +624,13 @@ mutate_header_and_check hdr-no-all-seg make_self_npdrm \
 # Mutation 9 (edit 6): package_finalize — remove the 0x60 trailer check.
 mutate_and_check pf-no-trailer package_finalize "$work/gen-package-finalize.c" \
     python3 -c 'import sys;p=sys.argv[1];s=open(p).read();s=s.replace("|| (len - off) - sz < 0x60","");open(p,"w").write(s)'
+
+# Verify that no input file was modified by any mutated tool.
+inp_after_md5="$(md5sum "$inp"/* 2>/dev/null | sort)"
+if [ "$inp_before_md5" != "$inp_after_md5" ]; then
+    fail "mutation run modified an input file"
+    diff <(echo "$inp_before_md5") <(echo "$inp_after_md5") || true
+fi
 
 # --- Test B: an address-sanitizer build of the check ----------------------------------
 # Build the check once with -fsanitize=address,undefined and run ALL bad inputs
