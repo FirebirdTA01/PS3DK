@@ -80,7 +80,7 @@ static int ps3dk_has_len(int64_t length, int64_t offset, int64_t need) {
  *   - the program header table (e_phoff, e_phnum * e_phentsize) is inside;
  *   - the section header table (e_shoff, e_shnum * e_shentsize) is inside, but
  *     only when e_shnum is not 0 — a stripped ELF with no sections must pass;
- *   - every program header entry with p_filesz > 0 has p_offset + p_filesz
+ *   - every program header entry with p_filesz != 0 has p_offset + p_filesz
  *     inside the file — make_self copies every segment, not only PT_LOAD.
  *
  * Field offsets of the ELF64 file header: e_phoff 0x20, e_shoff 0x28,
@@ -153,7 +153,7 @@ static void ps3dk_check_elf(const unsigned char *data, int64_t length,
             const unsigned char *ph = data + e_phoff + i * e_phentsize;
             int64_t p_filesz = PS3DK_U64(ph + 0x20);
             int64_t p_offset = PS3DK_U64(ph + 0x08);
-            if (p_filesz > 0 && !ps3dk_has_len(length, p_offset, p_filesz)) {
+            if (p_filesz != 0 && !ps3dk_has_len(length, p_offset, p_filesz)) {
                 ps3dk_refuse(path, "ELF program header entry (p_offset + p_filesz) lies outside the file");
             }
         }

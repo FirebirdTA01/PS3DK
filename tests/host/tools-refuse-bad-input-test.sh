@@ -216,6 +216,11 @@ c_32[4] = 1
 open(os.path.join(inp, 'c-class32.elf'), 'wb').write(bytes(c_32))
 c_note = elf64be(bytes(range(256)) * 64, seg_type=4, seg_offset=0x10000)
 open(os.path.join(inp, 'c-note-behind.elf'), 'wb').write(c_note)
+# A first program-header entry whose p_filesz has the top bit set: read as an
+# unsigned size it is enormous, read as a signed one it is negative.
+c_ffsz = bytearray(good_elf)
+struct.pack_into('>Q', c_ffsz, 64 + 0x20, 0xFFFFFFFFFFFFFFFF)
+open(os.path.join(inp, 'c-filesz-ff.elf'), 'wb').write(bytes(c_ffsz))
 # Test D: a PKG whose dataOffset + dataSize is exactly the file length — no
 # 0x60 trailer behind the data.
 d_pkg = bytearray(good_pkg)
@@ -285,6 +290,7 @@ check_refuse() {
 bad_inputs=("$missing" "$inp/empty.bin" "$inp/ten.bin" "$inp/unreadable.bin" \
     "$inp/cut.elf" "$inp/behind.elf" "$inp/cut.pkg" "$inp/behind.pkg" "$inp/ff.pkg" "$inp/badmagic.pkg" \
     "$inp/a-shboff.elf" "$inp/c-phentsize0.elf" "$inp/c-class32.elf" "$inp/c-note-behind.elf" \
+    "$inp/c-filesz-ff.elf" \
     "$inp/d-no-trailer.pkg" "$inp/e-readonly.pkg")
 
 echo "=== bad-input matrix (new/fixed tools) ==="
