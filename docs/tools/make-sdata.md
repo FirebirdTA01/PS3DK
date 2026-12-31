@@ -88,6 +88,15 @@ All integers are big-endian.
 
 The file is padded with zeros to a multiple of 16 before the footer.
 
+## On a retail PS3
+
+Measured on 2026-12-31 on the console the project tests on, a retail PS3 with
+PS3HEN, for a program started by the PS3DK loader: `cellFsSdataOpen` refuses
+the files this tool writes with `0x80010009` (EPERM), in all five layouts.  The
+console does recognise them as SDATA: for a file that is none it returns
+`0x80010038`.  RPCS3 opens them.  So `hello-sdata` fails on that console.
+Other firmware and a developer console are not tested.
+
 ## Exit status and errors
 
 | Status | When |

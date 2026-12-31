@@ -842,3 +842,18 @@ The six named witnesses are `fp_inout_float_0`, `fp_inout_float_1`,
 `fp_out_float_1`, `vp_inout_float_0`, `vp_inout_float_1`, and
 `vp_out_float_1`. The `_0` form reads the parameter; `_1` writes it first.
 Runtime reduced-precision behavior remains a separate issue.
+
+---
+
+## Two libmstream samples click when their data ends
+
+**Symptom:** `hello-mstream-2` ends with a slight pop, and
+`hello-mstream-ready-effects` clicks once during its last part, the delay; the
+echoes of the delay repeat that click a few times, each one quieter.
+
+**Cause:** the samples, not the mixer. Both stop their stream in the middle of
+a wave, with no fade. For `hello-mstream-ready-effects` this is measured in a
+render of the whole sample: the output never reaches full scale and has no
+other break.
+
+**Planned:** a fade at the end of the data in both samples.

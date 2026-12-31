@@ -53,19 +53,19 @@ The version stamped into builds is generated from the most recent
   `vagconv decode` first.  The sound, its generator and the project files are included.
   `ps3_add_vag(<project.vagproj>)` makes the VAG files of a `vagconv` project file in any CMake build,
   and makes them again when the sound or the project changes.  See `docs/tools/vagconv.md`.
-  Playback on a console has not been tried yet.
+  The sample ran on a PS3.
 
 - **Sample `hello-spu-vag`: up to 64 VAG voices on one SPU.**  Each voice has its own pitch, gains and
   loop.  The SPU program and the PPU share the decoder and the mixer; the sample compares both, and the
-  SPU with `vagconv decode`, before it plays, and prints how long 1, 16 and 64 voices take.  It has not
-  been run on a console yet.
+  SPU with `vagconv decode`, before it plays, and prints how long 1, 16 and 64 voices take.  It ran
+  on a PS3.
 
 - **`libmstream`: VAG streams play.**  A stream with the input type `CELL_MS_ADPCM` was accepted and stayed
   silent; now it sounds, decoded on the SPU, with one or two channels.  The samples follow the platform's
   arithmetic, not that of `vagconv decode`.  `cellMSStreamSetInfo` refuses more than two channels and an
   `initialOffset` outside 0 to 511.
   Guide: `docs/sdk/libmstream.md`; sample: `samples/audio/hello-mstream-vag`, with loops, notes that close
-  themselves and an echo effect of its own.  It has not been run on a console yet.
+  themselves and an echo effect of its own.  It ran on a PS3, and the sound was heard there.
 
 - **Sample `hello-ppu-xmb-icon`: an animated icon on the XMB.**  Its build makes an `ICON1.PAM`
   with `pamftool create` and puts it into the package.  The video and the script that draws it are
