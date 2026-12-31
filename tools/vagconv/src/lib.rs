@@ -29,6 +29,7 @@
 //! OUT_L.vag and OUT_R.vag.
 
 pub mod encoding;
+mod loop_join;
 mod pcm;
 
 use thiserror::Error;
@@ -161,30 +162,47 @@ pub fn decode_block(header: u8, _flags: u8, data: &[u8; 14], hist: &mut [i32; 2]
 /// The winning block's history is written back to `hist` so the next block
 /// starts where the decoder would be (the encoder carries the decoder state).
 pub fn encode_block(samples: &[i16], hist: &mut [i32; 2], header: &mut u8, flags: &mut u8) -> [u8; 16] {
+    let block = choose_block::<false>(samples, hist, [0; 2], 0, 5);
+    *header = block[0];
+    *flags = 0;
+    block
+}
+
+// At loop entry the same nibbles have to work after two different histories.
+// Keep the ordinary single-history search for every other block.
+fn choose_block<const LOOP: bool>(samples: &[i16], hist: &mut [i32; 2], last: [i32; 2], step: i32, filters: u8) -> [u8; 16] {
     let mut block = [0u8; 16];
     let mut best: Option<(i64, u8)> = None; // (squared error, header byte)
     let mut best_nibbles = [0u8; 14];
     let mut best_hist = [0i32; 2];
     for shift in 0u8..=12 {
-        for filter in 0u8..5 {
+        for filter in 0..filters {
             let f0 = FILTER_F0[filter as usize];
             let f1 = FILTER_F1[filter as usize];
-            let mut h = [hist[0], hist[1]];
+            let mut h = *hist;
+            let mut repeat = last;
             let mut err: i64 = 0;
             let mut ok = true;
             let mut nibbles = [0u8; 14];
             for i in 0..28 {
                 let target = samples[i] as i32;
                 let pred = (h[0] * f0 + h[1] * f1 + 32) >> 6;
+                let again = (repeat[0] * f0 + repeat[1] * f1 + 32) >> 6;
                 let mut best_n: Option<(i64, i8)> = None;
                 for n in -8i8..=7 {
                     let value = ((n as i16) << 12 >> shift) as i32;
                     let s = (value + pred).clamp(-32768, 32767);
                     let d = (s - target) as i64;
-                    match best_n {
-                        None => best_n = Some((d * d, n)),
-                        Some((bd, _)) if d * d < bd => best_n = Some((d * d, n)),
-                        _ => {}
+                    let mut cost = d * d;
+                    if LOOP {
+                        // One first play and two repeats. At each join count the
+                        // excess above the source step as one more sample error.
+                        let y = (value + again).clamp(-32768, 32767);
+                        let excess = if i == 0 { ((y - last[0]).abs() - step).max(0) } else { 0 };
+                        cost += 2 * (i64::from(y - target).pow(2) + i64::from(excess).pow(2));
+                    }
+                    if best_n.is_none_or(|(bd, _)| cost < bd) {
+                        best_n = Some((cost, n));
                     }
                 }
                 let (e, n) = best_n.unwrap();
@@ -204,6 +222,9 @@ pub fn encode_block(samples: &[i16], hist: &mut [i32; 2], header: &mut u8, flags
                 let s = (value + pred).clamp(-32768, 32767) as i32;
                 h[1] = h[0];
                 h[0] = s;
+                if LOOP {
+                    repeat = [(value + again).clamp(-32768, 32767), repeat[0]];
+                }
             }
             if !ok {
                 continue;
@@ -225,8 +246,6 @@ pub fn encode_block(samples: &[i16], hist: &mut [i32; 2], header: &mut u8, flags
         }
     }
     let (hdr, _) = best.map(|b| (b.1, b.0)).unwrap_or(((7 << 4) | 7, 0));
-    *header = hdr;
-    *flags = 0;
     // Write the winning block's history back so the next block continues it.
     hist[0] = best_hist[0];
     hist[1] = best_hist[1];
@@ -318,8 +337,12 @@ pub fn encode_vag_channel(samples: &[i16], sample_rate: u32, name: &str, loop_ra
     // --- the sound blocks ---
     let mut hist: [i32; 2] = [0; 2];
     let mut i = 0;
+    let mut intro = [0; 2];
     let mut block_index = 0;
     while block_index < sound_blocks {
+        if loop_range.is_some_and(|(start, _)| start == i as u64) {
+            intro = hist;
+        }
         let mut tail = [0i16; 28];
         let end = (i + 28).min(samples.len());
         tail[..end - i].copy_from_slice(&samples[i..end]);
@@ -359,6 +382,12 @@ pub fn encode_vag_channel(samples: &[i16], sample_rate: u32, name: &str, loop_ra
         out.extend_from_slice(&block);
         i += 28;
         block_index += 1;
+    }
+
+    if let Some((start, end)) = loop_range {
+        let at = VAG_HEADER_SIZE + (1 + start as usize / VAG_SAMPLES_PER_BLOCK) * VAG_BLOCK_SIZE;
+        let (lead, pcm) = samples[..end as usize].split_at(start as usize);
+        loop_join::improve(&mut out[at..], lead, pcm, intro, hist);
     }
 
     // Without a loop, append the terminator block: byte 0 = 00, byte 1 = 07,

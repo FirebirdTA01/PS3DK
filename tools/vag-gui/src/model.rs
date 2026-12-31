@@ -786,6 +786,13 @@ impl Model {
         self.sound.as_ref().is_some_and(|s| s.vag.is_some())
     }
 
+    /// An edit drops the opened blocks until undo restores the original samples.
+    /// The name can be changed in the header without touching those blocks.
+    pub(crate) fn original_vag(&self, range: Option<(u64, u64)>) -> Option<&Vag> {
+        let sound = self.sound.as_ref()?;
+        sound.vag.as_ref().filter(|v| sound.rate == self.opened_rate && v.loop_range == range)
+    }
+
     /// The files that an export writes.
     pub fn outputs(&self) -> Result<Vec<PathBuf>, String> {
         let paths = self.paths(&self.stem)?;
@@ -850,7 +857,7 @@ impl Model {
             return self.start(mode, source, None);
         }
         // With another loop it must be encoded: the loop is in the blocks.
-        if let Some(vag) = sound.vag.as_ref().filter(|vag| self.loop_range() == Ok(vag.loop_range)) {
+        if let Some(vag) = self.loop_range().ok().and_then(|range| self.original_vag(range)) {
             let (files, range) = (vec![vag.bytes.clone()], vag.loop_range);
             return self.play_encoded(mode, &files, range);
         }
@@ -1051,6 +1058,18 @@ impl Model {
             return self.finish(&key, &encoded, then);
         }
         let Some(sound) = &self.sound else { return };
+        // An opened VAG already has its loop flags. Encoding its decoded
+        // samples again could change the join even on an untouched file.
+        if let Some(vag) = self.original_vag(key.1) {
+            let mut file = vag.bytes.clone();
+            if key.0 != vag.name {
+                let name = &mut file[0x20..vagconv::VAG_HEADER_SIZE];
+                name.fill(0);
+                name[..key.0.len()].copy_from_slice(key.0.as_bytes());
+            }
+            self.job = None;
+            return self.finish(&key, &[file], then);
+        }
         let (channels, rate, (name, range)) = (sound.channels.clone(), sound.rate, key.clone());
         let (send, result) = mpsc::channel();
         std::thread::spawn(move || {
@@ -1061,7 +1080,7 @@ impl Model {
         self.job = Some(Job { key, then, result });
     }
 
-    fn finish(&mut self, key: &Key, encoded: &Encoded, then: Then) {
+    fn finish(&mut self, key: &Key, encoded: &[Vec<u8>], then: Then) {
         match then {
             Then::Play(mode) => self.play_encoded(mode, encoded, key.1),
             Then::Export { paths, replace } => {
