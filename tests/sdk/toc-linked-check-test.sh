@@ -33,6 +33,29 @@ while [ $# -gt 0 ]; do
         *) echo "usage: $0 [--ps3dev DIR] [--red-ps3dev DIR] [--regen]" >&2; exit 2 ;;
     esac
 done
+# A pin holds no folders: known-refusals.py cuts every path of a detail to its
+# file or archive member, and keeps both names.  (Runs without a compiler too.)
+py0=python3; command -v $py0 > /dev/null 2>&1 || py0=python
+"$py0" - "$(dirname "$0")/toc-linked-check/known-refusals.py" <<'P' || { echo "toc-linked-check: FAIL: a pinned detail keeps a folder or loses a name"; exit 1; }
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('known_refusals', sys.argv[1])
+k = importlib.util.module_from_spec(spec); spec.loader.exec_module(k)
+cases = [
+    ('/home/u/stage/ppu/lib/libc.a(a-findfp.o) .text.__sinit+0x48: descriptor section: map size 0x30 of .opd in '
+     'C:/SDKs/x/ppu/lib/lp64/libc.a(a-findfp.o) differs from the object\'s 0x58',
+     'libc.a(a-findfp.o) .text.__sinit+0x48: descriptor section: map size 0x30 of .opd in '
+     'libc.a(a-findfp.o) differs from the object\'s 0x58'),
+    ('C:/w/ilp32-a.o .text.draw+0x48: TOC16_HA has no paired access',
+     'ilp32-a.o .text.draw+0x48: TOC16_HA has no paired access'),
+    ('ilp32-a.o .text.draw+0x48: blr at +0x33c: LR is not provably the entry LR there',
+     'ilp32-a.o .text.draw+0x48: blr at +0x33c: LR is not provably the entry LR there'),
+    ('x.o .text.f+0x0: names /a/b/libm.a(s_sin.o)', 'x.o .text.f+0x0: names libm.a(s_sin.o)'),
+]
+bad = [(a, k.normalise(a)) for a, b in cases if k.normalise(a) != b]
+for a, got in bad:
+    print('known-refusals normalise: %r gave %r' % (a, got))
+sys.exit(1 if bad else 0)
+P
 if [ -z "$ps3dev" ]; then
     echo "toc-linked-check: SKIP (set PS3DEV or --ps3dev)"
     exit 0

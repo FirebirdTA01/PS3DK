@@ -38,8 +38,9 @@ COUNTS = {'verified': 'sites_verified', 'refused-sites': 'sites_refused', 'faile
 
 
 def normalise(detail):
-    """Cut a detail's leading path to its file or archive member."""
-    return re.sub(r'^\S*/(?=[^/ ]+ )', '', detail)
+    """Cut every path in a detail to its file or archive member: the leading
+    one, and one inside the reason (a descriptor section names its object)."""
+    return re.sub(r'(?<!\S)\S*/(?=[^/\s]+(?:\s|$))', '', detail)
 
 
 def result_lines(report):
