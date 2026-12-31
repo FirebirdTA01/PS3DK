@@ -13,7 +13,7 @@ fake=$root/tests/sdk/libmstream-worker
 command -v "$CC" > /dev/null 2>&1 || { echo "$name: FAIL no host C compiler ($CC)"; exit 1; }
 flags=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all)
 wrap='-Wl,--wrap=__ps3dk_ms_stream_effective,--wrap=__ps3dk_ms_old_at'   # where the test holds the planner
-parts=(ms_api ms_env_api ms_core_api ms_core ms_dsp ms_mix ms_fx_plan ms_fx_render ms_render ms_fft ms_adpcm worker plain effects host)
+parts=(ms_api ms_env_api ms_core_api ms_lock ms_core ms_dsp ms_mix ms_fx_plan ms_fx_render ms_render ms_fft ms_adpcm worker plain effects host)
 one() {   # one SOURCE_DIR PART OUTPUT FLAGS...: one object
     local dir=$1 part=$2 out=$3 src=$1/$2.c; shift 3
     case $part in
@@ -42,21 +42,20 @@ controls=(
     'ms_api.c@s/if (st->offset > bytes) st->offset = bytes;/if (st->offset > bytes) st->offset = 0;/@a shorter buffer is over at once'
     'ms_api.c@s/^\tms_stream_keep(st);//@Play in the first buffer'
     'ms_api.c@s/^\t\tms_stream_keep(st);//@SetFirstRead goes on at its place'
-    'ms_mix.c@s/__ATOMIC_RELEASE, __ATOMIC_RELAXED)) ms_old_give(what);/__ATOMIC_RELEASE, __ATOMIC_RELAXED)) return;/@eight threads'
     'ms_mix.c@s/^\tms_old_give(p->what);//@a full pool'
     'ms_core.c@s/^\tms_old_give(__atomic_exchange_n.*//@a thousand times'
     'ms_core.c@s/^\t__atomic_store_n(&old_taken, 0, .*//@a new system'
     'ms_core.c@s/n > MS_OLD_CHUNKS) return 0/n > 99u) return 1u/@too long\|AddressSanitizer\|runtime error'
     'ms_core.c@s/if (taken & run << at) { at++; continue; }//@HANG'
-    'ms_mix.c@s/changed || what ? MS_FADE_IN/changed ? MS_FADE_IN/@Play in the first buffer'
-    'ms_mix.c@s/^\t\t\t\t\tmemcpy(r->hist, st->adpcm_hist, sizeof r->hist);//@VAG: Play under way'
+    'ms_mix.c@s/changed || turned || what ? MS_FADE_IN/changed || turned ? MS_FADE_IN/@Play in the first buffer'
+    'ms_mix.c@s/^\t\t\t\t\t\tmemcpy(r->hist, st->adpcm_hist, sizeof r->hist);//@VAG: Play under way'
     'ms_mix.c@s/st->old.calls != p->calls ||/0 ||/@a call while the period is planned'
     'ms_mix.c@s/(old || !what)/1/@a full pool and another volume'
     'ms_mix.c@s/v->step = old->step;//@a change of pitch'
     'ms_mix.c@s/__atomic_exchange_n(&st->old.what, 0, __ATOMIC_ACQ_REL);/__atomic_load_n(\&st->old.what, __ATOMIC_ACQUIRE);/;s/^\tms_old_give(p->what);/\tif (p->what \&\& __atomic_compare_exchange_n(\&st->old.what, \&p->what, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) ms_old_give(p->what);/@a call while the period is planned'
     'ms_mix.c@s/__atomic_exchange_n(&st->old.what, 0, __ATOMIC_ACQ_REL);/__atomic_load_n(\&st->old.what, __ATOMIC_ACQUIRE);/;s/^\tms_old_give(p->what);/\tif (p->what \&\& __atomic_compare_exchange_n(\&st->old.what, \&p->what, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) ms_old_give(p->what);/@after the planner looked\|ERROR'
     'ms_mix.c@s/if (ms_old_planned.stream != s) old_begin/if (ms_planned == NOT_STARTED) old_begin/@comes in the next one'
-    'ms_mix.c@s/if (sys->paused) { old_end(sys, 1);/if (sys->paused) {/@the system is paused between'
+    'ms_mix.c@s/if (sys->now.paused) {/if (sys->paused) {/@the system is paused between'
     'ms_mix.c@s/^\t\t\told_end(sys, 1); ms_planned = NOT_STARTED;$//@a batch fails between'
     'ms_core.c@s/^\tms_old_planned.stream = -1; ms_old_planned.what = 0;.*//@a new system between'
     'ms_mix.c@s/ms_old_planned.state != st->adpcm_state/0/@opened again\|Close, Open and Play\|used again'
@@ -66,7 +65,7 @@ controls=(
     'ms_core.c@/^int ms_stream_play/,/^}/s/^\tst->stop_pending = 0;$//@Play cancels a Stop'
     'ms_core.c@s/^\t\tst->offset = 0; st->adpcm_at = 0; st->frac = 0; .*/\t\tst->frac = 0;/@Play after a finished Stop'
     'ms_core.c@s/^\t\tst->offset = 0; st->adpcm_at = 0; st->frac = 0; .*/\t\tst->offset = 0; st->adpcm_at = 0;/@carried out in a pause sounds like the first one'
-    'ms_core.c@s/^\t\tif (st->input_type != MS_IN_ADPCM) { st->frac = 0; .*//@Play while it plays sounds like the first one'
+    'ms_core.c@s/^\tif (st->input_type != MS_IN_ADPCM) { st->frac = 0; .*//@Play while it plays sounds like the first one'
     'ms_core.c@s/st->late = st->initial_offset != 0;/st->late = 0;/@exactly so many samples late'
     'ms_core.c@s/if (st->late) { st->adpcm_at = 0; st->frac = 0; }/if (st->late) st->frac = 0;/@VAG, 1 channels: Play while it plays waits again'
     'ms_core.c@s/if (st->late) { st->adpcm_at = 0; st->frac = 0; }/if (st->late) st->adpcm_at = 0;/@VAG, 1 channels: Play while it plays waits again, 44100 Hz'
@@ -83,7 +82,7 @@ controls=(
     'ms_mix.c@s/^\t\tif (pause_fade \&\& !stopping) continue;/\t\tst->release_value = release_after; if (pause_fade \&\& !stopping) continue;/@a pause holds the release'
     'ms_core.c@s/st->env_time = 0; st->releasing = 0;/st->releasing = 0;/@Play without a release: the same'
     'ms_core.c@s/st->env_time = 0; st->releasing = 0;/st->env_time = 0;/@Play during it: the same without EnvSetup'
-    'ms_mix.c@s/^\t\t\t\tmemcpy(v->gain, old->gain, sizeof old->gain);$//@the sound of that period, as measured'
+    'ms_mix.c@s/old ? old->gain : st->env_next, /gain, /@the sound of that period, as measured'
     'ms_mix.c@s/memcpy(st->env_next, gain + MS_ENV_BLOCKS,/memcpy(st->env_next, gain,/@the sound of that period, as measured'
 )
 for c in "${controls[@]}"; do

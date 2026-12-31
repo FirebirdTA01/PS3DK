@@ -13,8 +13,8 @@ fail() { echo "libmstream-sulpha: FAIL: $*"; status=1; }
 command -v "$cc" > /dev/null 2>&1 || { echo "libmstream-sulpha: FAIL: no host C compiler ($cc)"; exit 1; }
 
 build() { # <ms_sulpha_api.c> <output>
-    "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -I"$root/sdk/libmstream" -I"$root/tests/sdk/libmstream-host-include" \
-        -idirafter "$root/sdk/include" "$1" "$root/tests/sdk/libmstream-sulpha-host.c" -o "$2"
+    "$cc" -std=c11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -I"$root/sdk/libmstream" -I"$root/tests/sdk/libmstream-host-include" \
+        -idirafter "$root/sdk/include" "$1" "$root/sdk/libmstream/ms_lock.c" "$root/tests/sdk/libmstream-sulpha-host.c" -o "$2"
 }
 
 build "$src" "$work/host" || { echo "libmstream-sulpha: FAIL: build"; exit 1; }
@@ -36,6 +36,7 @@ controls=(
     's/#define MAX_SHAPES 1024/#define MAX_SHAPES 1023/'
     's/#define MAX_SHAPES 1024/#define MAX_SHAPES 1025/'
     's/i < MAX_SHAPES; i++/i < MAX_SHAPES - 1; i++/'
+    's/\tMS_LOCKED();\n\tif (!Name) return/\tif (!Name) return/'
     's/return fail(CELL_MS_ERROR_RESOURCEUNAVAIL);\n}\n\nint cellMSSulphaFileDisconnect/return 0;\n}\n\nint cellMSSulphaFileDisconnect/'
 )
 n=0

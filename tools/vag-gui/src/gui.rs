@@ -670,7 +670,7 @@ impl App {
                 } else if self.model.is_treated() {
                     (ui::Tone::Warning, "An effect has changed samples of this VAG. They are compressed a second time and lose some quality.")
                 } else {
-                    (ui::Tone::Neutral, "Whole blocks: almost no quality is lost. The sound after an edit can change very slightly, mostly right behind it.")
+                    (ui::Tone::Neutral, "Whole blocks keep later samples aligned. The sound can change slightly near the edit.")
                 };
                 ui::field_message(ui, tone, text);
             }
@@ -706,8 +706,13 @@ impl App {
             if let Ok(Some((start, end))) = self.model.loop_range() {
                 let behind = len as u64 - end;
                 let mut text = format!("Blocks {} to {}, {} samples.", start / 28, end / 28 - 1, end - start);
-                if behind > 0 && !wav {
-                    text += &format!(" The {behind} samples behind the end are not written.");
+                if !wav && self.model.original_vag(Some((start, end))).is_none() {
+                    if behind > 0 {
+                        text += &format!(" The {behind} samples behind the end are not written.");
+                    }
+                    if self.model.from_vag() {
+                        text += " A new loop can change the sound slightly from the loop start on to reduce clicks on repeats.";
+                    }
                 }
                 ui::field_message(ui, ui::Tone::Neutral, &text);
             }

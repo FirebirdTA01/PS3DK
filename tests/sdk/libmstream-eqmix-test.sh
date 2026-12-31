@@ -10,8 +10,8 @@ name=libmstream-eqmix-test
 src=$root/sdk/libmstream
 build() {   # build SOURCE_DIR OUTPUT_PREFIX
     "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -I"$1" -o "$2-fft" "$root/tests/sdk/libmstream-fft-host.c" "$1/ms_fft.c" -lm &&
-    "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -I"$1" -o "$2-mix" "$root/tests/sdk/libmstream-eqmix-host.c" \
-        "$1/ms_core.c" "$1/ms_dsp.c" "$1/ms_mix.c" "$1/ms_adpcm.c" "$1/ms_fx_plan.c" "$1/ms_render.c" "$1/ms_fft.c" -lm
+    "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -I"$1" -I"$root/tests/sdk/libmstream-host-include" -o "$2-mix" "$root/tests/sdk/libmstream-eqmix-host.c" \
+        "$1/ms_lock.c" "$1/ms_core.c" "$1/ms_dsp.c" "$1/ms_mix.c" "$1/ms_adpcm.c" "$1/ms_fx_plan.c" "$1/ms_render.c" "$1/ms_fft.c" -lm
 }
 status=0
 build "$src" "$work/good" || { echo "$name: FAIL build"; exit 1; }
@@ -28,15 +28,15 @@ controls=(
     'mix ms_render.c s/kept\[n \* MS_CHANNELS + sp\] += blocks/(void)kept; out[n * MS_CHANNELS + sp] += 0.0f * blocks/'
     'mix ms_core.c s/if (g == 0.0f || ((paths\[p\].time ? 0 : own) | paths/if (g == 0.0f || ((uint32_t)eq | paths/;s/paths\[p\].eq) != eq) continue;/paths[p].eq) != (uint32_t)eq) continue;/'
     'mix ms_core.c s/\tms_render_reset();//'
-    'mix ms_mix.c s/changed || what ? MS_FADE_IN : 0/0/'
-    'mix ms_mix.c s/was = st->fade_in ? silence : /was = /'
-    'mix ms_mix.c s/if (changed || st->fade_in || !st->dry_known) memcpy/if (changed || !st->dry_known) memcpy/'
-    'mix ms_mix.c s/memcpy(base->dry, was, sizeof/memcpy(base->dry, dry, sizeof/'
+    'mix ms_mix.c s/changed || turned || what ? MS_FADE_IN : 0/0/'
+    'mix ms_mix.c s/was = as->fade_in ? silence : /was = /'
+    'mix ms_mix.c s/if (changed || as->fade_in || !as->dry_known) memcpy/if (changed || !as->dry_known) memcpy/'
+    'mix ms_mix.c s/memcpy(v->dry, was, sizeof/memcpy(v->dry, dry, sizeof/'
     'mix ms_mix.c s/dst\[i\] \*= e\[i\]/dst[i] = e[i]/'
     'mix ms_mix.c s/if (own || (eqs \&\& shared != eqs))/if (own || (eqs \&\& shared < 0))/'
     'mix ms_mix.c s/failed ? MS_BATCH_RESTART : MS_BATCH_FIRST/failed ? MS_BATCH_FIRST : MS_BATCH_FIRST/'
     'mix ms_render.c s/if (batch == MS_BATCH_RESTART) ms_render_reset();//'
-    'mix ms_mix.c s/{ ms_planned = planned; break; }/{ }/'
+    'mix ms_mix.c s/{ span_keep(st, as); ms_planned = planned; break; }/{ span_keep(st, as); }/'
     'mix ms_mix.c s/\&env_after, \&release_after);/\&env_after, \&release_after); st->release_value = release_after;/'
     'mix ms_core.c s/next->eq | own/own/'
     'mix ms_core.c s/paths\[p\].eq) != eq) continue;/(uint32_t)eq) != eq) continue;/'

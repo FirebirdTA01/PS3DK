@@ -135,10 +135,10 @@ opened samples gives the file as it was.
 
 ### Whole blocks of a VAG
 
-A VAG file holds blocks of 28 samples.  As long as the sound stays on them, encoding
-it again loses almost nothing: what is before an edit stays the same, and what is
-after it can change very slightly, mostly right behind the edit.  An edit that
-moves the sound off its blocks compresses everything after it a second time.
+A VAG file holds blocks of 28 samples.  An edit in whole blocks keeps the later
+samples aligned.  The sound can change slightly near the edit and at the start
+of a loop.  An edit that moves the sound off its blocks compresses everything
+after it a second time.
 
 So with an opened VAG the switch **Whole blocks** is on.  The selection and the
 cursor go to multiples of 28 samples, with the mouse and with numbers, and so does
@@ -209,8 +209,9 @@ opened VAG is compressed a second time as a whole.
 Switch on **The sound repeats** and type the start and the end in samples.  Both
 must be multiples of 28, one block, as for `vagconv encode --loop`.  A wrong value
 is never rounded: the field turns red, and the valid values beside it are offered
-as buttons.  Sound behind the loop end is not written into a VAG, and the window says how
-many samples that is.
+as buttons.  When encoding a new loop, the window shows how many samples after
+the loop end will be left out.  Saving an opened VAG with its original samples,
+rate and loop keeps all its blocks, including any after the end flag.
 
 The ends can also be dragged in the waveform.  They then go to the nearest block, and
 at least one block stays between them.
@@ -268,8 +269,10 @@ as they are, also those behind the loop end, but not the loop; the window says s
 To keep a sound for later work, export it as both.  VAG is proposed, except for an
 unedited VAG, where it is WAV.  Your choice stays until the next file is opened.
 
-To change only the loop or the name of a VAG, open it, set them and choose VAG.  Its
-samples then stay exactly the same up to the end of the new file.
+To change only the loop or the name of a VAG, open it, set them and choose VAG.
+With the original loop, the sound blocks stay exactly as they were, even if you
+rename the sound. A new loop can change the sound slightly from the loop start
+on to reduce clicks on repeats.
 
 `NAME` is proposed from the opened file.  When the export would write over that file, it
 is `NAME_edited`.  A name that you type stays.  While **Export** is grey, a hint on
