@@ -652,9 +652,11 @@ load or store by itself only where it knows the address to be aligned to
 size and joined accesses use at most 4 bytes at a time.  An access the
 source makes with an 8-byte type of full alignment (a `double`, a 64-bit
 integer, a struct aligned to 8 bytes) is unchanged, and so are saved
-registers, spills and arguments.  A 64-bit integer that the source places
-below 8-byte alignment, a member of a packed struct or a type declared with
-`aligned(4)`, is read and written as two halves, like a copy.  Code size grows by about 1 % in the SDK libraries and 2 % in
+registers, spills and arguments.  A 64-bit integer or a `double` that the
+source places below 8-byte alignment is read and written in smaller pieces,
+like a copy: a member of a packed struct or of a struct under
+`#pragma pack(4)`, a type declared with `aligned(4)`, each part of a
+`_Complex double`.  Code size grows by about 1 % in the SDK libraries and 2 % in
 the samples.
 
 **When to use `-mdword-access=any`.**  It gives the earlier code back for
