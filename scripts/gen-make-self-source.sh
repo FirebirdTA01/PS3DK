@@ -115,6 +115,6 @@ n_reader=$(grep -c 'ps3dk_read_file(filename' "$dst" || true)
 # After the ELF header pointer is set, bound-check it against the file length.
 n_hdr=$(grep -c '^  input_elf_header = (Elf64_Ehdr\*)input_elf_data;$' "$dst" || true)
 [[ "$n_hdr" -eq 1 ]] || die "expected one input_elf_header assignment in the generated copy, found $n_hdr"
-sed -i 's|^  input_elf_header = (Elf64_Ehdr\*)input_elf_data;$|  input_elf_header = (Elf64_Ehdr*)input_elf_data;\n  ps3dk_check_elf(input_elf_data, (int64_t)input_elf_len, NULL); /* PS3DK: bound-check the ELF headers */|' "$dst"
+sed -i 's|^  input_elf_header = (Elf64_Ehdr\*)input_elf_data;$|  input_elf_header = (Elf64_Ehdr*)input_elf_data;\n  ps3dk_check_elf(input_elf_data, (int64_t)input_elf_len, argv[1]); /* PS3DK: bound-check the ELF headers */|' "$dst"
 n_chk=$(grep -c 'ps3dk_check_elf(input_elf_data' "$dst" || true)
 [[ "$n_chk" -eq 1 ]] || die "the ELF check did not land in $dst"

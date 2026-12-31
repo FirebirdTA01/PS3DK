@@ -71,7 +71,7 @@ new = '''		/* PS3DK: read and check the input before any header field is used.
 			int64_t ps3dk_len = ps3dk_read_file(iofile[0], &ps3dk_data);
 			elf_data = (char *)ps3dk_data;
 			elf_len = (int)ps3dk_len;
-			ps3dk_check_elf((const unsigned char *)elf_data, (int64_t)elf_len, NULL);
+			ps3dk_check_elf((const unsigned char *)elf_data, (int64_t)elf_len, iofile[0]);
 		}
 
 		elf_read_elf_header(elf_data,&elf_header);

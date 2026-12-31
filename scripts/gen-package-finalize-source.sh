@@ -74,10 +74,10 @@ old = '''  FILE *f=fopen(argv[1], "rb");
 new = '''  /* PS3DK: read and check the file before any header field is used. */
   int64_t nlen64 = ps3dk_read_file(argv[1], &data);
   int nlen = (int)nlen64;
-  if (nlen < 0x80) ps3dk_refuse("file is shorter than its PKG header (0x80 bytes)", argv[1]);
+  if (nlen < 0x80) ps3dk_refuse(argv[1], "file is shorter than its PKG header (0x80 bytes)");
   {
     uint32_t magic = ((uint32_t)data[0]<<24)|((uint32_t)data[1]<<16)|((uint32_t)data[2]<<8)|data[3];
-    if (magic != 0x7F504B47u) ps3dk_refuse("not a PKG file (bad magic)", argv[1]);
+    if (magic != 0x7F504B47u) ps3dk_refuse(argv[1], "not a PKG file (bad magic)");
   }
 '''
 if old not in s:
@@ -104,18 +104,42 @@ old = '''  int data_offset = get_u64(&(header->dataOffset));
 '''
 new = '''  int data_offset = get_u64(&(header->dataOffset));
   int data_size = get_u64(&(header->dataSize));
-  /* PS3DK: the offsets and sizes must lie inside the file.  Computed in 64 bits
-   * and compared by subtraction so a huge or negative value cannot wrap. */
+  /* PS3DK: the offsets and sizes must lie inside the file, and at least 0x60
+   * bytes must follow the data: the tool clears 0x60 bytes behind the data
+   * (memset(&data[data_offset+data_size], 0, 0x60)).  Computed in 64 bits and
+   * compared by subtraction so a huge or negative value cannot wrap. */
   {
     uint64_t off = get_u64(&(header->dataOffset));
     uint64_t sz  = get_u64(&(header->dataSize));
     uint64_t len = (uint64_t)nlen;
-    if (off > len || sz > len - off)
-      ps3dk_refuse("PKG dataOffset + dataSize lies behind the end of the file", argv[1]);
+    if (off > len || sz > len - off || (len - off) - sz < 0x60)
+      ps3dk_refuse(argv[1], "PKG dataOffset + dataSize + 0x60 trailer lies behind the end of the file");
   }
 '''
 if old not in s:
     sys.stderr.write("[gen-package-finalize-src] ERROR: the data_offset/data_size block did not match; upstream changed\n")
+    sys.exit(1)
+s = s.replace(old, new, 1)
+open(path, 'w', encoding='utf-8').write(s)
+PYEOF
+
+# Anchor 4: the write-back fopen is unchecked: a file that may be read but not
+# written crashes at fwrite.  Refuse with one message, exit 1, file unchanged.
+# The write-back opens argv[1] again after the checks, so the refusal happens
+# before anything is written.
+n_wb=$(grep -c 'FILE \*g = fopen(argv\[1\], "wb");' "$src" || true)
+[[ "$n_wb" -eq 1 ]] || die "expected one write-back fopen line in $src_name, found $n_wb"
+python3 - "$dst" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path, 'r', encoding='utf-8').read()
+old = '''  FILE *g = fopen(argv[1], "wb");
+'''
+new = '''  FILE *g = fopen(argv[1], "wb");
+  if (!g) { ps3dk_refuse(argv[1], "cannot open for writing"); }
+'''
+if old not in s:
+    sys.stderr.write("[gen-package-finalize-src] ERROR: the write-back fopen did not match; upstream changed\n")
     sys.exit(1)
 s = s.replace(old, new, 1)
 open(path, 'w', encoding='utf-8').write(s)
@@ -126,5 +150,7 @@ n_chk=$(grep -c 'ps3dk_read_file(argv\[1\]' "$dst" || true)
 [[ "$n_chk" -eq 1 ]] || die "the checked read did not land in $dst"
 n_magic=$(grep -c 'not a PKG file' "$dst" || true)
 [[ "$n_magic" -eq 1 ]] || die "the magic check did not land in $dst"
-n_rng=$(grep -c 'dataOffset + dataSize lies behind' "$dst" || true)
+n_rng=$(grep -c 'dataOffset + dataSize + 0x60 trailer' "$dst" || true)
 [[ "$n_rng" -eq 1 ]] || die "the range check did not land in $dst"
+n_wb_chk=$(grep -c 'cannot open for writing' "$dst" || true)
+[[ "$n_wb_chk" -eq 1 ]] || die "the write-back check did not land in $dst"
