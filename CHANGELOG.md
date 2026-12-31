@@ -300,6 +300,13 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **A program that fills a vertex buffer by struct assignment or `memcpy` no longer stops on a PS3.**
+  The PPU compiler joined such writes into 8-byte stores at addresses that are not a multiple of 8,
+  and one of those into RSX memory stops the program on hardware (RPCS3 draws it).  It now makes an
+  8-byte integer load or store by itself only where the address is known to be aligned to 8 bytes
+  (GCC patch 0105).  `-mdword-access=any` gives the earlier code for a file that never touches such
+  memory.  Rebuild programs and libraries built with an earlier release.  See
+  [known issues](docs/known-issues.md#an-8-byte-store-the-compiler-makes-into-rsx-memory-stops-the-program-on-hardware).
 - **The Linux GDB no longer needs the Python library of the machine that built it.**  The packaged one did not start without `libpython3.14`.
 - **`ps3dk-prof-viewer`, `sfo-gui` and `xmb-media` of the Linux package start on Ubuntu 24.04 again.**  They needed a newer glibc, and so did GDB.  The libraries the Linux packages need are in [docs/building.md](docs/building.md#running-the-linux-packages-of-a-release).
 - **Cg vector constructors can use part of the final argument.** For example,

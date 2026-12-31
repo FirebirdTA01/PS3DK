@@ -1525,6 +1525,11 @@ jobs:
       # thread on hardware).
       - name: Test FP loads and stores stay off under-aligned memory
         run: bash tests/sdk/ppu-fp-alignment-codegen-test.sh
+      # No 8-byte integer load or store made by the compiler below 8-byte
+      # alignment (GCC patch 0105: such a store into RSX memory stops the
+      # program on hardware).
+      - name: Test the compiler makes no 8-byte access below 8-byte alignment
+        run: bash tests/sdk/ppu-dword-access-codegen-test.sh
       - name: Float loads and stores keep a displacement that is a multiple of 4 (patch 0064)
         run: bash tests/sdk/ppu-fp-displacement-codegen-test.sh
       - name: A loop vectorised with factor 1 keeps no single realignment mask (patch 0082)
