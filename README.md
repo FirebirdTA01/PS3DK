@@ -1,12 +1,12 @@
 # PS3 Custom Toolchain
 
-A modern, open-source toolchain and SDK for the PlayStation 3. It is C++17-first on both the PowerPC 64 PPU and the Synergistic Processing Units (SPU), with GCC 16.1.0 on both PPU and SPU (the SPU backend is forward-ported from GCC 9.5.0, the last release that carried it). The PPU compiler builds C++ as GNU C++17 by default; C++20 and C++23 are one `-std=` option away.
+A modern, open-source toolchain and SDK for the PlayStation 3. It is C++17-first on both the PowerPC 64 PPU and the Synergistic Processing Units (SPU), with GCC 16.2.1 on both PPU and SPU. That is the GCC 16 release branch at the fixed commit c918cc469, not an official release; the SPU backend is forward-ported from GCC 9.5.0, the last release that carried it. The PPU compiler builds C++ as GNU C++17 by default; C++20 and C++23 are one `-std=` option away.
 
 The SDK now has its own runtime, native cell-style headers, NID/FNID-driven stub archives, fragment-shader tooling, and CMake sample flow. PSL1GHT remains a supported front-end for existing homebrew, while new code can use either PSL1GHT-style or cell-style APIs against the same installed runtime.
 
 ## Current status
 
-- **Toolchain:** PPU GCC 16.1.0, SPU GCC 16.1.0, binutils 2.42, newlib 4.4.0, and PPU GDB 14.2 build and install end-to-end on Linux. libstdc++ has the POSIX thread model (`std::thread`, `std::mutex` and friends).
+- **Toolchain:** PPU GCC 16.2.1, SPU GCC 16.2.1 (branch commit c918cc469), binutils 2.42, newlib 4.4.0, and PPU GDB 14.2 build and install end-to-end on Linux. libstdc++ has the POSIX thread model (`std::thread`, `std::mutex` and friends).
 - **PPU ABI:** default PPU binaries use ELF64 with 32-bit C pointers for CellOS compatibility. `-mlp64` selects the LP64 multilib. `-mpsl1ght` builds PSL1GHT code the way PSL1GHT's toolchain did (LP64, GCC 7-era C accepted, libm in the default link); the PSL1GHT tool names (`ppu-gcc`, `ppu-g++`, ...) imply it, so PSL1GHT Makefiles build unchanged. Plain `char` is signed in the default data model, `wchar_t` is 16 bits in both, and the `E*` names LV2 defines take its status codes. Objects and archives built by a GCC 12.4 release must be rebuilt. See [docs/abi/cellos-lv2-abi-spec.md](docs/abi/cellos-lv2-abi-spec.md).
 - **C dialect:** GCC 16 builds C as GNU C23, and an implicit function declaration is an error.
  - **SDK export coverage:** 4338 of 4805 tracked exports (90.3%) across 99 tracked libraries are covered by the v0.28.8 install tree; 95 libraries are complete, and the remaining gaps are in `libm_stub`, `libstdc++_stub`, `libsync2_stub` and `liblv2_stub`. The full generated matrix is in [docs/coverage.md](docs/coverage.md).
@@ -22,8 +22,8 @@ The repo is growing from a refreshed ps3dev/PSL1GHT baseline into a fuller SDK u
 
 | Component | Version | Target | Purpose |
 |---|---|---|---|
-| GCC (PPU) | **16.1.0** | `powerpc64-ps3-elf` | PowerPC 64 cross-compiler for the PPE |
-| GCC (SPU) | **16.1.0** | `spu-elf` | Cross-compiler for the SPE's SPU cores + `libgcc` cache manager |
+| GCC (PPU) | **16.2.1**, branch commit c918cc469 | `powerpc64-ps3-elf` | PowerPC 64 cross-compiler for the PPE |
+| GCC (SPU) | **16.2.1**, branch commit c918cc469 | `spu-elf` | Cross-compiler for the SPE's SPU cores + `libgcc` cache manager |
 | Binutils | **2.42** | both targets | Assembler, linker, `ar` / `objcopy` / `nm` / `strip` for both PPU and SPU; small PS3 patch series for each target (`patches/ppu/binutils-2.42`, `patches/spu/binutils-2.42`) |
 | Newlib | **4.4.0** | both targets | C standard library + PS3 `libsysbase` / `libgloss` lv2 syscall glue (CRT0, `_write_r` / `_sbrk_r` / `_read_r` etc.) |
 | GDB | **14.2** | PPU | Debugger for RPCS3's gdbstub and (eventually) real-hardware targets |
@@ -72,7 +72,7 @@ The Windows SDK zip `ps3-sdk-vX.Y.Z-windows-x86_64.zip` is attached to every rel
    cd "%PS3DK%"
    setup.cmd
    ```
-4. **Check the compilers.** Both print `(GCC) 16.1.0`:
+4. **Check the compilers.** Both print `(GCC) 16.2.1 20261231`:
    ```cmd
    powerpc64-ps3-elf-gcc.exe --version
    spu-elf-gcc.exe --version

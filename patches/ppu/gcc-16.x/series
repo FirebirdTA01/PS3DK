@@ -78,4 +78,7 @@
 0101-cell64lv2-mprx-gc-sections.patch
 0102-cell64lv2-lane-compare-in-vector-unit.patch
 0103-vect-realign-with-one-token-only-when-right.patch
-0104-vect-order-of-grouped-accesses-pr127407.patch
+0105-cell64lv2-no-dword-access-below-8-byte-alignment.patch
+0107-sccvn-head-padding-of-partial-def-pr128322.patch
+0108-scev-overflowed-step-in-any-chrec-pr128482.patch
+0109-rs6000-atomic-result-register-overlap.patch

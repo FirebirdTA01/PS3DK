@@ -170,6 +170,22 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **Both compilers are now GCC 16.2.1, branch commit c918cc469; rebuild programs and libraries built with an earlier package.**
+  The PPU and SPU compilers are built from one fixed commit of GCC's own 16 release branch
+  (c918cc469, 2026-12-31) in place of 16.1.0.  It is not an official GCC release: it is 16.2.0 plus
+  the repairs the GCC project has made on that branch since, among them repairs for code that
+  16.1.0 could compile with a wrong result at `-O1` and above.  Such code is rare and the
+  SDK's own tests did not show it, but the fault gives no message, so the move is made for every
+  program.  Two further repairs from the GCC main line that the branch does not have yet (GCC PR 128322
+  and PR 128482) are carried as patches.  The compilers print `16.2.1 20261231`.  Objects and libraries from an earlier package
+  must be rebuilt: a few internal libstdc++ names used by `std::format` and by the `<chrono>`
+  leap second tables are gone, so an old object that uses them no longer links.  Speed against
+  16.1.0, measured on a PS3: of 18 PPU loops one is slower (inflate, 1.6 %); of 8 SPU loops two are
+  slower (1.7 % and 1.0 %) and one is faster (0.8 %); the others are level.  The reasons are in
+  [docs/design/gcc-transition.md](docs/design/gcc-transition.md#the-compiler-version-gcc-1621-branch-commit-c918cc469).
+- **A thread that may throw a C++ exception needs at least 16 KiB of stack.**  With `-mlp64` the first
+  throw uses about 9 KiB; this is so with the earlier compiler too.  The `pthread` default is 64 KiB.
+
 - **`rsx-cg-compiler` does less work to compile large shaders and emits the same programs.**  Dead code
   elimination indexes the definitions once and removes unused instructions in one pass per block.
   Compiling one large fragment shader took 16.53 billion host instructions, down from 31.34 billion;
@@ -305,6 +321,32 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **SPU: `x = a.fetch_add(x)` and the other atomic operations that return the old value no longer compute with the old value twice.**
+  When the result of `fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor` or `fetch_nand`
+  (`std::atomic`, `<stdatomic.h>`, the `__atomic_` and `__sync_` builtins) went back into the variable
+  that was also the value operand, the SPU compiler stored old + old where old + x is right, at `-O1`
+  and above, in every size.  Packages up to v0.39.0 have the fault; rebuild SPU code that uses this
+  form (GCC patch spu 0061).
+- **PPU: the same form with an 8-byte value, and with `-mlp64` an atomic whose result is assigned to the pointer it was called through.**
+  `x = a.fetch_add(x)` with a 64-bit `x` computed old + old in both data models, and with 64-bit
+  pointers `p = (T *)__atomic_fetch_add(p, 1, ...)` (every operation, exchange and compare-and-swap)
+  stored through the value it had just loaded.  Wrong code at `-O1` and above; packages up to
+  v0.39.0 have the fault.  Atomics without such an overlap compile to the same instructions as
+  before (GCC patch ppu 0109).
+- **A program that fills a vertex buffer by struct assignment or `memcpy` no longer stops on a PS3.**
+  The PPU compiler joined such writes into 8-byte stores at addresses that are not a multiple of 8,
+  and one of those into RSX memory stops the program on hardware (RPCS3 draws it).  It now makes an
+  8-byte integer load or store by itself only where the address is known to be aligned to 8 bytes
+  (GCC patch 0105).  `-mdword-access=any` gives the earlier code for a file that never touches such
+  memory.  The rule has a price, measured on a PS3: decompressors are 2 to 6 % slower, a loop that
+  does nothing but copy 20 bytes or more through places of 4-byte alignment is up to 59 % slower,
+  and a draw call sequence is 15 % faster.  Rebuild programs and libraries built with an earlier release.  See
+  [known issues](docs/known-issues.md#an-8-byte-store-the-compiler-makes-into-rsx-memory-stops-the-program-on-hardware).
+- **A loop whose `unsigned char` or `unsigned short` counter steps down no longer gets a wrong constant at `-O2` and `-O3`.**
+  The PPU and SPU compilers of earlier packages (GCC 16.1.0) could replace a value computed from such a counter, for example
+  `byte >> bits` with `bits` going 6, 4, 2, 0, by its first value.  The program then gave wrong results
+  without a message.  This is the upstream repair of GCC PR 125291; the compiler source of this release contains it.
+  Rebuild programs and libraries built with an earlier release.
 - **The Linux GDB no longer needs the Python library of the machine that built it.**  The packaged one did not start without `libpython3.14`.
 - **`ps3dk-prof-viewer`, `sfo-gui` and `xmb-media` of the Linux package start on Ubuntu 24.04 again.**  They needed a newer glibc, and so did GDB.  The libraries the Linux packages need are in [docs/building.md](docs/building.md#running-the-linux-packages-of-a-release).
 - **Cg vector constructors can use part of the final argument.** For example,

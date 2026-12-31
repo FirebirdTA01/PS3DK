@@ -624,6 +624,93 @@ Copy such fields out with `memcpy`.
 
 ---
 
+## An 8-byte store the compiler makes into RSX memory stops the program on hardware
+
+**Status:** fixed in the compiler (GCC patch 0105, `-mdword-access=word`, the
+default).  Programs built with an earlier release need a rebuild.
+
+**Symptom.**  On a real PS3, a program that fills a vertex buffer in RSX
+local memory stops at the line that writes it: nothing is drawn, and the
+process has to be ended from outside.  RPCS3 does not model the fault, so
+the same program draws there.
+
+The cause is an 8-byte integer store (`std`) or load (`ld`) at an address
+that is not a multiple of 8, into that memory.  The source has no such
+access; the compiler made it from narrower ones:
+- assigning a struct of floats, 28 bytes with 4-byte alignment, into an
+  array compiled at -O2 to `std` at offsets 28, 36 and 44;
+- `memcpy` and `memset` of a small constant size, also through `void *`
+  and `char *`, compiled to `ld` and `std` at any address;
+- neighbouring 4-byte stores were joined into one `std`.
+
+**Workaround for an earlier release.**  Compile the files that write to RSX
+memory with `-mstrict-align`.
+
+**Fix.**  With `-mdword-access=word` the compiler makes an 8-byte integer
+load or store by itself only where it knows the address to be aligned to
+8 bytes.  Everywhere else a copy, a clear, a `memcpy` or `memset` of constant
+size and joined accesses use at most 4 bytes at a time.  An access the
+source makes with an 8-byte type of full alignment (a `double`, a 64-bit
+integer, a struct aligned to 8 bytes) is unchanged, and so are saved
+registers, spills and arguments.  A 64-bit integer or a `double` that the
+source places below 8-byte alignment is read and written in smaller pieces,
+like a copy: a member of a packed struct or of a struct under
+`#pragma pack(4)`, a type declared with `aligned(4)`, each part of a
+`_Complex double`.  Measured between two builds of the whole package that differ only by this
+change, the SDK libraries have 1.4 % more instructions (1.9 % in the LP64
+libraries), the compiler's own libraries 0.3 %, and the port libraries
+0.5 %; newlib and all SPU code are identical.  The samples grow by about
+2 %.
+
+**What it costs in time, measured on a PS3.**  One program holds the same 18
+small loops three times: compiled with `-mdword-access=word`, with
+`-mdword-access=any`, and by a compiler that does not have the rule.  Every
+loop is timed at eight stack positions and the results of the three copies
+are compared (all equal).  The two copies without the rule agree within
+0.5 % in every loop but two (float vector 0.9 %, draw calls 2 %).  Time with
+`word` divided by time with `any`:
+
+| Loop | `word` / `any` |
+|---|---|
+| LZO1X decompressor | 1.06 |
+| inflate | 1.06 |
+| LZMA decompressor | 1.02 |
+| struct of floats assigned in a loop, 12 bytes | 1.05 |
+| the same, 20 bytes | 1.18 |
+| the same, 28 bytes | 1.58 |
+| the same, 36 bytes | 1.45 |
+| `memcpy` of 8 bytes through `void *` | 0.90 |
+| the same, 12 bytes | 1.04 |
+| the same, 16 bytes | 0.99 |
+| the same, 28 bytes | 1.59 |
+| the same, 32 bytes | 1.51 |
+| the same, 64 bytes | 1.37 |
+| 64-bit hash read from bytes | 0.97 |
+| command buffer writer | 1.00 |
+| float vector and matrix loops | 1.00, 0.99 |
+| draw call sequence through the SDK's command functions | 0.85 |
+
+So a loop that does nothing but copy 20 bytes or more through places of
+4-byte alignment is up to 59 % slower: the copy has twice the loads and
+stores (14 against 8 for 28 bytes).  The decompressors are 2 to 6 % slower.
+The draw call sequence is 15 % faster and the 8-byte `memcpy` 10 % faster
+with the rule; the cause of these two was not examined.  A program that
+mixes such copies with other work sees a correspondingly smaller part of
+these numbers.
+
+**When to use `-mdword-access=any`.**  It gives the earlier code back for
+one file: 8-byte accesses at any address.  Use it only for a file whose data
+never lies in RSX memory and whose inner loop copies short runs of bytes
+through `char` or `void` pointers, such as a decompressor, or assigns structs
+of 20 bytes or more that have 4-byte alignment, when a measurement shows that
+the file is slower without it (the table above gives the size of the effect
+on a PS3).  Do not use it for
+code that writes vertices, textures or commands.  It cannot help when the
+source itself stores a 64-bit value through a misaligned pointer: write
+such a value in two 4-byte halves.
+
+---
+
 ## A small struct passed by value can be used whole as an address
 
 **Status:** fixed in v0.23.0: the compiler forms every address from a zero-extended

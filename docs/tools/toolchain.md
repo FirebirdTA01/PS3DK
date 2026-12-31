@@ -10,8 +10,8 @@ page; see the [tool index](README.md).
 
 | Component | Version | Target triple | Purpose |
 |---|---|---|---|
-| GCC (PPU) | 16.1.0 | `powerpc64-ps3-elf` | C, C++ and assembler for the PPE |
-| GCC (SPU) | 16.1.0 | `spu-elf` | C, C++ and assembler for the SPUs, plus the `libgcc` software cache manager. The SPU backend is forward-ported from GCC 9.5.0, the last release that carried it. |
+| GCC (PPU) | 16.2.1, branch commit c918cc469 | `powerpc64-ps3-elf` | C, C++ and assembler for the PPE |
+| GCC (SPU) | 16.2.1, branch commit c918cc469 | `spu-elf` | C, C++ and assembler for the SPUs, plus the `libgcc` software cache manager. The SPU backend is forward-ported from GCC 9.5.0, the last release that carried it. |
 | binutils | 2.42 | both | `as`, `ld`, `ar`, `ranlib`, `objcopy`, `objdump`, `nm`, `strip`, `readelf`, `size`, `strings`, `addr2line`, `c++filt`; a small PS3 patch series for each target (`patches/ppu/binutils-2.42`, `patches/spu/binutils-2.42`) |
 | newlib | 4.4.0 | both | C library, with the PS3 `libsysbase` / lv2 syscall glue (CRT0, `_write_r`, `_sbrk_r`, `_read_r` and so on) |
 | GDB | 14.2 | PPU only | `powerpc64-ps3-elf-gdb`, for RPCS3's GDB server |

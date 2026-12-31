@@ -1525,6 +1525,11 @@ jobs:
       # thread on hardware).
       - name: Test FP loads and stores stay off under-aligned memory
         run: bash tests/sdk/ppu-fp-alignment-codegen-test.sh
+      # No 8-byte integer load or store made by the compiler below 8-byte
+      # alignment (GCC patch 0105: such a store into RSX memory stops the
+      # program on hardware).
+      - name: Test the compiler makes no 8-byte access below 8-byte alignment
+        run: bash tests/sdk/ppu-dword-access-codegen-test.sh
       - name: Float loads and stores keep a displacement that is a multiple of 4 (patch 0064)
         run: bash tests/sdk/ppu-fp-displacement-codegen-test.sh
       - name: A loop vectorised with factor 1 keeps no single realignment mask (patch 0082)
@@ -1602,6 +1607,30 @@ jobs:
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that a vector is kept for the next iteration only when that is right
         run: bash tests/sdk/vect-kept-vector-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      # A narrow unsigned counter that steps down keeps its values at -O2 and
+      # -O3 (GCC PR125291, repaired upstream in the pinned source).
+      - name: Test a narrow counter that steps down keeps its values
+        run: bash tests/sdk/scev-narrow-step-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      # A bit-field read after a bit-field store and a byte store into the
+      # same word stays a read (GCC PR128322: ppu 0107, spu 0059).
+      - name: Test a bit-field read after mixed stores stays a read
+        run: bash tests/sdk/sccvn-bitfield-store-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      # The value after a loop is not computed from a step that overflowed
+      # (GCC PR128482: ppu 0108, spu 0060).
+      - name: Test the value after a loop with a step of INT_MIN
+        run: bash tests/sdk/scev-step-overflow-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      # An atomic whose result goes back into its value operand or its
+      # pointer (ppu 0109, spu 0061).
+      - name: Test atomics whose result register is an operand
+        run: bash tests/sdk/atomic-result-overlap-test.sh
 
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that SPU vector comparisons stay in vectors
@@ -1745,7 +1774,7 @@ jobs:
       - name: Test the SPU lowpart regression verdict with host syscall stubs
         run: bash tests/host/spu-lowpart-spill-verdict-test.sh
 
-      # build-ppu-toolchain.sh builds GCC 16.1.0 only: other --gcc values and a
+      # build-ppu-toolchain.sh builds GCC 16.2.1 only: other --gcc values and a
       # prefix holding an earlier GCC 12.4 are refused (--print-config, no build).
       - name: Test the PPU GCC version selection
         run: bash tests/host/ppu-gcc-select-test.sh

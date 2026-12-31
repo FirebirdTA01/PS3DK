@@ -120,7 +120,8 @@ the thread table and 0 is always invalid.
 **Stacks.** `sys_ppu_thread_create` always allocates its own stack, so
 `pthread_attr_setstackaddr` is remembered for round-tripping but not honoured.
 `setstacksize` is honoured; the default is 64 KiB (the PSL1GHT samples' 0x1000 is far too
-small for POSIX-shaped code). Default priority is 1000, the same band as the main thread.
+small for POSIX-shaped code). A thread that may throw a C++ exception needs at least 16 KiB:
+with `-mlp64` the first throw uses about 9 KiB of stack. Default priority is 1000, the same band as the main thread.
 
 **`pthread_mutex_trylock` returns POSIX `EBUSY` (16), not the Lv-2 value.**
 `<sys/synchronization.h>` redefines `EBUSY` to `0x8001000A` for source compatibility with

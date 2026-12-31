@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Loads of unaligned vectors that keep the last whole vector for the next
-# iteration (ppu 0103 and 0104, spu 0056 and 0057 of patches/*/gcc-16.x).
+# iteration (ppu 0103 and spu 0056 of patches/*/gcc-16.x; the repair of GCC
+# PR127407, once ppu 0104 and spu 0057, is in the fixed branch commit).
 #
 #  gap    a load group with a gap: the kept vector is not next to the new one,
 #         so no REALIGN_LOAD may take a vector from the iteration before.

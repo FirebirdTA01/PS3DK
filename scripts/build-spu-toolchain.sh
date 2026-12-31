@@ -3,14 +3,14 @@
 #
 # Builds:
 #   binutils 2.42  -> $PS3DEV/spu  (spu-elf target; upstream still intact)
-#   GCC 16.1.0     -> $PS3DEV/spu  (the SPU backend forward-ported from 9.5.0;
+#   GCC 16.2.1     -> $PS3DEV/spu  (the SPU backend forward-ported from 9.5.0;
 #                                   --gcc=9 builds 9.5.0, the last upstream SPU GCC)
 #   newlib 4.4.0   -> combined build (libgloss/spu upstream + PS3 extras patch)
 #
 # Why a forward port:
 #   - GCC 9 was the last version with an intact config/spu/ backend; GCC 10
 #     removed ~34k lines of it.
-#   - The default build (--gcc=16) is GCC 16.1.0 with the 9.5.0 backend
+#   - The default build (--gcc=16) is GCC 16.2.1 with the 9.5.0 backend
 #     restored from the releases/gcc-9.5.0 tag and the patches/spu/gcc-16.x
 #     series on top (docs/design/spu-gcc16-port.md), the same GCC release as
 #     the PPU compiler.  --gcc=9 still builds GCC 9.5.0 with patches/spu/gcc-9.5.0.
@@ -69,7 +69,7 @@ for arg in "$@"; do
         --build=*) BUILD_TRIPLE="${arg#--build=}" ;;
         --gcc=16) SPU_GCC=16 ;;
         --gcc=9|--gcc=9.5) SPU_GCC=9 ;;
-        --gcc=*) die "unsupported ${arg}: the SPU compiler is 16 (16.1.0 forward port, default) or 9 (9.5.0)" ;;
+        --gcc=*) die "unsupported ${arg}: the SPU compiler is 16 (16.2.1 forward port, default) or 9 (9.5.0)" ;;
         binutils|gcc-newlib|symlinks|linker-script) ONLY="$arg" ;;
     esac
 done
@@ -77,8 +77,10 @@ done
 # Cross-build mode (Windows-hosted toolchain): see build-ppu-toolchain.sh's
 # header comment for the same option semantics.
 if [[ "$SPU_GCC" == 16 ]]; then
-    GCC_TAG="releases/gcc-16.1.0"
-    GCC_VER="16.1.0"
+    # A pinned commit of the releases/gcc-16 branch (2026-12-31), the PPU compiler's source.
+    GCC_TAG="c918cc469e1695c74286ed4eddae2a8362e1e242"
+    GCC_TREE="0f2d1f0d94b2ea853c2701b27a5b54fc7434d1d4"
+    GCC_VER="16.2.1"
     GCC_PATCH_DIR="gcc-16.x"
     # A separate build root, so a 9.5 tree is never reused for 16.
     BUILD="${BUILD}-gcc16"
@@ -168,6 +170,16 @@ else
 fi
 
 mkdir -p "$BUILD" "$PREFIX"
+
+# The pinned GCC source is named by commit id; its tree id is checked before
+# anything is extracted, so a wrong or damaged mirror cannot be built.
+check_gcc_pin() {
+    [[ -n "${GCC_TREE:-}" ]] || return 0
+    local got
+    got=$(git -C "$UPSTREAM/gcc" rev-parse "$GCC_TAG^{tree}" 2>/dev/null) \
+        || die "$GCC_TAG is not in $UPSTREAM/gcc (run scripts/bootstrap.sh)"
+    [[ "$got" == "$GCC_TREE" ]] || die "GCC source $GCC_TAG has tree $got, want $GCC_TREE"
+}
 
 extract_source() {
     # See build-ppu-toolchain.sh's extract_source for the retry-on-RPC
@@ -353,6 +365,7 @@ build_gcc_newlib() {
     local newlib_src="$BUILD/newlib-$NEWLIB_VER-src"
     local obj="$BUILD/gcc-$GCC_VER-build"
 
+    check_gcc_pin
     extract_source "$UPSTREAM/gcc" "$GCC_TAG" "$gcc_src"
     if [[ "$SPU_GCC" == 16 ]]; then
         restore_spu_backend "$gcc_src"

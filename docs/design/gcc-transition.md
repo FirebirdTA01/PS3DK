@@ -2,7 +2,7 @@
 
 Status: approved by the director on 2026-10-14 (GCC 16, the stage order below, one
 compiler per release).  With the switchover change the PPU compiler is GCC
-16.1.0 (stage 2, below), and the SPU compiler is GCC 16.1.0 too: the SPE backend
+16 (stage 2, below), and the SPU compiler is GCC 16 too: the SPE backend
 from GCC 9.5.0, the last release that carried it, forward-ported (stage 3,
 `docs/design/spu-gcc16-port.md`).  This plan moves
 both to one current GCC release line and ships the new compiler only after it
@@ -100,14 +100,74 @@ compatibility is validated in stage 2, with the target compiler.
 
 Exit: the full SDK and sample build is clean under the flags above on 12.4.
 
+## The compiler version: GCC 16.2.1, branch commit c918cc469
+
+Both compilers are built from one fixed commit of the upstream `releases/gcc-16`
+branch, c918cc469e1695c74286ed4eddae2a8362e1e242 (2026-12-31).  It reports
+itself as `16.2.1 20261231`.  This is not an official GCC release: it is the
+16.2.0 release plus the repairs the GCC project has put on its release branch
+since.  The scripts fetch the commit by its id and check the id before they
+export the source, so every build has the same compiler source; a moving branch
+head is never built.
+
+Why not 16.1.0 or 16.2.0.  The first GCC 16 packages were 16.1.0.  A set of
+small test programs from upstream reports of wrong code in GCC 16 was run on
+both back ends; a number of them gave wrong results with 16.1.0 at `-O1`
+and above.  They are rare patterns, and the SDK's
+own tests and samples did not show them, but a wrong result without a message
+is the kind of fault nobody finds in a large program.  Most of the repairs
+came after 16.2.0 on the release branch, so the release would not have had
+them either.  Carrying them one by one as patches would have meant more than
+a dozen backports chosen by hand.
+
+The patch series on top of the fixed commit are the PS3 port: the PPU target
+and its ABI (`patches/ppu/gcc-16.x`) and the restored SPU back end
+(`patches/spu/gcc-16.x`), as they were on 16.1.0.  New with the move to the
+branch commit are: the rule for 8-byte accesses (ppu 0105), two repairs from
+the GCC main line that the branch does not have yet (PR 128322 and PR 128482:
+ppu 0107 and 0108, spu 0059 and 0060) and one of this project's own for
+atomic builtins (ppu 0109, spu 0061).  Each has a test in `tests/sdk/`.  When a later commit
+of the branch is taken, the patches it already contains are dropped; the
+series test (`tests/host/gcc16-series-test.sh`) names them.
+
+Objects and libraries built by an earlier package are rebuilt: the compiler
+libraries changed with the move (a few internal libstdc++ names of
+`std::format` and of the `<chrono>` leap second tables are gone, others are
+new), and code built by 16.1.0 keeps whatever faults it has.
+
+Speed, measured on a PS3.  The move was checked for slower code with two
+programs that hold the same sources compiled by 16.1.0 and by the branch
+commit, with the 16.1.0 code linked a second time as a control; every loop is
+timed at eight stack positions, the results of all copies are compared (all
+equal), and a loop counts as slower only when its fastest position with the
+new compiler is more than 1 % above the slowest with the old one.
+
+- PPU, 18 loops (three decompressors, struct and `memcpy` copies of 8 to 64
+  bytes, a hash, a command buffer writer, float vector and matrix code, a
+  draw call sequence): one loop is slower, inflate, by 1.6 % (2.3 % against
+  the second old copy).  Its decode loop is the same instructions with both
+  compilers; the only function of that loop that differs is the Huffman
+  table builder, by register choice and three instructions.  The other 17
+  lie within the difference between the two old copies, which is up to 2.3 %.
+- SPU, 8 loops from the SDK's own SPU libraries (LZO1X decode and encode,
+  deflate, the mixer's resampler, vertex projection, matrix preparation, two
+  blur filters): the two old copies agree exactly.  Matrix preparation is
+  1.7 % slower and one blur filter 1.0 %; the LZO1X encoder is 0.8 % faster;
+  five are level.
+
+The rule for 8-byte accesses (ppu 0105) has its own, larger price in a few
+kinds of loop; it is measured separately in
+[known issues](../known-issues.md#an-8-byte-store-the-compiler-makes-into-rsx-memory-stops-the-program-on-hardware).
+
 ## Stage 2: PPU on GCC 16
 
 **Status: the switch is made in the build and release scripts, effective in
 the release the director approves for it.**  `build-ppu-toolchain.sh` builds
-GCC 16.1.0 only; its `--gcc` selector and the GCC 12.4 path are gone from the
-build and release scripts, and `bootstrap.sh` fetches `releases/gcc-16.1.0`.
-`patches/ppu/gcc-12.x` stays in the tree as the port map's reference.  Until
-that release is tagged, the last published release still ships GCC 12.4.0.
+GCC 16.2.1 only (the fixed branch commit, see "The compiler version" above); its
+`--gcc` selector and the GCC 12.4 path are gone from the build and release
+scripts, and `bootstrap.sh` fetches that commit.
+`patches/ppu/gcc-12.x` stays in the tree as the port map's reference.  Releases
+since v0.26.0 ship GCC 16 for the PPU; the ones before shipped GCC 12.4.0.
 The exit criteria below that have not been measured remain pending; the stage
 is done only when they pass.  The ABI-compatibility check is superseded by C1:
 objects and archives built by a 12.4 release are not compatible and must be
@@ -139,7 +199,7 @@ Checks beyond the release gate:
   struct passing), with matching data-model tags (attribute 16), so that an
   existing v0.21.x archive needs no rebuild.  C1 changed the `char`,
   `wchar_t`, `wint_t` and `errno` ABI, so mixing is not supported: every
-  object and archive is rebuilt with the new release's toolchain (GCC 16.1.0
+  object and archive is rebuilt with the new release's toolchain (GCC 16.2.1
   for both PPU and SPU), C and C++.  The SPU ABI defaults the port keeps
   (signed `char`, 16-bit `wchar_t`) are not a promise that objects built by
   an older GCC 9 SPU compiler can be mixed in; rebuild those too.
@@ -163,7 +223,8 @@ the previous release stays the documented fallback.  No release ships both.
 Exit: full release gate on the 16-based package, plus the five checks above,
 plus EMP acceptance.
 
-Port map (`patches/ppu/gcc-16.x/`, against `releases/gcc-16.1.0`; every
+Port map (`patches/ppu/gcc-16.x/`, written against `releases/gcc-16.1.0` and applied to the
+fixed branch commit; every
 patch applies with `--fuzz=0`):
 
 | Patch | GCC 16 result |

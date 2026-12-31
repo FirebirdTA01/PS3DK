@@ -23,8 +23,8 @@ PASS=0; FAIL=0
 #   hang         sleeps (timeout)
 mkroot() {
   local root="$1" behaviour="$2"
-  mkdir -p "$root/ppu-gcc16/gcc-16.1.0-build/gcc"
-  cat > "$root/ppu-gcc16/gcc-16.1.0-build/gcc/xgcc" <<EOF
+  mkdir -p "$root/ppu-gcc16/gcc-16.2.1-build/gcc"
+  cat > "$root/ppu-gcc16/gcc-16.2.1-build/gcc/xgcc" <<EOF
 #!/bin/bash
 # fake xgcc: behaviour=$behaviour
 args="\$@"
@@ -48,7 +48,7 @@ case "$behaviour" in
   hang) sleep 30 ;;
 esac
 EOF
-  chmod +x "$root/ppu-gcc16/gcc-16.1.0-build/gcc/xgcc"
+  chmod +x "$root/ppu-gcc16/gcc-16.2.1-build/gcc/xgcc"
 }
 
 # A testsuite with two files: one named gimplefe-41.c (the known crash) and one

@@ -101,15 +101,12 @@ jobs:
           echo "PS3DEV=$P" >> "$GITHUB_ENV"
           echo "PS3DEV=$P (absent before bootstrap)" | tee -a "$LOGS/identity.txt"
 
-      - name: Bootstrap upstream sources (+ the GCC 16.1.0 tag)
+      - name: Bootstrap upstream sources (+ the pinned GCC 16 commit)
         shell: bash
         run: |
           source scripts/env.sh
           ./scripts/bootstrap.sh 2>&1 | tee "$LOGS/bootstrap.log"
-          git -C src/upstream/gcc rev-parse -q --verify refs/tags/releases/gcc-16.1.0 ||
-            git -C src/upstream/gcc fetch --depth 1 --no-tags origin \
-                "refs/tags/releases/gcc-16.1.0:refs/tags/releases/gcc-16.1.0"
-          git -C src/upstream/gcc rev-parse refs/tags/releases/gcc-16.1.0 | tee "$LOGS/gcc16-tag.txt"
+          git -C src/upstream/gcc rev-parse "c918cc469e1695c74286ed4eddae2a8362e1e242^{commit}" | tee "$LOGS/gcc16-tag.txt"
 
       - name: Build SPU toolchain
         shell: bash

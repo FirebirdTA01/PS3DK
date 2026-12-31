@@ -4,7 +4,7 @@ This document explains the current compiler-version pins and the rationale behin
 
 ## PPU compiler
 
-The PPU target uses GCC 16.1.0 as `powerpc64-ps3-elf` (`patches/ppu/gcc-16.x`).
+The PPU target uses GCC 16.2.1 (branch commit c918cc469) as `powerpc64-ps3-elf` (`patches/ppu/gcc-16.x`).
 
 Earlier releases shipped GCC 12.4.0, the highest line that rebased onto the original PPU patch set without a broader backend rewrite. The move to GCC 16 is described in [design/gcc-transition.md](design/gcc-transition.md). The GCC 16 driver builds C++ as GNU C++17 unless a `-std=` option is given, so C++20 and C++23 are opt-in; C builds as GNU C23, where an implicit function declaration is an error. libstdc++ and libgcc are built with the POSIX thread model over the runtime's pthreads.
 

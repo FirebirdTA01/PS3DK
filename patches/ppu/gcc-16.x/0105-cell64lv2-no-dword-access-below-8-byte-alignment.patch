@@ -1,0 +1,272 @@
+Subject: [PATCH] rs6000: cell64lv2: no 8-byte integer access made by the compiler below 8-byte alignment
+
+On a PS3 an ld or std at an address that is not a multiple of 8 stops the
+program when it goes to RSX local memory; RPCS3 does not model it.  The
+compiler made such accesses by itself: a 28-byte struct of floats assigned
+into a vertex array was copied with std at offsets 28, 36 and 44, and a
+memcpy of 8 bytes through a void pointer was one ld and one std.
+
+New option -mdword-access=[word|any], CellOS Lv-2 only.  With word, the
+default, the compiler makes an 8-byte integer load or store by itself only
+where the address is known to be aligned to 8 bytes; everywhere else a
+copy, a clear, a memcpy or memset of constant size and joined narrower
+accesses use at most 4 bytes at a time.  any is GCC's behaviour elsewhere,
+for a file whose data never lies in such memory.
+
+ - rs6000_slow_unaligned_access says that such an access is slow, which
+   the piecewise copy, the folding of memcpy and the struct code ask.
+ - expand_block_move and expand_block_clear take 8-byte steps only at
+   8-byte alignment.
+ - A movmisaligndi pattern makes two 4-byte halves of the 8-byte accesses
+   of under-aligned type that store merging, load merging and the folding
+   of an 8-byte memcpy go on making: a 64-bit read from bytes is lwz, lwz,
+   rldimi, with no stack slot.
+ - rs6000_emit_move moves a double (DFmode, DDmode) to or from memory that
+   is not known to be 8-aligned as the same two halves.  The FP alignment
+   patch keeps it out of the FPRs, and the GPR alternatives of the move
+   made one ld or std of it: a double of lowered alignment, a double
+   member under #pragma pack (4), each part of a _Complex double.
+
+Not changed: an access that the source makes with an 8-byte type of full
+alignment (a double, a 64-bit integer, an 8-aligned struct), saved
+registers, spills, arguments, va_arg.  An 8-byte integer that the source
+places below 8-byte alignment (a packed member, a type of lowered
+alignment) is read and written by halves: its address is not known
+either.  One kind of stack access does change: a store that the compiler
+joins from narrower ones into a local struct of 4-byte alignment is split
+like any other, because the joining pass asks the target by alignment
+only (797 of about 56000 8-byte stack accesses in the samples and SDK
+libraries).
+---
+diff --git a/gcc/config/rs6000/ps3-lp64.opt b/gcc/config/rs6000/ps3-lp64.opt
+--- a/gcc/config/rs6000/ps3-lp64.opt
++++ b/gcc/config/rs6000/ps3-lp64.opt
+@@ -47,3 +47,17 @@ Link a PRX module.
+ mprx-with-runtime
+ Target RejectNegative
+ Link a PRX module that runs the constructors and destructors of its static objects.
++
++Enum
++Name(cell_dword_access) Type(int)
++Known uses of 8-byte integer accesses that the compiler makes by itself (for use with -mdword-access=):
++
++EnumValue
++Enum(cell_dword_access) String(any) Value(0)
++
++EnumValue
++Enum(cell_dword_access) String(word) Value(1)
++
++mdword-access=
++Target RejectNegative Joined Enum(cell_dword_access) Var(cell_dword_access) Init(1) Save
++-mdword-access=[word|any]	Where the compiler may make an 8-byte integer load or store by itself, from a copy, a clear or joined narrower accesses: only where the address is known to be aligned to 8 bytes (word, the default), or anywhere (any).
+diff --git a/gcc/config/rs6000/rs6000-protos.h b/gcc/config/rs6000/rs6000-protos.h
+--- a/gcc/config/rs6000/rs6000-protos.h
++++ b/gcc/config/rs6000/rs6000-protos.h
+@@ -146,6 +146,9 @@ extern void rs6000_emit_move (rtx, rtx,
+ extern bool rs6000_legitimate_offset_address_p (machine_mode, rtx,
+ 						bool, bool);
+ extern bool rs6000_fp_mem_aligned_p (rtx);
++extern bool rs6000_dword_access_ok_p (unsigned int);
++extern bool rs6000_dword_misalign_split_p (void);
++extern void rs6000_expand_movmisalign_di (rtx, rtx);
+ extern rtx rs6000_find_base_term (rtx);
+ extern rtx rs6000_return_addr (int, rtx);
+ extern void rs6000_output_symbol_ref (FILE*, rtx);
+diff --git a/gcc/config/rs6000/rs6000-string.cc b/gcc/config/rs6000/rs6000-string.cc
+--- a/gcc/config/rs6000/rs6000-string.cc
++++ b/gcc/config/rs6000/rs6000-string.cc
+@@ -77,7 +77,8 @@ expand_block_clear (rtx operands[])
+      load zero and three to do clearing.  */
+   if (TARGET_ALTIVEC && (align >= 128 || TARGET_EFFICIENT_UNALIGNED_VSX))
+     clear_step = 16;
+-  else if (TARGET_POWERPC64 && (align >= 64 || !STRICT_ALIGNMENT))
++  else if (TARGET_POWERPC64 && (align >= 64 || !STRICT_ALIGNMENT)
++	   && rs6000_dword_access_ok_p (align))
+     clear_step = 8;
+   else
+     clear_step = 4;
+@@ -101,7 +102,8 @@ expand_block_clear (rtx operands[])
+ 	  mode = V4SImode;
+ 	}
+       else if (bytes >= 8 && TARGET_POWERPC64
+-	       && (align >= 64 || !STRICT_ALIGNMENT))
++	       && (align >= 64 || !STRICT_ALIGNMENT)
++	       && rs6000_dword_access_ok_p (align))
+ 	{
+ 	  clear_bytes = 8;
+ 	  mode = DImode;
+@@ -2829,7 +2831,8 @@ expand_block_move (rtx operands[], bool
+ 	  gen_func.mov = gen_lvx_v4si_move;
+ 	}
+       else if (bytes >= 8 && TARGET_POWERPC64
+-	       && (align >= 64 || !STRICT_ALIGNMENT))
++	       && (align >= 64 || !STRICT_ALIGNMENT)
++	       && rs6000_dword_access_ok_p (align))
+ 	{
+ 	  move_bytes = 8;
+ 	  mode = DImode;
+diff --git a/gcc/config/rs6000/rs6000.cc b/gcc/config/rs6000/rs6000.cc
+--- a/gcc/config/rs6000/rs6000.cc
++++ b/gcc/config/rs6000/rs6000.cc
+@@ -8153,6 +8153,14 @@ rs6000_data_alignment (tree type, unsign
+ static bool
+ rs6000_slow_unaligned_access (machine_mode mode, unsigned int align)
+ {
++  /* An 8-byte integer access that the compiler would make by itself from
++     narrower data (a struct copy, a block move or clear, joined stores or
++     loads): see rs6000_dword_access_ok_p.  */
++  if (SCALAR_INT_MODE_P (mode)
++      && GET_MODE_SIZE (mode) >= 8
++      && !rs6000_dword_access_ok_p (align))
++    return true;
++
+   return (STRICT_ALIGNMENT
+ 	  || (!TARGET_EFFICIENT_UNALIGNED_VSX
+ 	      && ((SCALAR_FLOAT_MODE_NOT_VECTOR_P (mode) && align < 32)
+@@ -11042,6 +11050,37 @@ rs6000_emit_move (rtx dest, rtx source,
+       && GET_MODE_BITSIZE (mode) <= HOST_BITS_PER_WIDE_INT)
+     gcc_unreachable ();
+ 
++#ifdef POWERPC_CELL64LV2
++  /* A double in memory that is not known to be aligned to 8 bytes (a
++     member under #pragma pack (4), a type of lowered alignment, a part of
++     a _Complex double) may not use an FPR (constraint "eF"), and the GPR
++     alternatives would make one 8-byte load or store of it.  Move its bits
++     as two 4-byte halves instead, as for an integer.  */
++  if ((mode == DFmode || mode == DDmode)
++      && TARGET_POWERPC64
++      && can_create_pseudo_p ()
++      && rs6000_dword_misalign_split_p ())
++    {
++      if (MEM_P (dest) && !rs6000_fp_mem_aligned_p (dest))
++	{
++	  rtx val = force_reg (mode, source);
++	  rtx bits = gen_reg_rtx (DImode);
++	  emit_move_insn (bits, simplify_gen_subreg (DImode, val, mode, 0));
++	  rs6000_expand_movmisalign_di (adjust_address (dest, DImode, 0),
++					bits);
++	  return;
++	}
++      if (MEM_P (source) && !rs6000_fp_mem_aligned_p (source))
++	{
++	  rtx bits = gen_reg_rtx (DImode);
++	  rs6000_expand_movmisalign_di (bits,
++					adjust_address (source, DImode, 0));
++	  emit_move_insn (dest, simplify_gen_subreg (mode, bits, DImode, 0));
++	  return;
++	}
++    }
++#endif
++
+ #ifdef HAVE_AS_GNU_ATTRIBUTE
+   /* If we use a long double type, set the flags in .gnu_attribute that say
+      what the long double type is.  This is to allow the linker's warning
+@@ -29688,6 +29727,84 @@ rs6000_opaque_type_invalid_use_p (gimple
+    Requiring the mode's natural alignment for the FPR alternatives leaves
+    aligned code unchanged and sends the rest through the GPR alternatives.  */
+ 
++/* Whether the compiler may make an 8-byte integer load or store by itself
++   at an address whose known alignment is ALIGN bits.
++
++   Always, when the address is aligned to 8 bytes.  Otherwise it depends on
++   -mdword-access= (CellOS Lv-2 only; every other target says yes, as
++   before).  On a PS3 an ld or std that is not aligned to 8 bytes stops the
++   program when it goes to RSX local memory: a struct of floats assigned
++   there, 28 bytes with 4-byte alignment, was copied with std at offsets 28,
++   36 and 44 of the array.  RPCS3 does not model it.  The compiler cannot
++   see which memory a pointer names, so the rule is by alignment:
++     word  (the default) only where the alignment is known to be 8 bytes;
++	   everywhere else at most 4 bytes at a time, also through char and
++	   void pointers, where memcpy and memset know no alignment;
++     any   as GCC does it elsewhere: at any address.  For a file whose
++	   data never lies in such memory.
++   An access the source makes with an 8-byte type of full alignment is
++   not changed (a packed or under-aligned one is split), nor is what the
++   compiler places: saved registers, spills, arguments.  A store joined
++   from narrower ones into a 4-aligned local struct is split too.  */
++
++bool
++rs6000_dword_access_ok_p (unsigned int align)
++{
++  if (align >= 64)
++    return true;
++#ifdef POWERPC_CELL64LV2
++  return cell_dword_access == 0;
++#else
++  return true;
++#endif
++}
++
++/* Whether an under-aligned 8-byte integer move is made as two 4-byte
++   moves (the movmisaligndi pattern).  The store-merging pass and the
++   folding of an 8-byte memcpy go on making one 8-byte access of
++   under-aligned type; this pattern makes the two halves of it.  */
++
++bool
++rs6000_dword_misalign_split_p (void)
++{
++#ifdef POWERPC_CELL64LV2
++  return cell_dword_access != 0;
++#else
++  return false;
++#endif
++}
++
++/* Move the 8-byte integer SRC to DEST, where one of them is memory that is
++   not known to be aligned to 8 bytes: two 4-byte accesses, big-endian
++   halves.  */
++
++void
++rs6000_expand_movmisalign_di (rtx dest, rtx src)
++{
++  if (MEM_P (dest))
++    {
++      src = force_reg (DImode, src);
++      rtx hi = gen_reg_rtx (DImode);
++      emit_insn (gen_lshrdi3 (hi, src, GEN_INT (32)));
++      emit_move_insn (adjust_address (dest, SImode, 0),
++		      gen_lowpart (SImode, hi));
++      emit_move_insn (adjust_address (dest, SImode, 4),
++		      gen_lowpart (SImode, src));
++    }
++  else
++    {
++      gcc_assert (MEM_P (src));
++      rtx hi = gen_reg_rtx (DImode);
++      rtx lo = gen_reg_rtx (DImode);
++      rtx res = gen_reg_rtx (DImode);
++      emit_insn (gen_zero_extendsidi2 (hi, adjust_address (src, SImode, 0)));
++      emit_insn (gen_zero_extendsidi2 (lo, adjust_address (src, SImode, 4)));
++      emit_insn (gen_ashldi3 (hi, hi, GEN_INT (32)));
++      emit_insn (gen_iordi3 (res, hi, lo));
++      emit_move_insn (dest, res);
++    }
++}
++
+ bool
+ rs6000_fp_mem_aligned_p (rtx mem)
+ {
+diff --git a/gcc/config/rs6000/rs6000.md b/gcc/config/rs6000/rs6000.md
+--- a/gcc/config/rs6000/rs6000.md
++++ b/gcc/config/rs6000/rs6000.md
+@@ -8107,6 +8107,20 @@
+   ""
+ )
+ 
++;; An 8-byte integer at an address that is not known to be aligned to 8
++;; bytes, moved as two 4-byte halves (-mdword-access=word on CellOS Lv-2;
++;; see rs6000_dword_access_ok_p).  With this pattern the middle end still
++;; turns memcpy (&v, p, 8) into a load of the value instead of a copy
++;; through a stack slot.
++(define_expand "movmisaligndi"
++  [(set (match_operand:DI 0 "nonimmediate_operand")
++	(match_operand:DI 1 "general_operand"))]
++  "TARGET_POWERPC64 && rs6000_dword_misalign_split_p ()"
++{
++  rs6000_expand_movmisalign_di (operands[0], operands[1]);
++  DONE;
++})
++
+ (define_split
+   [(set (match_operand:CC 2 "cc_reg_not_cr0_operand")
+ 	(compare:CC (match_operand:WORD 1 "gpc_reg_operand")

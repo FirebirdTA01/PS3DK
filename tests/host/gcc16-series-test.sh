@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# patches/ppu/gcc-16.x is the gcc-12.x series ported to releases/gcc-16.1.0
+# patches/ppu/gcc-16.x is the gcc-12.x series ported to c918cc469e1695c74286ed4eddae2a8362e1e242
 # (docs/design/gcc-transition.md, stage 2 port map).  This holds the port to
 # the map:
 #
@@ -21,7 +21,7 @@
 #     series, absent from gcc-12.x, and left out of checks 1-5; 12.4
 #     stays the unchanged control;
 #  7. with --gcc-git <gcc repo>: the series applies with --fuzz=0 to a fresh
-#     archive of releases/gcc-16.1.0, with no reject or backup files, and,
+#     archive of c918cc469e1695c74286ed4eddae2a8362e1e242, with no reject or backup files, and,
 #     with --expect-tree <dir>, the result equals that tree (ignoring
 #     backup and reject files the older tree may hold).
 #
@@ -45,7 +45,7 @@ tmfile="0001 0024"
 opturls="0009 0010"
 named="$refreshed $tmfile $opturls"
 # Patches with no gcc-12.x original (check 8).
-gcc16only="0068 0069 0070 0071 0073 0074 0075 0076 0077 0078 0079 0080 0081 0082 0083 0085 0086 0087 0088 0089 0090 0091 0092 0093 0094 0095 0096 0097 0098 0099 0100 0101 0102 0103 0104"
+gcc16only="0068 0069 0070 0071 0073 0074 0075 0076 0077 0078 0079 0080 0081 0082 0083 0085 0086 0087 0088 0089 0090 0091 0092 0093 0094 0095 0096 0097 0098 0099 0100 0101 0102 0103 0105 0107 0108 0109"
 only16() { local n=${1%%-*}; case " $gcc16only " in *" $n "*) return 0 ;; esac; return 1; }
 ported() { while read -r l; do only16 "$l" || echo "$l"; done; }
 
@@ -128,8 +128,8 @@ done
 
 if [ -n "$gcc_git" ]; then
     mkdir -p "$work/apply"
-    if ! git -C "$gcc_git" archive --prefix=src/ releases/gcc-16.1.0 | tar -x -C "$work/apply"; then
-        fail "cannot archive releases/gcc-16.1.0 from $gcc_git"
+    if ! git -C "$gcc_git" archive --prefix=src/ c918cc469e1695c74286ed4eddae2a8362e1e242 | tar -x -C "$work/apply"; then
+        fail "cannot archive c918cc469e1695c74286ed4eddae2a8362e1e242 from $gcc_git"
     else
         applied=0
         for p in $(grep -v '^#' "$new/series" | grep -v '^[[:space:]]*$'); do
@@ -141,7 +141,7 @@ if [ -n "$gcc_git" ]; then
         done
         left=$(find "$work/apply/src" \( -name '*.rej' -o -name '*.orig' \) | wc -l)
         [ "$left" -eq 0 ] || fail "$left reject/backup files after applying"
-        echo "gcc16-series: ok   $applied patches applied to releases/gcc-16.1.0 with --fuzz=0"
+        echo "gcc16-series: ok   $applied patches applied to c918cc469e1695c74286ed4eddae2a8362e1e242 with --fuzz=0"
         if [ -n "$expect_tree" ]; then
             # The fresh tree has no backups (checked above); an older tree may.
             if diff -r -q -x "*.orig" -x "*.rej" "$expect_tree" "$work/apply/src" > "$work/tree.diff"; then

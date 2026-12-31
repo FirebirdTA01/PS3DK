@@ -158,11 +158,11 @@ source ./scripts/env.sh
 - Both toolchain scripts take `--only <step>` and `--clean` (wipe intermediates
   before rebuilding). PPU steps: `binutils`, `gcc-newlib`, `gdb`, `symlinks`.
   SPU steps: `binutils`, `gcc-newlib`, `symlinks`, `linker-script`.
-- `build-ppu-toolchain.sh` builds GCC 16.1.0 only and refuses a `$PS3DEV` that
+- `build-ppu-toolchain.sh` builds GCC 16.2.1 only (the GCC 16 release branch at the fixed commit c918cc469) and refuses a `$PS3DEV` that
   already holds a GCC 12.4 PPU compiler: install into a fresh prefix, then
   rebuild PSL1GHT, the portlibs, the SDK and your own objects against it. In an
-  existing checkout, re-run `bootstrap.sh` first so it fetches
-  `releases/gcc-16.1.0`.
+  existing checkout, re-run `bootstrap.sh` first so it fetches that commit; the
+  build scripts check its id before they export the source.
 
 The toolchain installs under `$PS3DEV` (`ppu/bin`, `spu/bin`, with the short
 `ppu-gcc`, `spu-gcc`, ... names). The PSL1GHT runtime and the SDK headers and
@@ -187,8 +187,8 @@ cmake --build tools/rsx-cg-compiler/build
 ## Verify the install
 
 ```bash
-$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc --version   # 16.1.0
-$PS3DEV/spu/bin/spu-elf-gcc --version             # 16.1.0
+$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc --version   # 16.2.1 20261231
+$PS3DEV/spu/bin/spu-elf-gcc --version             # 16.2.1 20261231
 ls $PS3DEV/ps3dk/ppu/lib/libgcm_cmd.a
 ls $PS3DEV/ps3dk/ppu/include/cell/gcm.h
 ```
