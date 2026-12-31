@@ -17,7 +17,7 @@ Near-term SDK work focuses on:
 
 PPU uses GCC 16.2.1, branch commit c918cc469 (`patches/ppu/gcc-16.x`); earlier releases shipped GCC 12.4.0. The transition plan is in [design/gcc-transition.md](design/gcc-transition.md).
 
-SPU uses GCC 9.5.0 today because it is the last upstream GCC release with the Cell SPE backend. The forward-port track, a later stage of the same plan, resurrects that backend for GCC 16, modernizes it against current backend APIs, and gives PPU and SPU a unified compiler version.
+SPU uses the same GCC 16.2.1 since v0.36.0 (`patches/spu/gcc-16.x`): GCC 9.5.0 was the last upstream release with the Cell SPE backend, and the forward port restores that backend on GCC 16 and adapts it to the current backend interfaces. `build-spu-toolchain.sh --gcc=9` still builds 9.5.0. The port is described in [design/spu-gcc16-port.md](design/spu-gcc16-port.md).
 
 ## Runtime and samples
 

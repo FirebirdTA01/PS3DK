@@ -112,18 +112,21 @@ head is never built.
 
 Why not 16.1.0 or 16.2.0.  The first GCC 16 packages were 16.1.0.  A set of
 small test programs from upstream reports of wrong code in GCC 16 was run on
-both back ends; a number of them, mostly with unusual loops at `-O2` and
-`-O3`, gave wrong results with 16.1.0.  They are rare patterns, and the SDK's
+both back ends; a number of them gave wrong results with 16.1.0 at `-O1`
+and above.  They are rare patterns, and the SDK's
 own tests and samples did not show them, but a wrong result without a message
 is the kind of fault nobody finds in a large program.  Most of the repairs
 came after 16.2.0 on the release branch, so the release would not have had
 them either.  Carrying them one by one as patches would have meant more than
 a dozen backports chosen by hand.
 
-On top of the fixed commit the series carries two repairs from the GCC main
-line that the branch does not have yet (PR 128322 and PR 128482: ppu 0107 and
-0108, spu 0059 and 0060) and one of this project's own for atomic builtins
-(ppu 0109, spu 0061).  Each has a test in `tests/sdk/`.  When a later commit
+The patch series on top of the fixed commit are the PS3 port: the PPU target
+and its ABI (`patches/ppu/gcc-16.x`) and the restored SPU back end
+(`patches/spu/gcc-16.x`), as they were on 16.1.0.  New with the move to the
+branch commit are: the rule for 8-byte accesses (ppu 0105), two repairs from
+the GCC main line that the branch does not have yet (PR 128322 and PR 128482:
+ppu 0107 and 0108, spu 0059 and 0060) and one of this project's own for
+atomic builtins (ppu 0109, spu 0061).  Each has a test in `tests/sdk/`.  When a later commit
 of the branch is taken, the patches it already contains are dropped; the
 series test (`tests/host/gcc16-series-test.sh`) names them.
 
@@ -136,11 +139,11 @@ new), and code built by 16.1.0 keeps whatever faults it has.
 
 **Status: the switch is made in the build and release scripts, effective in
 the release the director approves for it.**  `build-ppu-toolchain.sh` builds
-GCC 16.2.1 only (the fixed branch commit, see "The compiler version" below); its
+GCC 16.2.1 only (the fixed branch commit, see "The compiler version" above); its
 `--gcc` selector and the GCC 12.4 path are gone from the build and release
 scripts, and `bootstrap.sh` fetches that commit.
-`patches/ppu/gcc-12.x` stays in the tree as the port map's reference.  Until
-that release is tagged, the last published release still ships GCC 12.4.0.
+`patches/ppu/gcc-12.x` stays in the tree as the port map's reference.  Releases
+since v0.26.0 ship GCC 16 for the PPU; the ones before shipped GCC 12.4.0.
 The exit criteria below that have not been measured remain pending; the stage
 is done only when they pass.  The ABI-compatibility check is superseded by C1:
 objects and archives built by a 12.4 release are not compatible and must be

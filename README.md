@@ -1,6 +1,6 @@
 # PS3 Custom Toolchain
 
-A modern, open-source toolchain and SDK for the PlayStation 3. It is C++17-first on both the PowerPC 64 PPU and the Synergistic Processing Units (SPU), with GCC 16.2.1 on both PPU and SPU (the GCC 16 release branch at the fixed commit c918cc469, not an official release) (the SPU backend is forward-ported from GCC 9.5.0, the last release that carried it). The PPU compiler builds C++ as GNU C++17 by default; C++20 and C++23 are one `-std=` option away.
+A modern, open-source toolchain and SDK for the PlayStation 3. It is C++17-first on both the PowerPC 64 PPU and the Synergistic Processing Units (SPU), with GCC 16.2.1 on both PPU and SPU. That is the GCC 16 release branch at the fixed commit c918cc469, not an official release; the SPU backend is forward-ported from GCC 9.5.0, the last release that carried it. The PPU compiler builds C++ as GNU C++17 by default; C++20 and C++23 are one `-std=` option away.
 
 The SDK now has its own runtime, native cell-style headers, NID/FNID-driven stub archives, fragment-shader tooling, and CMake sample flow. PSL1GHT remains a supported front-end for existing homebrew, while new code can use either PSL1GHT-style or cell-style APIs against the same installed runtime.
 

@@ -173,9 +173,9 @@ The version stamped into builds is generated from the most recent
 - **Both compilers are now GCC 16.2.1, branch commit c918cc469; rebuild programs and libraries built with an earlier package.**
   The PPU and SPU compilers are built from one fixed commit of GCC's own 16 release branch
   (c918cc469, 2026-12-31) in place of 16.1.0.  It is not an official GCC release: it is 16.2.0 plus
-  the repairs the GCC project has made on that branch since, among them repairs for loops that
-  16.1.0 could compile to code with a wrong result at `-O2` and `-O3`.  Such loops are rare and the
-  SDK's own tests did not show them, but the fault gives no message, so the move is made for every
+  the repairs the GCC project has made on that branch since, among them repairs for code that
+  16.1.0 could compile with a wrong result at `-O1` and above.  Such code is rare and the
+  SDK's own tests did not show it, but the fault gives no message, so the move is made for every
   program.  Two further repairs from the GCC main line that the branch does not have yet (GCC PR 128322
   and PR 128482) are carried as patches.  The compilers print `16.2.1 20261231`.  Objects and libraries from an earlier package
   must be rebuilt: a few internal libstdc++ names used by `std::format` and by the `<chrono>`
