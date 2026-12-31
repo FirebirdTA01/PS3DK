@@ -22,13 +22,16 @@ for a file whose data never lies in such memory.
    of an 8-byte memcpy go on making: a 64-bit read from bytes is lwz, lwz,
    rldimi, with no stack slot.
 
-Not changed: an access that the source makes with an 8-byte type (a
-double, a 64-bit integer, an 8-aligned struct), saved registers, spills,
-arguments, va_arg.  One kind of stack access does change: a store that
-the compiler joins from narrower ones into a local struct of 4-byte
-alignment is split like any other, because the joining pass asks the
-target by alignment only (797 of about 56000 8-byte stack accesses in the
-samples and SDK libraries).
+Not changed: an access that the source makes with an 8-byte type of full
+alignment (a double, a 64-bit integer, an 8-aligned struct), saved
+registers, spills, arguments, va_arg.  An 8-byte integer that the source
+places below 8-byte alignment (a packed member, a type of lowered
+alignment) is read and written by halves: its address is not known
+either.  One kind of stack access does change: a store that the compiler
+joins from narrower ones into a local struct of 4-byte alignment is split
+like any other, because the joining pass asks the target by alignment
+only (797 of about 56000 8-byte stack accesses in the samples and SDK
+libraries).
 ---
 diff --git a/gcc/config/rs6000/ps3-lp64.opt b/gcc/config/rs6000/ps3-lp64.opt
 --- a/gcc/config/rs6000/ps3-lp64.opt
@@ -134,10 +137,10 @@ diff --git a/gcc/config/rs6000/rs6000.cc b/gcc/config/rs6000/rs6000.cc
 +	   void pointers, where memcpy and memset know no alignment;
 +     any   as GCC does it elsewhere: at any address.  For a file whose
 +	   data never lies in such memory.
-+   An access that the source itself makes with an 8-byte type is not
-+   changed, and neither is anything the compiler places: saved registers,
-+   spills, arguments.  A store that the compiler joins from narrower ones
-+   into a local struct of 4-byte alignment is split like any other.  */
++   An access the source makes with an 8-byte type of full alignment is
++   not changed (a packed or under-aligned one is split), nor is what the
++   compiler places: saved registers, spills, arguments.  A store joined
++   from narrower ones into a 4-aligned local struct is split too.  */
 +
 +bool
 +rs6000_dword_access_ok_p (unsigned int align)
