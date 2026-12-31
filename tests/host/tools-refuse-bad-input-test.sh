@@ -229,6 +229,34 @@ open(os.path.join(inp, 'd-no-trailer.pkg'), 'wb').write(bytes(d_pkg))
 # Test E: a good PKG that may be read but not written (mode 0444).
 open(os.path.join(inp, 'e-readonly.pkg'), 'wb').write(good_pkg)
 os.chmod(os.path.join(inp, 'e-readonly.pkg'), 0o444)
+
+# Mutation-specific files: refused ONLY by the check being mutated.
+# mut-phentsize0.elf: e_phentsize = 0, all other fields correct.
+mut_phentsize0 = bytearray(good_elf)
+struct.pack_into('>H', mut_phentsize0, 0x36, 0)
+open(os.path.join(inp, 'mut-phentsize0.elf'), 'wb').write(bytes(mut_phentsize0))
+# mut-phentsize55.elf: e_phentsize = 55 (one byte too small), all other fields correct.
+mut_phentsize55 = bytearray(good_elf)
+struct.pack_into('>H', mut_phentsize55, 0x36, 55)
+open(os.path.join(inp, 'mut-phentsize55.elf'), 'wb').write(bytes(mut_phentsize55))
+# mut-last-seg-not-ptload.elf: two segments, the second is PT_NOTE (type 4) and
+# lies outside the file.  Only the p_filesz check refuses it; the PT_LOAD-only
+# mutation (hdr-no-all-seg) would accept it.
+def elf64be_two_seg_mixed(payload1, payload2, seg_type2=4):
+    ehsize = 64; e_phnum = 2; e_phentsize = 56; e_phoff = ehsize
+    off1 = ehsize + e_phnum * e_phentsize; filesz1 = len(payload1)
+    off2 = off1 + filesz1; filesz2 = len(payload2)
+    ident = b'\x7fELF' + bytes([2, 2, 1, 0x66]) + bytes(8)
+    eh = ident + struct.pack('>HHIQQQIHHHHHH', 2, 21, 1, 0x10200,
+                             e_phoff, 0, 0, ehsize, e_phentsize,
+                             e_phnum, 64, 0, 0)
+    ph1 = struct.pack('>IIQQQQQQ', 1, 5, off1, 0x10000 + off1, 0x10000 + off1,
+                      filesz1, filesz1, 0x10000)
+    ph2 = struct.pack('>IIQQQQQQ', seg_type2, 5, off2, 0x10000 + off2, 0x10000 + off2,
+                      filesz2, filesz2, 0x10000)
+    return eh + ph1 + ph2 + payload1 + payload2
+mut_last_seg = elf64be_two_seg_mixed(bytes(range(256)) * 16, bytes(range(256)) * 16, seg_type2=4)
+open(os.path.join(inp, 'mut-last-seg-not-ptload.elf'), 'wb').write(mut_last_seg[:-100])
 PYEOF
 
 # --- the four tools, old (control) and new (fix) -------------------------------------
@@ -290,7 +318,7 @@ check_refuse() {
 bad_inputs=("$missing" "$inp/empty.bin" "$inp/ten.bin" "$inp/unreadable.bin" \
     "$inp/cut.elf" "$inp/behind.elf" "$inp/cut.pkg" "$inp/behind.pkg" "$inp/ff.pkg" "$inp/badmagic.pkg" \
     "$inp/a-shboff.elf" "$inp/c-phentsize0.elf" "$inp/c-class32.elf" "$inp/c-note-behind.elf" \
-    "$inp/c-filesz-ff.elf" \
+    "$inp/c-filesz-ff.elf" "$inp/mut-phentsize0.elf" "$inp/mut-phentsize55.elf" "$inp/mut-last-seg-not-ptload.elf" \
     "$inp/d-no-trailer.pkg" "$inp/e-readonly.pkg")
 
 echo "=== bad-input matrix (new/fixed tools) ==="

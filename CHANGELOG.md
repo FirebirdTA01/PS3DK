@@ -299,6 +299,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **The PSL1GHT-derived host tools (`make_self_npdrm`, `fself`, `package_finalize`,
+  `sprxlinker`) refuse a bad input with one message and exit 1.** A missing, empty,
+  short or truncated file is refused before any header field is used as an offset or
+  a length; the check lives in `scripts/ps3dk-host-input-check.h`.
+
 - **Cg vector constructors can use part of the final argument.** For example,
   `float3(a.xy, b.zw)` keeps `a.xy` and `b.z` and warns with C7541.
   A whole extra argument remains an error.
