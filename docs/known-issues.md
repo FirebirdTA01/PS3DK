@@ -656,8 +656,11 @@ registers, spills and arguments.  A 64-bit integer or a `double` that the
 source places below 8-byte alignment is read and written in smaller pieces,
 like a copy: a member of a packed struct or of a struct under
 `#pragma pack(4)`, a type declared with `aligned(4)`, each part of a
-`_Complex double`.  Code size grows by about 1 % in the SDK libraries and 2 % in
-the samples.
+`_Complex double`.  Measured between two builds of the whole package that differ only by this
+change, the SDK libraries have 1.4 % more instructions (1.9 % in the LP64
+libraries), the compiler's own libraries 0.3 %, and the port libraries
+0.5 %; newlib and all SPU code are identical.  The samples grow by about
+2 %.
 
 **When to use `-mdword-access=any`.**  It gives the earlier code back for
 one file: 8-byte accesses at any address.  Use it only for a file whose data
