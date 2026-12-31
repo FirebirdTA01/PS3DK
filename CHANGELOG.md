@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.40.0] — 2026-12-31
+
 ### Added
 
 - **The Windows SDK contains GDB for PPU programs**, `ppu/bin/powerpc64-ps3-elf-gdb.exe`.  It needs no other DLLs and works with the RPCS3 workflow in [the debugging guide](docs/debugging-rpcs3.md).
@@ -168,6 +170,73 @@ The version stamped into builds is generated from the most recent
   Braces and constructors also fill structs with arrays, `S t = {{a, b}, 2};`.  An array member of a
   uniform struct that one function writes can be read in another.
 
+- **`libmstream`: auxiliary sends and returns.**  `cellMSFXAuxSend*` and `cellMSFXAuxReturn*` with
+  the effects `aux_send` and `aux_return`: many sounds can share one effect on another bus.
+  Sample for this and the next two: `samples/audio/hello-mstream-bus-effects`.
+- **`libmstream`: a compressor for the channels of a bus.**  `cellMSFXMultiCompressor*` with the
+  effects `multi_compressor` (on bands) and `multi_compressor_TD` (on samples).  Each channel has
+  its own settings and follows the average or the loudest of the channels it listens to.
+- **`libmstream`: parametric equaliser, graphic equaliser and level meter.**  Three more
+  ready-made effects with their calls: `cellMSFXParaEQ*` (four filters in a row for each
+  channel, and the steep low-pass for a bass speaker), `cellMSFXEQ*` (a gain for each of the
+  512 bands) and `cellMSFXMeterInit`.
+- **`rsx-cg-compiler`: `-DNAME` / `-DNAME=VALUE`.**  A macro can be defined on the command line
+  before the source is preprocessed, the way the C compilers take it.  `-DNAME` defines the name to
+  `1`, `-DNAME=VALUE` defines it to `VALUE` (the value may be empty), and the separated form
+  `-D NAME` is accepted too.  A name that is not a valid identifier is refused with a message and
+  exit 1; giving the same name twice keeps the last value and prints a note, and a `#define` of the
+  same name written in the source wins over `-D`.  Guide: `docs/tools/rsx-cg-compiler.md`.
+- **`libmstream`: six ready-made effects.**  Distortion, soft clip, ring modulator,
+  filter (12 kinds), a delay with four taps and a compressor, with their
+  `cellMSFX*` calls.  They are installed under `ppu/lib/pic/multistream` as objects to link and as files to
+  load.  Guide: `docs/sdk/libmstream.md`; sample:
+  `samples/audio/hello-mstream-ready-effects`.
+- **`<cell/mstream_effect.h>`: `CellMSEffectInfo` has the fields `half_blocks` and
+  `samples`.**  Effects built for the platform read the number of samples from there.
+- **`libmstream`: loaded effects run.**  Effects in the slots of streams and buses
+  are now part of the sound, on an SPU thread and as a SPURS task, for effects that
+  work on samples or on frequencies, with the channel masks of buses and echoes
+  that go on after a stream's data.  They get 64 KB of work memory, because effects
+  made for the platform use more than the documented 40 KB.
+  `<cell/mstream_effect.h>` is the SPU header for writing one.  The larger worker
+  starts only when the configuration asks for effect pages.
+  Guide: `docs/sdk/libmstream.md`; sample: `samples/audio/hello-mstream-effects`.
+- **libmstream: the equaliser of streams, sub-buses and the master bus.**
+  `cellMSCoreSetEQ`, `GetEQ`, `SetEQEnable` and `GetEQEnable`, and the ten
+  `cellMSEQ*` calls that calculate a curve.  The factors of everything on the way
+  to the output multiply.
+  Guide: `docs/sdk/libmstream.md`.
+
+- **libmstream: the 13 `cellMSSulpha*` calls**, so that a title that starts the
+  Sulpha audio debugger builds and runs.  The library has no link to the PC
+  program: the debug link stays unconnected and recording to a file is refused.
+
+- **`gtfconv`: convert between GTF texture files and DDS.**  The GTF layout was
+  measured from existing files; the DDS layout is Microsoft's public
+  documentation.  Formats: L8, A1R5G5B5, A4R4G4B4, R5G6B5, A8R8G8B8, X8R8G8B8,
+  A8L8, DXT1, DXT3, DXT5, G16R16F, A16B16G16R16F, R32F and A32B32G32R32F; 2D
+  textures, mipmapped chains, cubes and volumes.  A DDS pixel format is matched
+  to its GCM constant by bits **and** masks, never by bits alone.  The GTF
+  layout (swizzled or linear) is the caller's choice: by default power-of-two
+  sides get the swizzled tight layout and anything else the linear padded one,
+  which is what the existing files do, and `--linear` forces the linear one.
+  Guide: `docs/tools/gtfconv.md`.
+- **`pamftool`: inspect, extract and rebuild PAMF (PlayStation Advanced Media
+  Format) files.**  `pamftool info` prints the header, the stream table (type,
+  channel, parameters), the presentation times, the mux rate and the entry-point
+  tables.  The measured AVC and MPEG-2 bit fields are printed with their names
+  (frameMbsOnlyFlag, videoSignalInfoFlag, frame rate code,
+  entropyCodingModeFlag, deblockingFilterFlag, minNumSlicePerPictureIdc, nfwIdc,
+  maxMeanBitrate, sarWidth/sarHeight with aspect code 255, frame crop offsets,
+  colour fields with the videoSignalInfoFlag).  `pamftool extract` writes each
+  elementary stream to its own file;
+  `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...` rebuilds a PAMF from
+  elementary streams, taking the fields that are not established from the
+  template.  An existing output file is refused unless `--force` is given.  The
+  header layout was measured from existing files; the fields whose meaning is
+  not established are printed raw, never guessed.  Guide:
+  `docs/tools/pamftool.md`.
+
 ### Changed
 
 - **Both compilers are now GCC 16.2.1, branch commit c918cc469; rebuild programs and libraries built with an earlier package.**
@@ -319,6 +388,74 @@ The version stamped into builds is generated from the most recent
   shaders take 18 % and 23 % fewer host instructions to compile, small ones 1 to 2 %.  The programs are the
   same.
 
+- **`rsx-cg-compiler`: a texture read that is written twice is made once** in
+  fragment programs: same sampler, same kind of read, same coordinate value and
+  level, and the first read made on every path to the second.
+  `tex2D(s, uv).r` and `tex2D(s, uv).g` are one read.  The merged program is
+  taken when it is not longer and needs no more registers.  24 of 1767 test
+  programs change; on the PS3 the 17 different ones that were shorter take
+  15.6 percent less time in the mean (up to 52 percent) and none is slower, and
+  four that keep their length take 0 to 12 percent less.  Reads in a loop that
+  stays a loop, in the two arms of an `if`, and in a program with
+  `#pragma alphakill` stay as they are.  `-O0` and `RSX_FP_TEX_MERGE=0`
+  leave the step out; `docs/tools/rsx-cg-compiler.md` names what was measured.
+- **PPU GCC: a branch on one vector lane stays in the vector unit.**  Reading
+  one lane of a vector (`vec_extract (v, i)` or `v[i]`) goes through a store to
+  the stack and a load, which stalls the Cell PPU.  When optimizing, a lane that
+  is only compared with a constant for a branch is now compared with an AltiVec
+  record-form compare, and the branch tests its result.  Integer lanes of 8, 16
+  and 32 bits, signed and unsigned, every comparison operator.  A branch on the
+  result of any vector compare also stays a branch.  On a retail PS3, loops with
+  one such test take 5 to 38% less time.  On by default
+  as `-mlane-compare`; `-mno-lane-compare` turns both off (see `docs/building.md`).
+  gcc-16.x patch 0102.  Test: `tests/host/cell-lane-compare-test.sh`.
+- **libmstream: a call that succeeds clears the last error**, as on the platform.
+  An error used to stay until the next call that failed.  `cellMSCoreGetVolume1`
+  and `cellMSStreamSetPriorityBankMaxLimit` leave it as it was.
+- **libmstream: `cellMSStreamSetSub` refuses a bus of the other kind**
+  (`CELL_MS_ERROR_BUSMISMATCH`), as the routing calls do and as on the platform: a
+  stream set up for a bus that works on frequencies stays with such buses.
+- **libmstream: a stream has one pending callback, the newest**, as on the
+  platform.  Call `cellMSSystemGenerateCallbacks` after every period; the end of
+  a stream can no longer be lost when nobody collects the callbacks.
+- **libmstream: planning a period takes less PPU time.**  A stream's input is
+  consumed in one step instead of frame by frame: with 64 playing streams the
+  planning takes about a sixth of the time it took (12.6 instead of 70
+  microseconds on a PC).  On a PS3 a whole period takes 15 to 35 percent less time
+  than before these changes, in six cases with 1 to 64 streams.
+- **Shader compiler: three more steps on finished fragment programs.**  An
+  instruction limits or scales its own result, `a * (1 - b)` is one `MAD`, and a
+  product with a reciprocal is one division.  143 of 1767 test programs change, by
+  782 instructions together, none is longer.  On the PS3 the 119 different ones
+  take about 3 percent less time in the mean; seven are slower with at least one
+  kind of texture, by 0.2 to 1.1 percent.  The last bit of a quotient can differ
+  from older versions: where a quotient is a texture coordinate and the texture
+  is noise that repeats often, single pixels change (two of five such programs,
+  see `docs/tools/rsx-cg-compiler.md`).
+- **Shader compiler: arithmetic on fixed numbers is done at build time** in
+  fragment programs.  A sum of filter weights is one number, not one instruction
+  for each weight.  10 of 1767 test programs are shorter, by 66 instructions
+  together; on the PS3 they take 5 to 23 percent less time.  The sum is rounded
+  once now, so single pixels of such a filter can differ by one step.
+- **Shader compiler: a load of 0 into a register part that nothing wrote is
+  left out** of fragment programs.  On the PS3 such a part reads as 0, also
+  directly after another program wrote other values into every register;
+  RPCS3 gives the same.  The step runs in programs without a branch or a loop
+  that have at most 12 registers.  The load stays for a part that is written
+  under a condition, for an output, for everything in `R0`, and where the 0 goes
+  into a texture read that is given its level.  41 of 1767 test programs are
+  shorter, by 72 instructions together; on the PS3 they take 2.1 percent less
+  time in the mean and none is slower.  `docs/tools/rsx-cg-compiler.md` names
+  what was measured.
+- **`rsx-cg-compiler`: `&&`, `||` and `!` with an operand known at compile time**
+  (a macro, a `static const`, a comparison of constants) are decided at
+  compile time. `false && x` and `true || x` write no instruction for the
+  condition, `true && x` and `false || x` are `x`, a branch the result rules
+  out is left out, and a `discard` it rules out is removed. A helper called
+  in the other operand still runs, as before. Shaders that switch features
+  with such conditions get shorter; of 1767 measured fragment programs 5
+  change (up to 17 instructions and 3 texture reads fewer).
+
 ### Fixed
 
 - **SPU: `x = a.fetch_add(x)` and the other atomic operations that return the old value no longer compute with the old value twice.**
@@ -347,9 +484,8 @@ The version stamped into builds is generated from the most recent
   `byte >> bits` with `bits` going 6, 4, 2, 0, by its first value.  The program then gave wrong results
   without a message.  This is the upstream repair of GCC PR 125291; the compiler source of this release contains it.
   Rebuild programs and libraries built with an earlier release.
-- Programs run with `ps3dk-run` now report their exit code and return to the
-  loader when a thread calls `sys_process_exit` directly. Rebuild with the
-  updated hook to pick up the change.
+- **`ps3dk-run`: a program that calls `sys_process_exit` directly reports its exit code and returns to the loader.**
+  Before, the run ended without a report.  Rebuild the program with the updated hook.
 - **The Linux GDB no longer needs the Python library of the machine that built it.**  The packaged one did not start without `libpython3.14`.
 - **`ps3dk-prof-viewer`, `sfo-gui` and `xmb-media` of the Linux package start on Ubuntu 24.04 again.**  They needed a newer glibc, and so did GDB.  The libraries the Linux packages need are in [docs/building.md](docs/building.md#running-the-linux-packages-of-a-release).
 - **Cg vector constructors can use part of the final argument.** For example,
@@ -727,149 +863,6 @@ The version stamped into builds is generated from the most recent
   `int2 f(int2 x = float2(1.75, 0));`, called as `f()` before the definition, crashed the compiler,
   and a `bool` parameter got the raw number.
 
-## [v0.40.0] — 2026-12-19
-
-### Added
-
-- **`libmstream`: auxiliary sends and returns.**  `cellMSFXAuxSend*` and `cellMSFXAuxReturn*` with
-  the effects `aux_send` and `aux_return`: many sounds can share one effect on another bus.
-  Sample for this and the next two: `samples/audio/hello-mstream-bus-effects`.
-- **`libmstream`: a compressor for the channels of a bus.**  `cellMSFXMultiCompressor*` with the
-  effects `multi_compressor` (on bands) and `multi_compressor_TD` (on samples).  Each channel has
-  its own settings and follows the average or the loudest of the channels it listens to.
-- **`libmstream`: parametric equaliser, graphic equaliser and level meter.**  Three more
-  ready-made effects with their calls: `cellMSFXParaEQ*` (four filters in a row for each
-  channel, and the steep low-pass for a bass speaker), `cellMSFXEQ*` (a gain for each of the
-  512 bands) and `cellMSFXMeterInit`.
-- **`rsx-cg-compiler`: `-DNAME` / `-DNAME=VALUE`.**  A macro can be defined on the command line
-  before the source is preprocessed, the way the C compilers take it.  `-DNAME` defines the name to
-  `1`, `-DNAME=VALUE` defines it to `VALUE` (the value may be empty), and the separated form
-  `-D NAME` is accepted too.  A name that is not a valid identifier is refused with a message and
-  exit 1; giving the same name twice keeps the last value and prints a note, and a `#define` of the
-  same name written in the source wins over `-D`.  Guide: `docs/tools/rsx-cg-compiler.md`.
-- **`libmstream`: six ready-made effects.**  Distortion, soft clip, ring modulator,
-  filter (12 kinds), a delay with four taps and a compressor, with their
-  `cellMSFX*` calls.  They are installed under `ppu/lib/pic/multistream` as objects to link and as files to
-  load.  Guide: `docs/sdk/libmstream.md`; sample:
-  `samples/audio/hello-mstream-ready-effects`.
-- **`<cell/mstream_effect.h>`: `CellMSEffectInfo` has the fields `half_blocks` and
-  `samples`.**  Effects built for the platform read the number of samples from there.
-- **`libmstream`: loaded effects run.**  Effects in the slots of streams and buses
-  are now part of the sound, on an SPU thread and as a SPURS task, for effects that
-  work on samples or on frequencies, with the channel masks of buses and echoes
-  that go on after a stream's data.  They get 64 KB of work memory, because effects
-  made for the platform use more than the documented 40 KB.
-  `<cell/mstream_effect.h>` is the SPU header for writing one.  The larger worker
-  starts only when the configuration asks for effect pages.
-  Guide: `docs/sdk/libmstream.md`; sample: `samples/audio/hello-mstream-effects`.
-- **libmstream: the equaliser of streams, sub-buses and the master bus.**
-  `cellMSCoreSetEQ`, `GetEQ`, `SetEQEnable` and `GetEQEnable`, and the ten
-  `cellMSEQ*` calls that calculate a curve.  The factors of everything on the way
-  to the output multiply.
-  Guide: `docs/sdk/libmstream.md`.
-
-- **libmstream: the 13 `cellMSSulpha*` calls**, so that a title that starts the
-  Sulpha audio debugger builds and runs.  The library has no link to the PC
-  program: the debug link stays unconnected and recording to a file is refused.
-
-- **`gtfconv`: convert between GTF texture files and DDS.**  The GTF layout was
-  measured from existing files; the DDS layout is Microsoft's public
-  documentation.  Formats: L8, A1R5G5B5, A4R4G4B4, R5G6B5, A8R8G8B8, X8R8G8B8,
-  A8L8, DXT1, DXT3, DXT5, G16R16F, A16B16G16R16F, R32F and A32B32G32R32F; 2D
-  textures, mipmapped chains, cubes and volumes.  A DDS pixel format is matched
-  to its GCM constant by bits **and** masks, never by bits alone.  The GTF
-  layout (swizzled or linear) is the caller's choice: by default power-of-two
-  sides get the swizzled tight layout and anything else the linear padded one,
-  which is what the existing files do, and `--linear` forces the linear one.
-  Guide: `docs/tools/gtfconv.md`.
-- **`pamftool`: inspect, extract and rebuild PAMF (PlayStation Advanced Media
-  Format) files.**  `pamftool info` prints the header, the stream table (type,
-  channel, parameters), the presentation times, the mux rate and the entry-point
-  tables.  The measured AVC and MPEG-2 bit fields are printed with their names
-  (frameMbsOnlyFlag, videoSignalInfoFlag, frame rate code,
-  entropyCodingModeFlag, deblockingFilterFlag, minNumSlicePerPictureIdc, nfwIdc,
-  maxMeanBitrate, sarWidth/sarHeight with aspect code 255, frame crop offsets,
-  colour fields with the videoSignalInfoFlag).  `pamftool extract` writes each
-  elementary stream to its own file;
-  `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...` rebuilds a PAMF from
-  elementary streams, taking the fields that are not established from the
-  template.  An existing output file is refused unless `--force` is given.  The
-  header layout was measured from existing files; the fields whose meaning is
-  not established are printed raw, never guessed.  Guide:
-  `docs/tools/pamftool.md`.
-
-### Changed
-
-- **`rsx-cg-compiler`: a texture read that is written twice is made once** in
-  fragment programs: same sampler, same kind of read, same coordinate value and
-  level, and the first read made on every path to the second.
-  `tex2D(s, uv).r` and `tex2D(s, uv).g` are one read.  The merged program is
-  taken when it is not longer and needs no more registers.  24 of 1767 test
-  programs change; on the PS3 the 17 different ones that were shorter take
-  15.6 percent less time in the mean (up to 52 percent) and none is slower, and
-  four that keep their length take 0 to 12 percent less.  Reads in a loop that
-  stays a loop, in the two arms of an `if`, and in a program with
-  `#pragma alphakill` stay as they are.  `-O0` and `RSX_FP_TEX_MERGE=0`
-  leave the step out; `docs/tools/rsx-cg-compiler.md` names what was measured.
-- **PPU GCC: a branch on one vector lane stays in the vector unit.**  Reading
-  one lane of a vector (`vec_extract (v, i)` or `v[i]`) goes through a store to
-  the stack and a load, which stalls the Cell PPU.  When optimizing, a lane that
-  is only compared with a constant for a branch is now compared with an AltiVec
-  record-form compare, and the branch tests its result.  Integer lanes of 8, 16
-  and 32 bits, signed and unsigned, every comparison operator.  A branch on the
-  result of any vector compare also stays a branch.  On a retail PS3, loops with
-  one such test take 5 to 38% less time.  On by default
-  as `-mlane-compare`; `-mno-lane-compare` turns both off (see `docs/building.md`).
-  gcc-16.x patch 0102.  Test: `tests/host/cell-lane-compare-test.sh`.
-- **libmstream: a call that succeeds clears the last error**, as on the platform.
-  An error used to stay until the next call that failed.  `cellMSCoreGetVolume1`
-  and `cellMSStreamSetPriorityBankMaxLimit` leave it as it was.
-- **libmstream: `cellMSStreamSetSub` refuses a bus of the other kind**
-  (`CELL_MS_ERROR_BUSMISMATCH`), as the routing calls do and as on the platform: a
-  stream set up for a bus that works on frequencies stays with such buses.
-- **libmstream: a stream has one pending callback, the newest**, as on the
-  platform.  Call `cellMSSystemGenerateCallbacks` after every period; the end of
-  a stream can no longer be lost when nobody collects the callbacks.
-- **libmstream: planning a period takes less PPU time.**  A stream's input is
-  consumed in one step instead of frame by frame: with 64 playing streams the
-  planning takes about a sixth of the time it took (12.6 instead of 70
-  microseconds on a PC).  On a PS3 a whole period takes 15 to 35 percent less time
-  than before these changes, in six cases with 1 to 64 streams.
-- **Shader compiler: three more steps on finished fragment programs.**  An
-  instruction limits or scales its own result, `a * (1 - b)` is one `MAD`, and a
-  product with a reciprocal is one division.  143 of 1767 test programs change, by
-  782 instructions together, none is longer.  On the PS3 the 119 different ones
-  take about 3 percent less time in the mean; seven are slower with at least one
-  kind of texture, by 0.2 to 1.1 percent.  The last bit of a quotient can differ
-  from older versions: where a quotient is a texture coordinate and the texture
-  is noise that repeats often, single pixels change (two of five such programs,
-  see `docs/tools/rsx-cg-compiler.md`).
-- **Shader compiler: arithmetic on fixed numbers is done at build time** in
-  fragment programs.  A sum of filter weights is one number, not one instruction
-  for each weight.  10 of 1767 test programs are shorter, by 66 instructions
-  together; on the PS3 they take 5 to 23 percent less time.  The sum is rounded
-  once now, so single pixels of such a filter can differ by one step.
-- **Shader compiler: a load of 0 into a register part that nothing wrote is
-  left out** of fragment programs.  On the PS3 such a part reads as 0, also
-  directly after another program wrote other values into every register;
-  RPCS3 gives the same.  The step runs in programs without a branch or a loop
-  that have at most 12 registers.  The load stays for a part that is written
-  under a condition, for an output, for everything in `R0`, and where the 0 goes
-  into a texture read that is given its level.  41 of 1767 test programs are
-  shorter, by 72 instructions together; on the PS3 they take 2.1 percent less
-  time in the mean and none is slower.  `docs/tools/rsx-cg-compiler.md` names
-  what was measured.
-- rsx-cg-compiler: `&&`, `||` and `!` with an operand known at compile time
-  (a macro, a `static const`, a comparison of constants) are decided at
-  compile time. `false && x` and `true || x` write no instruction for the
-  condition, `true && x` and `false || x` are `x`, a branch the result rules
-  out is left out, and a `discard` it rules out is removed. A helper called
-  in the other operand still runs, as before. Shaders that switch features
-  with such conditions get shorter; of 1767 measured fragment programs 5
-  change (up to 17 instructions and 3 texture reads fewer).
-
-### Fixed
-
 - **`rsx-cg-compiler`: a loop whose bound is arithmetic on constants, with a
   `break` or `continue` in it.**  `for (i = 0; i < RECORDS - 3; ++i)` with
   `#define RECORDS (4 + K)` was refused when the body had a `break` or a
@@ -888,9 +881,8 @@ The version stamped into builds is generated from the most recent
   `return helper(uv).colour;` was refused with "no member named"; it now compiles
   to the same program as assigning the call to a local first, in fragment and
   vertex programs, also with a swizzle, a matrix member, a member of a struct
-  inside it, or as the argument of another call.  A helper that passes on another
-  helper's struct, or returns one of two struct locals, is refused at the member
-  access with a message naming it.
+  inside it, or as the argument of another call.  A helper that returns one of two
+  struct locals is refused at the member access with a message naming it.
 - **libmstream: a period goes into the next pair of audio blocks, always in order.**
   It went to the blocks after the one being played, so a call that came a little
   early or late repeated or skipped a period, and a program that read the mix
