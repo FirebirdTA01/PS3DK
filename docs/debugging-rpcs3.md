@@ -31,6 +31,9 @@ generated `build/my_app.gdbinit`, which:
 - releases the pre-main wait by setting `__ps3dk_debug_go`,
 - sets the breakpoint.
 
+If GDB attaches very early, the first frame may appear as
+`0x0000000000000000 in ?? ()` until you continue to the breakpoint.
+
 From there: `continue`, `bt`, `info locals`, `print`, `x/4wx &var`.
 Before continuing from a breakpoint, disable or delete that breakpoint; see
 the workaround below.
@@ -56,6 +59,12 @@ beside the SELF before boot. The CMake helper adds a constructor that detects
 this marker through `/app_home` and waits for GDB, for up to 120 seconds. The
 generated command file releases that wait. Without the marker, the constructor
 returns immediately, including during normal runs on hardware.
+
+RPCS3 can start listening before the guest starts. For command files that set
+`__ps3dk_debug_go`, the launcher waits for RPCS3 to log the guest's
+`sys_fs_stat` lookup of `/app_home/ps3dk-debug-wait` before attaching or
+announcing readiness. If the launcher times out after the server starts,
+check that the SELF includes the helper and that RPCS3 logs `sys_fs` warnings.
 
 A hard kill (such as closing the launcher terminal or `kill -9`) can leave the
 marker behind. A later plain run of that SELF from the same build directory
@@ -119,14 +128,18 @@ If GDB runs elsewhere (for example a Linux GDB inside WSL), start RPCS3 only:
 scripts\ps3dk-debug-rpcs3.ps1 -Self build\my_app.fake.self -GdbInit build\my_app.gdbinit -NoGdb
 ```
 
-Leave that terminal open while using the external GDB. Press Ctrl-C there to
-stop the owned RPCS3 process and remove the marker and temporary configuration.
-If RPCS3 exits on its own, the launcher returns its exit status.
-
-and attach with `powerpc64-ps3-elf-gdb -x build/my_app.gdbinit`. RPCS3 listens on
+Leave the launcher terminal open. In a separate terminal, attach with
+`powerpc64-ps3-elf-gdb -x build/my_app.gdbinit`. RPCS3 listens on
 `127.0.0.1` by default, which a WSL2 GDB in NAT mode cannot reach; give RPCS3 an
 address the other host can reach with `GDB_SERVER` / `-GdbServer`, and only on a
 network you trust (the GDB protocol has no authentication).
+
+While the guest is running, press Ctrl-C in the **GDB terminal** to interrupt
+execution. With Windows GDB 14.2 and RPCS3 0.0.43 this produced a `SIGTRAP`
+stop on both ILP32 and LP64. Use `bt` to inspect the stack and `continue`
+to resume. Pressing Ctrl-C in the **launcher terminal** ends the external
+session, closes RPCS3 and removes the marker and temporary configuration.
+If RPCS3 exits on its own, the launcher returns its exit status.
 
 When using WSL GDB with a Windows-generated command file, copy the `.gdbinit`
 and change its `file` path from `C:/...` to `/mnt/c/...`, and its `target remote`
@@ -135,11 +148,18 @@ GDB can find the Windows-built application's source. Keep the release-wait
 assignment and breakpoint commands in that copy. A Windows path is not a
 Linux filesystem path.
 
-The acceptance run used a locally built Linux GDB 14.2. It does not validate the
-released Linux GDB package or a Windows-hosted GDB executable. Compact PS3 `.opd`
-descriptor handling and the release package's Python dependency remain separate
-toolchain work; do not infer general function-call or descriptor support from
-this source-breakpoint sample.
+The original acceptance run used a locally built Linux GDB 14.2. A separate
+Windows CI build of GDB 14.2 passed the sample's 15-step check on both ABIs.
+These runs leave the released Linux package unverified. The sample exercises
+source breakpoints and stepping. General function calls and compact PS3 `.opd`
+descriptor handling remain separate toolchain work.
+
+The shipped Linux GDB is built without Python integration (`--without-python`):
+its expression evaluator needs GMP and MPFR, but nothing we ship needs GDB's
+Python, and linking the build host's libpython would tie the shipped binary to
+that host's soname exactly (the v0.39.x release gdb would not start on a distro
+without libpython3.14). A GDB built with Python works the same for the command
+files in this guide; the sample and the launcher need none of it.
 
 ## A host the staged GDB does not run on
 
@@ -181,9 +201,16 @@ make -j"$(nproc)" all-gdb
 
 This is the configuration the project actually runs for a host the staged GDB
 does not cover: `--without-python`, so the built `gdb/gdb` carries no
-`libpython` dependency of the build host. The packaged Linux GDB is at
-present configured with Python and needs the `libpython` of the machine it
-was built on; if it does not start on yours, this build is the way round it.
+`libpython` dependency of the build host. The packaged Linux GDB is built the
+same way (`--without-python`), so it carries no `libpython` dependency of the
+machine that built it either; a GDB built with Python works the same for the
+command files in this guide.
+
+The Windows-hosted `powerpc64-ps3-elf-gdb.exe` needs a real iconv, not GDB's
+stand-in: without one, GDB cannot convert a symbol name from the host encoding
+to UTF-32, so every name lookup (`break main`, `info address`) fails.  The
+toolchain build therefore links GNU libiconv static for the Windows host triple,
+pinned like GMP and MPFR.
 The two configure quirks below cost time if forgotten: GDB's
 configure re-runs the sub-project configure steps and refuses when
 `CPPFLAGS`/`LDFLAGS` differ between runs (delete `config.cache` and re-run

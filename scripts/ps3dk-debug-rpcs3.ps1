@@ -31,6 +31,9 @@ function Fail([string]$msg) { Write-Host "ps3dk-debug-rpcs3: $msg"; exit 2 }
 
 if (-not (Test-Path -LiteralPath $Self -PathType Leaf)) { Fail "no SELF at '$Self' (build the target first)" }
 if (-not (Test-Path -LiteralPath $GdbInit -PathType Leaf)) { Fail "no GDB command file at '$GdbInit'" }
+# RPCS3 can listen before the PPU starts. Only sessions that release the
+# CMake helper's pre-main wait can expect a marker lookup from the guest.
+$waitForGuest = Select-String -LiteralPath $GdbInit -CaseSensitive -Quiet -Pattern '^\s*set\s+var\s+__ps3dk_debug_go\s*='
 if ($GdbServer -notmatch '^\d+\.\d+\.\d+\.\d+:\d+$') { Fail "-GdbServer must be IPv4 address:port, got '$GdbServer'" }
 if (-not $Rpcs3) { Fail "set -Rpcs3 or PS3DK_RPCS3 to rpcs3.exe" }
 if (-not (Test-Path -LiteralPath $Rpcs3 -PathType Leaf)) { Fail "no rpcs3.exe at '$Rpcs3'" }
@@ -83,6 +86,7 @@ try {
         Fail "cannot start RPCS3 '$Rpcs3': $($_.Exception.Message)"
     }
     $ready = $false
+    $listening = $false
     $deadline = $started.AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline -and -not $proc.HasExited) {
         # Windows can defer LastWriteTime while RPCS3 holds its log open.
@@ -101,11 +105,18 @@ try {
             } finally {
                 if ($reader) { $reader.Dispose() }
             }
-            if ($text -and $text.Contains($runCfg) -and $text.Contains("GDB: Started listening on '$GdbServer'")) { $ready = $true; break }
+            if ($text -and $text.Contains($runCfg) -and $text.Contains("GDB: Started listening on '$GdbServer'")) {
+                $listening = $true
+                if (-not $waitForGuest -or $text -cmatch 'sys_fs_stat\(path=[^\w./-]?/app_home/ps3dk-debug-wait[^\w./-]?,') {
+                    $ready = $true
+                    break
+                }
+            }
         }
         Start-Sleep -Milliseconds 250
     }
     if (-not $ready) {
+        if ($listening) { Fail "RPCS3 started listening but did not log the guest lookup of /app_home/ps3dk-debug-wait. Check sys_fs logging in $log" }
         if ($proc.HasExited) { Fail "RPCS3 exited (code $($proc.ExitCode)) before its GDB server started; see $log" }
         Fail "RPCS3's GDB server did not report listening on $GdbServer within $TimeoutSeconds s; see $log"
     }
