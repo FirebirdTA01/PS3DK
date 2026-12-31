@@ -392,6 +392,10 @@ The version stamped into builds is generated from the most recent
   after creating the output folder, and non-regular inputs such as named pipes are skipped when
   comparing against existing outputs.
 
+- **VAG loops can play more cleanly at the join.**  `vagconv` checks the first play and two repeats and
+  chooses the first block of the loop for both.  Rebuilding a VAG from a WAV can change the sound data from the
+  loop start on.  Files without loops keep their bytes.  In `vag-gui`, saving a VAG with its original
+  samples and loop preserves its sound blocks, even after a rename.
 - **`vagconv` no longer writes over its own input.**  `vagconv encode a.wav a.wav` replaced the sound
   with the VAG, also through a link and for one file of a stereo pair.  It is refused now, before
   anything is written.  Each file takes its place when it is complete; if the second rename of a

@@ -56,7 +56,14 @@ fn info_reads_the_header_and_the_loop() {
 
 #[test]
 fn a_loop_goes_on_with_the_last_samples() {
-    let file = vag(40, Some((280, 1120)));
+    // The loop encoder can now remove the very difference this player
+    // test needs. Use the original single-pass blocks with loop flags.
+    let mut file = vag(40, Some((280, 1120)));
+    let plain = vag(40, None);
+    for (dst, src) in file[SOUND..].chunks_exact_mut(16).zip(plain[SOUND..].chunks_exact(16)) {
+        dst[0] = src[0];
+        dst[2..].copy_from_slice(&src[2..]);
+    }
     let played: Vec<i16> = VagPlayer::new(&file).unwrap().take(40 + 3 * 30).flatten().collect();
     assert_eq!(played, decode_in_order(&file, (0..40).chain((10..40).cycle()).take(130)));
     // The first pass is the plain decode; the second one starts differently.

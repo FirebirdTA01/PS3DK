@@ -1736,10 +1736,146 @@ fn a_wav_alone_does_not_save_a_loop() {
     assert_eq!(model.unsaved(), Some("the edits"));
 }
 
+// The original encoder chose the sound blocks before setting the loop flags.
+// Mark them here without asking the current encoder to improve the join.
+fn old_loop(samples: &[i16], start: usize) -> Vec<u8> {
+    let mut file = encode_vag_channel(samples, 22_050, "bell", None).unwrap();
+    file.truncate(file.len() - vagconv::VAG_BLOCK_SIZE); // remove the terminator
+    let size = (file.len() - vagconv::VAG_HEADER_SIZE) as u32;
+    file[12..16].copy_from_slice(&size.to_be_bytes());
+    let blocks = file[vagconv::VAG_HEADER_SIZE + vagconv::VAG_BLOCK_SIZE..]
+        .chunks_exact_mut(vagconv::VAG_BLOCK_SIZE);
+    for (i, block) in blocks.enumerate() {
+        block[1] = 2;
+        if i * 28 == start { block[1] |= 4; }
+        if (i + 1) * 28 == samples.len() { block[1] |= 1; }
+    }
+    file
+}
+
 #[test]
-fn a_new_loop_for_a_vag_costs_no_quality() {
+fn unchanged_loop_keeps_old_and_new_blocks_over_five_exports() {
+    let pcm = tone(1400, 0.11);
+    let old = old_loop(&pcm, 280);
+    // Set a new loop on an opened VAG, then reopen the actual GUI export.
+    let first = tempfile::tempdir().unwrap();
+    let no_loop = encode_vag_channel(&pcm, 22_050, "bell", None).unwrap();
+    let mut model = open(first.path(), "source.vag", &no_loop, NoDevice);
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "280".into(), "1400".into());
+    model.set_format(Format::Vag);
+    model.set_stem("looped".into());
+    model.export();
+    wait(&mut model);
+    let new = fs::read(first.path().join("looped.vag")).unwrap();
+    assert_eq!(vag_info(&new).unwrap().loop_range, Some((280, 1400)));
+    assert_ne!(old, new, "the older join must be one the encoder would change");
+    for original in [old, new] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut model = open(dir.path(), "a.vag", &original, NoDevice);
+        for n in 1..=5 {
+            model.set_format(Format::Vag);
+            model.set_stem(format!("pass{n}"));
+            model.export();
+            wait(&mut model);
+            let path = dir.path().join(format!("pass{n}.vag"));
+            assert_eq!(fs::read(&path).unwrap(), original, "export {n}");
+            model.open(&path);
+        }
+        // A header rename alone cannot change the old join either.
+        model.set_format(Format::Vag);
+        model.set_stem("named".into());
+        model.name = "x".into();
+        model.export();
+        wait(&mut model);
+        let renamed = fs::read(dir.path().join("named.vag")).unwrap();
+        assert_eq!(vag_info(&renamed).unwrap().name, "x");
+        assert_eq!(renamed[..0x20], original[..0x20]);
+        assert_eq!(renamed[vagconv::VAG_HEADER_SIZE..], original[vagconv::VAG_HEADER_SIZE..]);
+    }
+}
+
+fn export_intro_effect_and_undo(effect: Effect) -> (Vec<i16>, Vec<i16>) {
+    let original = old_loop(&tone(1400, 0.11), 280);
     let dir = tempfile::tempdir().unwrap();
-    let file = encode_vag_channel(&tone(2800, 0.11), 22_050, "bell", None).unwrap();
+    let mut model = open(dir.path(), "a.vag", &original, NoDevice);
+    // Six whole blocks in the intro. The loop markers never move.
+    model.selection = 0..168;
+    model.apply_effect(effect);
+    assert_eq!(model.loop_range(), Ok(Some((280, 1400))));
+    model.set_format(Format::Vag);
+    model.set_stem("edited".into());
+    model.export();
+    wait(&mut model);
+    let file = fs::read(dir.path().join("edited.vag")).unwrap();
+    assert!(file != original, "{effect} was lost");
+    assert_eq!(vag_info(&file).unwrap().loop_range, Some((280, 1400)));
+    model.undo();
+    model.set_format(Format::Vag);
+    model.set_stem("undone".into());
+    model.export();
+    wait(&mut model);
+    assert_eq!(fs::read(dir.path().join("undone.vag")).unwrap(), original, "undo {effect}");
+    (decode_vag(&original).unwrap().0, decode_vag(&file).unwrap().0)
+}
+
+#[test]
+fn an_unchanged_loop_keeps_mute_until_undo() {
+    let (_, edited) = export_intro_effect_and_undo(Effect::Mute);
+    assert_eq!(edited[..168], [0; 168]);
+}
+
+#[test]
+fn an_unchanged_loop_keeps_invert_until_undo() {
+    let (source, edited) = export_intro_effect_and_undo(Effect::Invert);
+    // An inverted signal has negative correlation with its source.
+    let product: i64 = edited[..168].iter().zip(&source).map(|(&a, &b)| i64::from(a) * i64::from(b)).sum();
+    assert!(product < 0, "the exported intro was not inverted");
+}
+
+#[test]
+fn a_rate_change_survives_export_even_when_the_loop_numbers_stay_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = old_loop(&tone(1400, 0.11), 280);
+    let mut model = open(dir.path(), "a.vag", &original, NoDevice);
+    model.new_rate = 22_051;
+    model.change_rate();
+    wait(&mut model);
+    assert_eq!(model.loop_range(), Ok(Some((280, 1400))));
+    model.set_format(Format::Vag);
+    model.set_stem("rated".into());
+    model.export();
+    wait(&mut model);
+    let file = fs::read(dir.path().join("rated.vag")).unwrap();
+    let info = vag_info(&file).unwrap();
+    assert_eq!((info.sample_rate, info.loop_range), (22_051, Some((280, 1400))));
+}
+
+#[test]
+fn a_new_loop_preserves_a_matching_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut samples = tone(1400, 0.11);
+    // A silent block on each side of the jump leaves the same decoder history.
+    samples[0..280].fill(0);
+    samples[840..].fill(0);
+    let file = encode_vag_channel(&samples, 22_050, "bell", None).unwrap();
+    let mut model = open(dir.path(), "a.vag", &file, NoDevice);
+    (model.loop_on, model.loop_start, model.loop_end) = (true, "280".into(), "1400".into());
+    model.set_format(Format::Vag);
+    model.export();
+    wait(&mut model);
+    let saved = fs::read(dir.path().join("a_edited.vag")).unwrap();
+    let before = decode_vag(&file).unwrap().0;
+    assert_eq!(&before[278..280], &before[1398..1400]);
+    assert_eq!(decode_vag(&saved).unwrap().0, before);
+    let repeat: Vec<_> = VagPlayer::new(&saved).unwrap().skip(50).take(40).flatten().collect();
+    assert_eq!(repeat, before[280..]);
+}
+
+#[test]
+fn a_new_loop_limits_first_play_error_and_improves_both_repeats() {
+    let dir = tempfile::tempdir().unwrap();
+    let samples = tone(2800, 0.11);
+    let file = encode_vag_channel(&samples, 22_050, "bell", None).unwrap();
     let mut model = open(dir.path(), "a.vag", &file, NoDevice);
     assert_eq!((model.format(), model.stem()), (Format::Wav, "a"));
     (model.loop_on, model.loop_start, model.loop_end) = (true, "280".into(), "1400".into());
@@ -1751,8 +1887,29 @@ fn a_new_loop_for_a_vag_costs_no_quality() {
     assert_eq!(model.unsaved(), None);
     let new = fs::read(dir.path().join("a_edited.vag")).unwrap();
     assert_eq!(vag_info(&new).unwrap().loop_range, Some((280, 1400)));
-    let (old, new) = (decode_vag(&file).unwrap().0, decode_vag(&new).unwrap().0);
-    assert_eq!(new, old[..1400]);
+    let old = decode_vag(&file).unwrap().0;
+    let previous = old_loop(&old[..1400], 280);
+    let play = |bytes: &[u8]| VagPlayer::new(bytes).unwrap().take(50 + 2 * 40).flatten().collect::<Vec<_>>();
+    let (before, after) = (play(&previous), play(&new));
+    assert_eq!(before[..1400], old[..1400]);
+    assert_eq!(after[..280], old[..280]);
+    assert_eq!(after[840..1400], old[840..1400]);
+    let peak = |a: &[i16], b: &[i16]| a.iter().zip(b).map(|(&x, &y)| (i32::from(x) - i32::from(y)).abs()).max().unwrap();
+    let rms = |a: &[i16], b: &[i16]| {
+        let sum: f64 = a.iter().zip(b).map(|(&x, &y)| (f64::from(x) - f64::from(y)).powi(2)).sum();
+        (sum / a.len() as f64).sqrt()
+    };
+    // The bell measured 990 at entry, 2626 peak and 234.94 RMS overall.
+    // Each repeat measured 1055.95 RMS with the old flags and 262.67 here.
+    assert!(peak(&after[280..308], &old[280..308]) <= 1000);
+    assert!(peak(&after[..1400], &old[..1400]) <= 2650);
+    assert!(rms(&after[..1400], &old[..1400]) <= 238.0);
+    for start in [1400, 2520] {
+        let original = &old[280..1400];
+        let was = rms(&before[start..start+1120], original);
+        let now = rms(&after[start..start+1120], original);
+        assert!(was > 1050.0 && now < 266.0 && now * 4.0 < was, "{was} -> {now}");
+    }
     assert_eq!(fs::read(dir.path().join("a.vag")).unwrap(), file);
     // The next file starts with the proposal again.
     model.open(&dir.path().join("a_edited.vag"));
@@ -2061,30 +2218,28 @@ fn an_effect_behind_the_exported_loop_is_not_mistaken_for_a_cut() {
 }
 
 #[test]
-fn a_crossfade_repairs_the_second_pass_of_the_encoded_loop() {
+fn a_crossfade_blends_samples_before_the_loop_into_its_end() {
     let dir = tempfile::tempdir().unwrap();
     // At its highest at the loop start and near its lowest at the end.
     let samples: Vec<i16> = (0..2940).map(|i| (10_000.0 * ((f64::from(i) - 2800.0) * 0.11).cos()) as i16).collect();
     let mut model = open(dir.path(), "a.wav", &write_wav(&samples, 1, 22_050).unwrap(), NoDevice);
     (model.loop_on, model.loop_start, model.loop_end) = (true, "2800".into(), "2940".into());
-    // The decoder takes its last two samples along to the loop start.  When the end
-    // does not fit there, the second pass begins wrong, which is the click.
-    let wrong = |model: &Model| {
-        let sound = model.sound.as_ref().unwrap();
-        let file = encode_vag_channel(&sound.channels[0], sound.rate, "a", Some((2800, 2940))).unwrap();
-        let played: Vec<i16> = VagPlayer::new(&file).unwrap().take(110).flatten().collect();
-        (0..28).map(|i| (i32::from(played[2940 + i]) - i32::from(played[2800 + i])).abs()).max().unwrap()
-    };
-    let before = wrong(&model);
-    assert!(before > 5000, "{before}");
+    // Measure the edit before compression. A good loop encoder can make
+    // the first block identical across passes even without this edit.
+    let step = |s: &[i16]| (i32::from(s[2939]) - i32::from(s[2800])).abs();
+    assert!(step(&samples) > 19_000);
     model.set_crossfade(141);
     model.crossfade_loop();
     assert!(model.status.0 == Level::Bad && model.status.1.contains("1 to 140"), "{}", model.status.1);
     model.set_crossfade(84);
     model.crossfade_loop();
     assert_eq!(model.status.1, "Crossfade of 84 samples at the join. The loop has changed with it");
-    let after = wrong(&model);
-    assert!(after * 10 < before, "{after} of {before}");
+    let after = &model.sound.as_ref().unwrap().channels[0];
+    assert_eq!(after[..2856], samples[..2856]);
+    let middle = (f64::from(samples[2897]) + f64::from(samples[2757])) / 2.0;
+    assert_eq!(after[2897], middle.round() as i16);
+    assert_eq!(after[2939], samples[2799]);
+    assert!(step(after) < 64);
     assert_eq!(model.loop_range(), Ok(Some((2800, 2940))));
 }
 
