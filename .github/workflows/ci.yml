@@ -1627,6 +1627,12 @@ jobs:
         run: bash tests/sdk/scev-step-overflow-test.sh
 
       # Skips without PS3DEV; the release build runs it on the new toolchain.
+      # An atomic whose result goes back into its value operand or its
+      # pointer (ppu 0109, spu 0061).
+      - name: Test atomics whose result register is an operand
+        run: bash tests/sdk/atomic-result-overlap-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that SPU vector comparisons stay in vectors
         run: bash tests/sdk/spu-vector-compare-test.sh
 

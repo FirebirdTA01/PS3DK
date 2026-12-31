@@ -1,0 +1,70 @@
+Subject: [PATCH] rs6000: atomic builtins whose result register is the address or the value
+
+The expanders of the atomic exchange, fetch-and-operate and compare-and-swap
+patterns load the old value into the result register inside the retry loop,
+before the store through the address and before the value is read.  Nothing
+asked whether that register is one of the two:
+
+    x = __atomic_fetch_add (&m, x, __ATOMIC_SEQ_CST);     /* 8 byte x */
+
+computed old + old, in both data models, and with 64-bit pointers
+
+    p = (T *) __atomic_fetch_add (p, 1, __ATOMIC_SEQ_CST);
+
+loaded through p into p and stored through the loaded value.  Wrong code at
+-O1 and above; GCC 16.1.0 has both.  The main-line repair of the generic
+expansion (adec69c82233) does not apply to the GCC 16 branch, so the rule
+sits in the three expanders here: when a result register overlaps the
+address or the value, that operand is copied to a fresh register first.
+Without an overlap nothing changes.  Drop this patch when the pinned source
+has the main-line repair.
+---
+diff --git a/gcc/config/rs6000/rs6000.cc b/gcc/config/rs6000/rs6000.cc
+--- a/gcc/config/rs6000/rs6000.cc
++++ b/gcc/config/rs6000/rs6000.cc
+@@ -17367,6 +17367,12 @@
+   mod_f = memmodel_base (INTVAL (operands[7]));
+   orig_mode = mode = GET_MODE (mem);
+ 
++  /* The result registers must not address the memory: RETVAL is loaded
++     before the store, and a strong compare and swap repeats.  */
++  if (reg_overlap_mentioned_p (retval, mem)
++      || reg_overlap_mentioned_p (boolval, mem))
++    mem = replace_equiv_address (mem, copy_addr_to_reg (XEXP (mem, 0)));
++
+   mask = shift = NULL_RTX;
+   if (mode == QImode || mode == HImode)
+     {
+@@ -17490,6 +17496,14 @@
+   model = memmodel_base (INTVAL (operands[3]));
+   mode = GET_MODE (mem);
+ 
++  /* The result register is loaded before VAL is stored through the address:
++     it must be neither of them (x = __atomic_exchange_n (&m, x, ...), or the
++     result assigned to the pointer).  */
++  if (reg_overlap_mentioned_p (retval, mem))
++    mem = replace_equiv_address (mem, copy_addr_to_reg (XEXP (mem, 0)));
++  if (reg_overlap_mentioned_p (retval, val))
++    val = copy_to_reg (val);
++
+   mask = shift = NULL_RTX;
+   if (!TARGET_SYNC_HI_QI && (mode == QImode || mode == HImode))
+     {
+@@ -17544,6 +17558,17 @@
+   rtx label, x, cond, mask, shift;
+   rtx before = orig_before, after = orig_after;
+ 
++  /* The result registers are written inside the retry loop, before the
++     store through the address and before VAL is read again: they must be
++     neither the address nor VAL (x = __atomic_fetch_add (&m, x, ...), or
++     the result assigned to the pointer).  */
++  if ((before && reg_overlap_mentioned_p (before, mem))
++      || (after && reg_overlap_mentioned_p (after, mem)))
++    mem = replace_equiv_address (mem, copy_addr_to_reg (XEXP (mem, 0)));
++  if ((before && reg_overlap_mentioned_p (before, val))
++      || (after && reg_overlap_mentioned_p (after, val)))
++    val = copy_to_reg (val);
++
+   mask = shift = NULL_RTX;
+   /* On power8, we want to use SImode for the operation.  On previous systems,
+      use the operation in a subword and shift/mask to get the proper byte or

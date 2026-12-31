@@ -305,6 +305,18 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **SPU: `x = a.fetch_add(x)` and the other atomic operations that return the old value no longer compute with the old value twice.**
+  When the result of `fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, `fetch_xor` or `fetch_nand`
+  (`std::atomic`, `<stdatomic.h>`, the `__atomic_` and `__sync_` builtins) went back into the variable
+  that was also the value operand, the SPU compiler stored old + old where old + x is right, at `-O1`
+  and above, in every size.  Packages up to v0.39.0 have the fault; rebuild SPU code that uses this
+  form (GCC patch spu 0061).
+- **PPU: the same form with an 8-byte value, and with `-mlp64` an atomic whose result is assigned to the pointer it was called through.**
+  `x = a.fetch_add(x)` with a 64-bit `x` computed old + old in both data models, and with 64-bit
+  pointers `p = (T *)__atomic_fetch_add(p, 1, ...)` (every operation, exchange and compare-and-swap)
+  stored through the value it had just loaded.  Wrong code at `-O1` and above; packages up to
+  v0.39.0 have the fault.  Atomics without such an overlap compile to the same instructions as
+  before (GCC patch ppu 0109).
 - **A program that fills a vertex buffer by struct assignment or `memcpy` no longer stops on a PS3.**
   The PPU compiler joined such writes into 8-byte stores at addresses that are not a multiple of 8,
   and one of those into RSX memory stops the program on hardware (RPCS3 draws it).  It now makes an

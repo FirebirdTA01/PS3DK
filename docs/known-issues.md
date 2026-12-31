@@ -706,52 +706,6 @@ they are used as addresses; rebuild with v0.23.0 or later.
 
 ---
 
-## `-mlp64`: the result of an atomic builtin assigned to the pointer it was called through
-
-**Status:** open.  A compiler fault that GCC 16.1.0 and the GCC 16 branch
-both have; repaired on the GCC main line by commit `adec69c82233`
-(2026-12-11), which does not apply to the GCC 16 branch as it is.
-
-**Symptom.**  With `-mlp64` at `-O1` and above, when the result of an atomic
-builtin on a pointer-sized value is assigned to the very pointer the builtin
-was called through, in a loop:
-
-    static inline uintptr_t take(uintptr_t *p)
-    {
-        return __atomic_exchange_n(p, 3, __ATOMIC_SEQ_CST);
-    }
-    ...
-    for (i = 0; i < n; i++)
-        x = take((uintptr_t *)x);
-
-the compiler keeps the address and the result in one register.  The
-generated loop loads the old value over the address (`ldarx 3,0,3`) and then
-stores through it (`stdcx. 9,0,3`): the store goes to the wrong place, or the
-loop never ends.  The same holds for the `__atomic_fetch_*`, `__atomic_*_fetch`
-and `__sync_*` builtins and for `std::atomic` members used this way.  The
-default ABI (32-bit pointers) is not affected in our runs: the 32-bit result
-and the 64-bit address are different registers there.  `-O0` is right in
-both ABIs.  No SDK or runtime source uses this form.
-
-**Workaround.**  A plain variable in between is not enough: the compiler
-joins it with the pointer again and emits the same loop.  Either keep the
-atomic operation in a function that is not inlined:
-
-    static __attribute__((noinline)) uintptr_t take(uintptr_t *p)
-    {
-        return __atomic_exchange_n(p, 3, __ATOMIC_SEQ_CST);
-    }
-
-or put the result into a `volatile` variable first:
-
-    volatile uintptr_t old = take((uintptr_t *)x);
-    x = old;
-
-Both forms load into a register of their own (`ldarx 9,0,3`) with this
-compiler.
-
----
-
 ## POSIX file sizes are 32-bit in the default PPU ABI
 
 **Status:** documented limitation; see `docs/abi/large-file-off-t.md`.

@@ -1,0 +1,48 @@
+Subject: [PATCH] spu: an atomic operation whose result goes back into its value operand
+
+The SPU has one thread, so config/spu expands the atomic builtins as a load,
+the operation and a store.  spu_expand_atomic_op loaded the old value straight
+into the register the caller wants the result in.  For
+
+    x = __atomic_fetch_add (&m, x, __ATOMIC_SEQ_CST);
+
+in a loop that register is also the one that holds x, so the operation saw the
+old value twice: old + old was stored where old + x is right.  Wrong code at
+-O1 and above for fetch_add, fetch_sub, fetch_and, fetch_or, fetch_xor and
+fetch_nand in every size, the __sync_fetch_and_ forms and std::atomic's
+fetch_ members included.  GCC 9.5 to 16 share the code.
+
+When a result register is the value operand or addresses the memory, the old
+value is now loaded into a fresh register and copied out after the store.
+Without such an overlap the expansion is the one it was.
+---
+diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
+--- a/gcc/config/spu/spu.cc
++++ b/gcc/config/spu/spu.cc
+@@ -7303,8 +7303,16 @@
+   machine_mode mode = GET_MODE (mem);
+   rtx before = orig_before, after = orig_after;
+ 
+-  if (before == NULL_RTX)
++  /* The caller's result register may be the one that holds VAL or one that
++     addresses MEM (x = __atomic_fetch_add (&m, x, ...)).  Loading the old
++     value into it first would lose VAL or the address, so work in a fresh
++     register then and copy the result out at the end.  */
++  if (before == NULL_RTX
++      || reg_overlap_mentioned_p (before, val)
++      || reg_overlap_mentioned_p (before, mem))
+     before = gen_reg_rtx (mode);
++  if (after != NULL_RTX && reg_overlap_mentioned_p (after, mem))
++    after = NULL_RTX;
+ 
+   emit_move_insn (before, mem);
+ 
+@@ -7322,6 +7330,8 @@
+ 
+   emit_move_insn (mem, after);
+ 
++  if (orig_before && before != orig_before)
++    emit_move_insn (orig_before, before);
+   if (orig_after && after != orig_after)
+     emit_move_insn (orig_after, after);
+ }
