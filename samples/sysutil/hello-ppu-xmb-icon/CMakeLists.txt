@@ -11,9 +11,12 @@ project(hello-ppu-xmb-icon C)
 
 include(ps3-self)
 
-add_executable(hello-ppu-xmb-icon source/main.c)
+# Reuse the double-buffered display from the controller sample.
+set(_display "${CMAKE_CURRENT_SOURCE_DIR}/../../input/ds3-bench/source")
+add_executable(hello-ppu-xmb-icon source/main.c "${_display}/display.c")
+target_include_directories(hello-ppu-xmb-icon PRIVATE "${_display}" ../../gcm/common)
 target_compile_features(hello-ppu-xmb-icon PRIVATE c_std_11)
-target_link_libraries(hello-ppu-xmb-icon PRIVATE sysutil rt lv2)
+target_link_libraries(hello-ppu-xmb-icon PRIVATE dbgfont gcm_cmd gcm_sys io sysutil_stub sysutil rt lv2 m)
 
 ps3_add_self(hello-ppu-xmb-icon)
 get_target_property(_out hello-ppu-xmb-icon PS3_SELF_OUTPUT_DIRECTORY)

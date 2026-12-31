@@ -4,8 +4,13 @@ A program whose icon moves on the XMB.  While the icon is selected, the XMB
 plays the file `ICON1.PAM` from the root of the package in place of the still
 picture `ICON0.PNG`.
 
-**Playback on a console has not been tried yet.**  The package and the stream
-in it are checked on the PC (see below).
+After installing a package built this way on a PS3, we saw the icon animate
+on the XMB. We tested the dialog separately by starting the program through
+the PS3DK loader. The message appeared and pressing OK returned us to the
+loader. We did not start the repaired program from the installed package.
+
+The sample keeps drawing and flipping buffers while the system displays
+the message. It has no timer. Press OK or choose Quit Game on the XMB to exit.
 
 ## How the icon is made
 

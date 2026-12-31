@@ -69,7 +69,8 @@ The version stamped into builds is generated from the most recent
 
 - **Sample `hello-ppu-xmb-icon`: an animated icon on the XMB.**  Its build makes an `ICON1.PAM`
   with `pamftool create` and puts it into the package.  The video and the script that draws it are
-  included.  Playback on a console has not been tried yet.
+  included.  The icon plays on a PS3. The program keeps presenting frames so the
+  system can display its message and respond to the OK button.
 
 - **`vag-gui`: VAG sounds in a window.**  Opens a WAV or VAG file, shows its waveform and loop, and plays
   the source, the encoded sound and the join of the loop.  A loop value that is not on a 28-sample block

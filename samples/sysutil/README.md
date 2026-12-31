@@ -49,4 +49,4 @@ non-PSL1GHT-backed library pull one of the nidgen-built stub archives.
 | `hello-ppu-syscache` | mount the per-title cache area on `/dev_hdd1` (`cellSysCacheMount`), read back the assigned size, then clear |  |
 | `hello-ppu-sysconf` | open the audio-device configuration sub-dialog (`cellSysconfOpen`) and wait for its callback |  |
 | `hello-ppu-videoout-info` | the `cellVideoOut*` device surface: `GetNumberOfDevice` / `GetDeviceInfo` / `GetState` / `GetConfiguration` round-trips |  |
-| [`hello-ppu-xmb-icon`](hello-ppu-xmb-icon/README.md) | A package with an animated XMB icon: `ICON1.PAM`, made by `pamftool create` during the build from a generated video that comes with its script | package checked on the PC; playback on the XMB not tried yet |
+| [`hello-ppu-xmb-icon`](hello-ppu-xmb-icon/README.md) | The XMB plays `ICON1.PAM`, made by `pamftool create` during the build from a generated video that comes with its script | plays on a PS3 |
