@@ -15,6 +15,9 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`hello-ppu-event-flag` waits for its workers before it ends.** It destroyed
+  the event flags while a worker could still wait on them, which then printed
+  error 80010005.
 - **`rsx-cg-compiler` marks an output that a shader never writes as unused.**
   The parameter list of the compiled shader said every `out` parameter was in
   use. Now a write that can never run, for example in `if (0)`, does not count,
