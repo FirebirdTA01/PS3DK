@@ -517,6 +517,7 @@ jobs:
       # cut/ack and lifecycle controls, plain, ASan+UBSan and TSan, plus TSan mutants of the snapshot handoff.
       - name: Function-path runtime host test
         run: |
+          python3 tests/sdk/loader-hook-samples.py --suite inventory
           python3 tests/host/loader-hook-option-test.py
           python3 tests/host/run-hook-inject-test.py
           python3 tests/host/run-hook-inject-argv-test.py
@@ -3565,6 +3566,25 @@ jobs:
         env:
           PS3TC_ADVERSARY_VERBOSE: "1"
         run: bash tests/shader-compiler/refusal-status-adversary-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+  loader-hook-smoke:
+    name: Loader hook on the published SDK
+    timeout-minutes: 10
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the fixed sample set with this checkout's CMake files and hook
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Raise both pins when a smoke sample or the hook needs newer SDK symbols.
+          $zip = 'ps3-sdk-v0.40.0-windows-x86_64.zip'
+          gh release download v0.40.0 --pattern $zip
+          if ($LASTEXITCODE) { throw 'SDK download failed' }
+          ./tests/sdk/loader-hook-package.ps1 -Suite smoke -Zip $zip -Sha256 a3411d1ea0a080e37f722edd946eda24b29ad9795eb1310aeabd5ca024c95172
 
   host-tools-windows:
     name: Host tools build (windows mingw64)
