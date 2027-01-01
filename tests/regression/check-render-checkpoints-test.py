@@ -349,6 +349,37 @@ def run_tests(tmp):
     write_png(img_zero, 0, 64, [[] for _ in range(64)])
     expect_exit2("g-picture-zero-width", [img_zero, good_cp], "picture")
 
+    # the aspect may differ by exactly 1 percent, and not by more
+    cp_one = os.path.join(tmp, "one-percent.txt")
+    write_cp(cp_one, ["# capture: 100x100 bars 0 0", "0 0 1 2 3 0"])
+    for w, h, fits in ((99, 100, True), (101, 100, True),
+                       (98, 100, False), (102, 100, False)):
+        img_one = os.path.join(tmp, "one-%d.png" % w)
+        write_png(img_one, w, h, solid(w, h, (1, 2, 3)))
+        if fits:
+            expect_case("g-aspect-%dx%d" % (w, h), [img_one, cp_one], 0,
+                        ["checkpoints: 1 points, 0 failed"])
+        else:
+            expect_exit2("g-aspect-%dx%d" % (w, h), [img_one, cp_one], "aspect")
+
+    # a PNG that was cut off: without IEND, inside IEND, and with a chunk
+    # that claims more bytes than the file has
+    whole = os.path.join(tmp, "whole.png")
+    write_png(whole, 4, 4, solid(4, 4, (1, 2, 3)))
+    with open(whole, "rb") as f:
+        png = f.read()
+    cp_cut = os.path.join(tmp, "cut.txt")
+    write_cp(cp_cut, ["# capture: 4x4 bars 0 0", "0 0 1 2 3 0"])
+    expect_case("g-png-whole", [whole, cp_cut], 0,
+                ["checkpoints: 1 points, 0 failed"])
+    long_chunk = png[:-12] + struct.pack(">I", 100) + b"tEXt" + b"abc"
+    for name, data in (("no-iend", png[:-12]), ("half-iend", png[:-4]),
+                       ("long-chunk", long_chunk)):
+        cut = os.path.join(tmp, name + ".png")
+        with open(cut, "wb") as f:
+            f.write(data)
+        expect_exit2("g-png-" + name, [cut, cp_cut], "readable")
+
     # (h) each of the five PNG row filters, once RGB and once RGBA, with a
     # picture whose neighbouring pixels differ
     rows = varying(16, 16)

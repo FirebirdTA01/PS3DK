@@ -51,8 +51,12 @@ def read_png(path):
     width = height = None
     colour_type = None
     idat = bytearray()
-    while pos + 8 <= len(data):
+    while True:
+        if pos + 12 > len(data):
+            raise ValueError("PNG file is cut off (no IEND chunk)")
         (length,) = struct.unpack(">I", data[pos:pos + 4])
+        if pos + 12 + length > len(data):
+            raise ValueError("PNG file is cut off inside a chunk")
         tag = data[pos + 4:pos + 8]
         chunk = data[pos + 8:pos + 8 + length]
         pos += 12 + length
@@ -239,12 +243,11 @@ def main(argv):
     pw_eff = pw - 2 * pbx
     ph_eff = ph - 2 * pby
 
-    # aspect of cw:ch and pw:ph within 1 percent
-    cap_aspect = cw / ch
-    pic_aspect = pw_eff / ph_eff
-    if abs(cap_aspect - pic_aspect) > 0.01 * cap_aspect:
+    # aspect of cw:ch and pw:ph within 1 percent, in integers so that
+    # exactly 1 percent is accepted
+    if 100 * abs(pw_eff * ch - cw * ph_eff) > cw * ph_eff:
         die("aspect of cw:ch (%.4f) and pw:ph (%.4f) different by more than 1 percent"
-            % (cap_aspect, pic_aspect))
+            % (cw / ch, pw_eff / ph_eff))
 
     # check every point is in the capture area before printing anything
     for x, y, r, g, b, tol in points:
