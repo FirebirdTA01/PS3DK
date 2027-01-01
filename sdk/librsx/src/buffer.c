@@ -4,6 +4,7 @@
 #include <rsx/commands.h>
 #include <ppu_intrinsics.h>
 
+#define RSX_BUFFER_INTERNAL 1
 #define RSX_INTERNAL	0
 
 #define RSX_UNSAFE	1
