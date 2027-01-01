@@ -797,6 +797,10 @@ ContainerResult emitFragmentContainerImpl(
         d.isReferenced = attrs.referencedParamIndices.count(
                              static_cast<unsigned>(i)) ? 1u : 0u;
         if (d.res == kCgUnassignedRes && p.storage == StorageQualifier::Out) d.isReferenced = 0u;
+        // A depth output the program never writes keeps its declared type (measured).
+        if (p.storage == StorageQualifier::Out && d.isReferenced == 0 &&
+            isFpDepthOutput(toUpper(p.semanticName), p.semanticIndex, p.type.baseType))
+            d.type = cgTypeForIRType(p.type);
         if (isSampler && p.storage == StorageQualifier::Uniform)
             d.isReferenced = samplerLayout.used.count(p.valueId) ? 1u : 0u;
         params.push_back(d);

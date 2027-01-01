@@ -3,14 +3,16 @@
 DEPR is DEPTH, PSIZ is PSIZE, and a vertex output TEX<N> is TEXCOORD<N>.  The
 other name gives the same resource and the same microcode, and the record
 keeps the name the source wrote.  A fragment return value has its own record,
-also beside `out` parameters, and a scalar depth output is recorded as float3.
+also beside `out` parameters.  A scalar depth output is recorded as float3 when
+the program writes it, with its own type when it does not.
 
 Each row lists every parameter record of the container, in order:
   (name, semantic, type, resource, direction, parameter number, isReferenced)
-The values were measured on the established compiler.  Three things are left out
+The values were measured on the established compiler.  Four things are left out
 because rsx-cg-compiler does not do them yet: arrays of outputs, isReferenced of
-a float2 depth output, and the second record of an `inout` parameter.  The rows
-with an `inout` parameter list all other records, so a wrong one still fails.
+a float2 depth output, an early return beside an `out` parameter, and the second
+record of an `inout` parameter.  The rows with an `inout` parameter list all
+other records, so a wrong one still fails.
 
 usage: output_semantic_names_check.py <compiler>     exits 1 on any mismatch
 """
@@ -334,6 +336,50 @@ ROWS = [
      [("a", "TEXCOORD0", 1048, 3220, "in", 0, 1),
       ("c", "COLOR", 1048, 2757, "out", 1, 1),
       ("main", "DEPTH", 1047, 2933, "out", -1, 1)]),
+    ("u1_f_st_unw_depr", "fp",
+     "struct O{float4 c:COLOR;float d:DEPR;};O main(float4 a:TEXCOORD0){O r;r.c=a;return r;}",
+     [("a", "TEXCOORD0", 1048, 3220, "in", 0, 1),
+      ("main.c", "COLOR", 1048, 2757, "out", -1, 1),
+      ("main.d", "DEPR", 1045, 2933, "out", -1, 0)]),
+    ("u3_f_st_w_depr", "fp",
+     "struct O{float4 c:COLOR;float d:DEPR;};O main(float4 a:TEXCOORD0){O r;r.c=a;r.d=a.x;return r;}",
+     [("a", "TEXCOORD0", 1048, 3220, "in", 0, 1),
+      ("main.c", "COLOR", 1048, 2757, "out", -1, 1),
+      ("main.d", "DEPR", 1047, 2933, "out", -1, 1)]),
+    ("u4_f_out_unw_depr", "fp",
+     "void main(float4 a:TEXCOORD0,out float4 c:COLOR,out float d:DEPR){c=a;}",
+     [("a", "TEXCOORD0", 1048, 3220, "in", 0, 1),
+      ("c", "COLOR", 1048, 2757, "out", 1, 1),
+      ("d", "DEPR", 1045, 2933, "out", 2, 0)]),
+    ("u5_f_out_unw_depth", "fp",
+     "void main(float4 a:TEXCOORD0,out float4 c:COLOR,out float d:DEPTH){c=a;}",
+     [("a", "TEXCOORD0", 1048, 3220, "in", 0, 1),
+      ("c", "COLOR", 1048, 2757, "out", 1, 1),
+      ("d", "DEPTH", 1045, 2933, "out", 2, 0)]),
+    ("u8_f_st_unw_f4", "fp",
+     "struct O{float4 c:COLOR;float4 d:DEPTH;};O main(float4 a:TEXCOORD0){O r;r.c=a;return r;}",
+     [("a", "TEXCOORD0", 1048, 3220, "in", 0, 1),
+      ("main.c", "COLOR", 1048, 2757, "out", -1, 1),
+      ("main.d", "DEPTH", 1048, 2933, "out", -1, 0)]),
+    ("u9_f_if0", "fp",
+     "void main(float4 a:TEXCOORD0,out float4 c:COLOR,out float d:DEPTH){c=a;if(0)d=a.x;}",
+     [("a", "TEXCOORD0", 1048, 3220, "in", 0, 1),
+      ("c", "COLOR", 1048, 2757, "out", 1, 1),
+      ("d", "DEPTH", 1045, 2933, "out", 2, 0)]),
+    ("ub_f_half", "fp",
+     "void main(float4 a:TEXCOORD0,out float4 c:COLOR,out half d:DEPR){c=a;}",
+     [("a", "TEXCOORD0", 1048, 3220, "in", 0, 1),
+      ("c", "COLOR", 1048, 2757, "out", 1, 1),
+      ("d", "DEPR", 1045, 2933, "out", 2, 0)]),
+    ("ud_f_f4", "fp",
+     "void main(float4 a:TEXCOORD0,out float4 c:COLOR,out float4 d:DEPTH){c=a;}",
+     [("a", "TEXCOORD0", 1048, 3220, "in", 0, 1),
+      ("c", "COLOR", 1048, 2757, "out", 1, 1),
+      ("d", "DEPTH", 1048, 2933, "out", 2, 0)]),
+    ("w1_f_void_helper", "fp",
+     "void f(out float4 a:COLOR1){a=float4(1,0,0,1);}void main(float4 p:TEXCOORD0,out float4 o:COLOR){float4 t;f(t);o=t+p;}",
+     [("p", "TEXCOORD0", 1048, 3220, "in", 0, 1),
+      ("o", "COLOR", 1048, 2757, "out", 1, 1)]),
 ]
 
 # An unknown name, and TEX<N> as a vertex input, stay refused.
