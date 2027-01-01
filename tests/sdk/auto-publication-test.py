@@ -66,6 +66,8 @@ static void test_SetJumpCommand(gcmContextData *c,uint32_t n) {
 }
 static void test_SetReferenceCommand(gcmContextData *c,uint32_t n) { (void)c;ctrl.ref=n; }
 #define RSX_FUNC(n) test_##n
+/* This publication fixture always has room for the jump and reference. */
+#define RSX_CONTEXT_CURRENT_BEGIN(n) assert(context->current + (n) <= context->end)
 '''
 suffix=r'''
 static uint32_t words[64];
