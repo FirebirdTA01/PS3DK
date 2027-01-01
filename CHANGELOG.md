@@ -13,6 +13,12 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- Loader hook: a program with the hook that runs without the PS3DK loader, for
+  example in RPCS3, finds its files under `/app_home`.  Until now the hook
+  reported every such file as missing when no host served the data.
+
 ## [v0.40.0] — 2026-12-31
 
 ### Added
