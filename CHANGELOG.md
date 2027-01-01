@@ -18,7 +18,9 @@ The version stamped into builds is generated from the most recent
 - Enable the loader hook for PPU programs with `-DPS3_LOADER_HOOK=ON` in CMake
   or `make -B PS3_LOADER_HOOK=ON` with PSL1GHT. The default is `OFF`.
   The SDK includes the hook sources and prebuilt ILP32 and LP64 archives.
-  Runs on PS3 hardware are still pending.
+  Tested on a PS3 with the hook: six samples from this SDK, the PSL1GHT port
+  `spudma` and a C program that calls `sys_process_exit(0)` directly all return
+  to the loader.
 
 ### Changed
 
