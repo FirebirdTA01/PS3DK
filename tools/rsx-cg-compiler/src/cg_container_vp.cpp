@@ -656,6 +656,24 @@ VpContainerResult emitVertexContainerImpl(
     //     all come from the single struct entry param)
     //   - output struct fields have paramno = 0xFFFFFFFF — they're
     //     synthesised from `return o;`, not from a user param
+    // The semantic (name + index) of every output the program writes.  An `out`
+    // parameter is referenced only when a write to its semantic exists
+    // (measured: a `: TEXCOORD3` the program never assigns is isReferenced 0,
+    // with and without a struct among the parameters).
+    std::unordered_set<std::string> writtenOutputs;
+    for (const auto& blockPtr : entry->blocks)
+    {
+        if (!blockPtr) continue;
+        for (const auto& instPtr : blockPtr->instructions)
+            if (instPtr && instPtr->op == IROp::StoreOutput)
+                writtenOutputs.insert(toUpper(instPtr->semanticName) + ":" +
+                                      std::to_string(instPtr->semanticIndex));
+    }
+    const auto isOutputWritten = [&](const auto& p) {
+        return writtenOutputs.count(toUpper(p.semanticName) + ":" +
+                                    std::to_string(p.semanticIndex)) != 0;
+    };
+
     if (isStructFlattened)
     {
         // Find the user paramno for the struct entry parameter
@@ -867,6 +885,8 @@ VpContainerResult emitVertexContainerImpl(
                 // isReferenced 0).  It is read through its value id.
                 if (p.storage != StorageQualifier::Out)
                     if (!p.type.isArray() && !vpRead.count(p.valueId)) d.isReferenced = 0;
+                // An output the program never writes is declared unreferenced.
+                if (isOut && !p.type.isArray() && !isOutputWritten(p)) d.isReferenced = 0;
             }
             params.push_back(d);
             if (!isUniform && p.storage != StorageQualifier::Out && p.storage != StorageQualifier::InOut &&
@@ -1044,23 +1064,6 @@ VpContainerResult emitVertexContainerImpl(
     }
     else
     {
-    // The semantic (name + index) of every output the program WRITES. An
-    // `out` parameter is referenced only when a write to its semantic exists;
-    // an unwritten vertex output (for example a `: TEXCOORD0` the program
-    // never assigns) is recorded with isReferenced 0, as the established
-    // compiler does.
-    std::unordered_set<std::string> writtenVpSemantics;
-    for (const auto& blockPtr : entry->blocks)
-    {
-        if (!blockPtr) continue;
-        for (const auto& instPtr : blockPtr->instructions)
-        {
-            if (!instPtr) continue;
-            if (instPtr->op == IROp::StoreOutput)
-                writtenVpSemantics.insert(toUpper(instPtr->semanticName) + ":" +
-                                          std::to_string(instPtr->semanticIndex));
-        }
-    }
     for (size_t i = 0; i < entry->parameters.size(); ++i)
     {
         const auto& p = entry->parameters[i];
@@ -1159,13 +1162,8 @@ VpContainerResult emitVertexContainerImpl(
             // isReferenced 0).  It is read through its value id.
             if (p.storage != StorageQualifier::Out)
                 if (!p.type.isArray() && !vpRead.count(p.valueId)) d.isReferenced = 0;
-            // An output the program never writes is declared unreferenced:
-            // the established compiler records isReferenced 0
-            // for a `: TEXCOORD0` it never assigns.
-            if (isOut && !p.type.isArray())
-                if (!writtenVpSemantics.count(toUpper(p.semanticName) + ":" +
-                                              std::to_string(p.semanticIndex)))
-                    d.isReferenced = 0;
+            // An output the program never writes is declared unreferenced.
+            if (isOut && !p.type.isArray() && !isOutputWritten(p)) d.isReferenced = 0;
         }
         params.push_back(d);
         if (!isUniform && p.storage != StorageQualifier::Out && p.storage != StorageQualifier::InOut &&

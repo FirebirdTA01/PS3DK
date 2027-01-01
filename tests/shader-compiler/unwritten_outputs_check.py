@@ -207,6 +207,47 @@ void main(float4 p : POSITION, uniform float4x4 m, out float4 o : POSITION, out 
     t = m;
 }
 """, {"POSITION": 1, "TEXCOORD1": 1, "TEXCOORD2": 1, "TEXCOORD4": 1}),
+    ("vertex_struct_in_unwritten", "vp", """
+struct V { float4 p : POSITION; };
+void main(V v, out float4 o : POSITION, out float2 t : TEXCOORD3)
+{
+    o = v.p;
+}
+""", {"POSITION": 1, "TEXCOORD3": 0}),
+    ("vertex_struct_in_written", "vp", """
+struct V { float4 p : POSITION; };
+void main(V v, out float4 o : POSITION, out float2 t : TEXCOORD3)
+{
+    o = v.p;
+    t = v.p.xy;
+}
+""", {"POSITION": 1, "TEXCOORD3": 1}),
+    ("vertex_struct_in_matrix", "vp", """
+struct V { float4 p : POSITION; };
+void main(V v, uniform float4x4 m, out float4 o : POSITION, out float4x4 t : TEXCOORD1)
+{
+    o = v.p;
+    t = m;
+}
+""", {"POSITION": 1, "TEXCOORD1": 1, "TEXCOORD2": 1, "TEXCOORD4": 1}),
+    ("vertex_struct_out_beside_out", "vp", """
+struct R { float4 o : POSITION; float4 c : TEXCOORD0; };
+void main(float4 p : POSITION, out R r, out float2 t : TEXCOORD3)
+{
+    r.o = p;
+    r.c = p;
+}
+""", {"POSITION": 1, "TEXCOORD0": 1, "TEXCOORD3": 0}),
+    ("struct_result_beside_out", "fp", """
+struct R { float4 c : COLOR; };
+R main(float4 a : TEXCOORD0, out float d : DEPTH, out float4 e : COLOR1)
+{
+    R r;
+    r.c = a;
+    e = a;
+    return r;
+}
+""", {"COLOR0": 1, "COLOR1": 1, "DEPTH": 0}),
 ]
 
 SEMANTIC_RESOURCE = {
