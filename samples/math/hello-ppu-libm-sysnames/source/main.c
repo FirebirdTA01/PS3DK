@@ -72,8 +72,7 @@ static int near_i(long long got, long long want)
 /* Store a vector's four lanes into a reference array row. */
 static void store_ref(vector float *dst, vector float v)
 {
-    for (int l = 0; l < 4; l++)
-        ((float *)dst)[l] = ((float *)&v)[l];
+    *dst = v;
 }
 
 /* ---- A1: vector float4 fast forms (un-underscored) ----
@@ -161,10 +160,10 @@ static void check_a1b(void)
         r = one[i].fn(v);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((uint32_t *)&r)[l] != ((const uint32_t *)one[i].ref)[l]) {
+            if (msys_lane(&r, l) != msys_lane(one[i].ref, l)) {
                 msys_failures++;
                 printf("A1b %s lane %d: got %08x want %08x\n",
-                       one[i].name, l, ((uint32_t *)&r)[l], ((const uint32_t *)one[i].ref)[l]);
+                       one[i].name, l, msys_lane(&r, l), msys_lane(one[i].ref, l));
             }
         }
     }
@@ -179,10 +178,10 @@ static void check_a1b(void)
         r = two[i].fn(a, b);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((uint32_t *)&r)[l] != ((const uint32_t *)two[i].ref)[l]) {
+            if (msys_lane(&r, l) != msys_lane(two[i].ref, l)) {
                 msys_failures++;
                 printf("A1b %s lane %d: got %08x want %08x\n",
-                       two[i].name, l, ((uint32_t *)&r)[l], ((const uint32_t *)two[i].ref)[l]);
+                       two[i].name, l, msys_lane(&r, l), msys_lane(two[i].ref, l));
             }
         }
     }
@@ -192,10 +191,10 @@ static void check_a1b(void)
         _sincosf4fast(v, &s, &c);
         for (int l = 0; l < 4; l++) {
             msys_checks += 2;
-            if (((uint32_t *)&s)[l] != ((const uint32_t *)msys_ref_a1_sin)[l]) {
+            if (msys_lane(&s, l) != msys_lane(msys_ref_a1_sin, l)) {
                 msys_failures++; printf("A1b _sincosf4fast sin lane %d\n", l);
             }
-            if (((uint32_t *)&c)[l] != ((const uint32_t *)msys_ref_a1_cos)[l]) {
+            if (msys_lane(&c, l) != msys_lane(msys_ref_a1_cos, l)) {
                 msys_failures++; printf("A1b _sincosf4fast cos lane %d\n", l);
             }
         }
@@ -243,10 +242,10 @@ static void check_a2(void)
         store_ref(one[i].store, r);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((uint32_t *)&r)[l] != ((const uint32_t *)&want)[l]) {
+            if (msys_lane(&r, l) != msys_lane(&want, l)) {
                 msys_failures++;
                 printf("A2 %s lane %d: got %08x want %08x\n", one[i].name, l,
-                       ((uint32_t *)&r)[l], ((const uint32_t *)&want)[l]);
+                       msys_lane(&r, l), msys_lane(&want, l));
             }
         }
     }
@@ -270,10 +269,10 @@ static void check_a2(void)
         store_ref(two[i].store, r);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((uint32_t *)&r)[l] != ((const uint32_t *)&want)[l]) {
+            if (msys_lane(&r, l) != msys_lane(&want, l)) {
                 msys_failures++;
                 printf("A2 %s lane %d: got %08x want %08x\n", two[i].name, l,
-                       ((uint32_t *)&r)[l], ((const uint32_t *)&want)[l]);
+                       msys_lane(&r, l), msys_lane(&want, l));
             }
         }
     }
@@ -285,7 +284,7 @@ static void check_a2(void)
         store_ref(msys_ref_a2_fma, r);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((uint32_t *)&r)[l] != ((const uint32_t *)&want)[l]) {
+            if (msys_lane(&r, l) != msys_lane(&want, l)) {
                 msys_failures++; printf("A2 _fmaf4 lane %d\n", l);
             }
         }
@@ -305,19 +304,19 @@ static void check_a2(void)
         store_ref(msys_ref_a2_frexp_m, m);
         store_ref(msys_ref_a2_modf_frac, frac_got);
         store_ref(msys_ref_a2_modf_iptr, ip_got);
+        msys_ref_a2_frexp_e[0] = e_got;
         for (int l = 0; l < 4; l++) {
-            ((int *)msys_ref_a2_frexp_e)[l] = ((int *)&e_got)[l];
             msys_checks++;
-            if (((uint32_t *)&m)[l] != ((const uint32_t *)&rf)[l]) {
+            if (msys_lane(&m, l) != msys_lane(&rf, l)) {
                 msys_failures++; printf("A2 _frexpf4 lane %d\n", l);
             }
         }
         for (int l = 0; l < 4; l++) {
             msys_checks += 2;
-            if (((uint32_t *)&frac_got)[l] != ((const uint32_t *)&frac_want)[l]) {
+            if (msys_lane(&frac_got, l) != msys_lane(&frac_want, l)) {
                 msys_failures++; printf("A2 _modff4 frac lane %d\n", l);
             }
-            if (((uint32_t *)&ip_got)[l] != ((const uint32_t *)&ip_want)[l]) {
+            if (msys_lane(&ip_got, l) != msys_lane(&ip_want, l)) {
                 msys_failures++; printf("A2 _modff4 iptr lane %d\n", l);
             }
         }
@@ -330,7 +329,7 @@ static void check_a2(void)
         store_ref(msys_ref_a2_ldexp, r);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((uint32_t *)&r)[l] != ((const uint32_t *)&w)[l]) {
+            if (msys_lane(&r, l) != msys_lane(&w, l)) {
                 msys_failures++; printf("A2 _ldexpf4 lane %d\n", l);
             }
         }
@@ -344,10 +343,10 @@ static void check_a2(void)
         store_ref(msys_ref_a2_sincos_cos, c2);
         for (int l = 0; l < 4; l++) {
             msys_checks += 2;
-            if (((uint32_t *)&s)[l] != ((const uint32_t *)&sw)[l]) {
+            if (msys_lane(&s, l) != msys_lane(&sw, l)) {
                 msys_failures++; printf("A2 _sincosf4 sin lane %d\n", l);
             }
-            if (((uint32_t *)&c2)[l] != ((const uint32_t *)&cw)[l]) {
+            if (msys_lane(&c2, l) != msys_lane(&cw, l)) {
                 msys_failures++; printf("A2 _sincosf4 cos lane %d\n", l);
             }
         }
@@ -356,10 +355,10 @@ static void check_a2(void)
     {
         vector signed int gi = _ilogbf4(v);
         vector signed int wi = ilogbf4(v);
+        msys_ref_a2_ilogb[0] = gi;
         for (int l = 0; l < 4; l++) {
-            ((int *)msys_ref_a2_ilogb)[l] = ((int *)&gi)[l];
             msys_checks++;
-            if (((int *)&gi)[l] != ((int *)&wi)[l]) {
+            if ((int)msys_lane(&gi, l) != (int)msys_lane(&wi, l)) {
                 msys_failures++; printf("A2 _ilogbf4 lane %d\n", l);
             }
         }

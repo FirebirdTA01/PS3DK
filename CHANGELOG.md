@@ -21,6 +21,11 @@ The version stamped into builds is generated from the most recent
   `hello-ppu-atrac3multi` and `-atrac3plus` get no sound data on purpose and now
   check for the error codes a PS3 returns for that. `hello-event-port-spu` calls
   0x8001000a by its right name, EBUSY.
+- **`hello-ppu-libm-sysnames` passes at `-O3`.** It compared vectors through
+  `uint32_t` pointers, which breaks the C aliasing rule; the compiler then left
+  zeros in the reference values and 113 of 822 checks failed. The library was
+  never wrong. Code of your own that does this needs `memcpy` or
+  `-fno-strict-aliasing`.
 
 ## [v0.40.0] — 2026-12-31
 
