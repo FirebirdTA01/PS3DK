@@ -19,6 +19,9 @@ The version stamped into builds is generated from the most recent
   In `hello-ppu-lv2-mmapper`, four invalid calls accept the PS3 code or the RPCS3
   code and print which one came back. `hello-ppu-lv2-vm` uses a 2 MB memory
   container: with 1 MB a PS3 refuses `sys_vm_lock` with 0x8001000a.
+- **`hello-ppu-event-flag` waits for its workers before it ends.** It destroyed
+  the event flags while a worker could still wait on them, which then printed
+  error 80010005.
 - **`hello-spu` and `hello-spurs-getters` no longer write past their result.**
   The SPU wrote 16 bytes into a 4-byte variable and 64 bytes into a 56-byte one.
   Both now have the size of the transfer.
