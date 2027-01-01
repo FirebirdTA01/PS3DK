@@ -13,6 +13,10 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- Packaging the same Windows SDK files from the same commit now produces a byte-identical zip regardless of access times or file creation order.
+
 ## [v0.40.0] — 2026-12-31
 
 ### Added
