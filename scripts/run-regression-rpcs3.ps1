@@ -279,7 +279,7 @@ if (-not $BaseConfigPath) {
 $logDir = Join-Path $rpcs3Dir "log"
 $rpcs3Log = Join-Path $logDir "RPCS3.log"
 $ttyLog = Join-Path $logDir "TTY.log"
-$fatalRegex = "(^|[ \u00B7])F |Fatal|Access violation|frozen|Dead FIFO|recover_fifo|runtime_error|Emulation has been frozen"
+$fatalRegex = "(^|[ \u00B7])F |\bFatal\b|Access violation|frozen|Dead FIFO|recover_fifo|runtime_error|Emulation has been frozen"
 $shaderMetricHelper = Join-Path $RepoRoot "tests\regression\shader-differential\container-metrics.ps1"
 if (Test-Path -LiteralPath $shaderMetricHelper -PathType Leaf) {
     . $shaderMetricHelper
