@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.20)
+project(dbgfont-draw C)
+include(ps3-self)
+
+option(DBGFONT_SKIP_SHORT "Skip the 75-word case for older libraries" OFF)
+if(DBGFONT_SKIP_SHORT)
+    add_compile_definitions(DBGFONT_SKIP_SHORT)
+endif()
+
+foreach(name IN ITEMS dbgfont-draw dbgfont-draw-lp64)
+    add_executable(${name} main.c)
+    target_link_libraries(${name} PRIVATE dbgfont gcm_cmd gcm_sys rsx sysutil rt lv2 m)
+    if(name MATCHES "lp64$")
+        target_compile_options(${name} PRIVATE -mlp64)
+        target_link_options(${name} PRIVATE -mlp64)
+    endif()
+    ps3_add_self(${name})
+endforeach()
