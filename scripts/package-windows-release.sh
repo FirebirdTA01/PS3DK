@@ -339,8 +339,10 @@ if [[ -d "$PS3_TOOLCHAIN_ROOT/sdk/include" ]]; then
     cp -a "$PS3_TOOLCHAIN_ROOT/sdk/include/." "$STAGE_DIR/sdk/include/"
 fi
 
-# These files come from the SDK install, including the direct exit wrapper.
-for file in cmake/ps3-loader-{hook.cmake,main.c} tools/ps3dk-run/{hook/ps3dk_run_{hook,exit,appfs}.c,common/prn_net.c,hook-check.py}; do
+# Check the entire loader source set against the checkout, including headers.
+for src in "$PS3_TOOLCHAIN_ROOT"/cmake/ps3-loader-{hook.cmake,main.c} \
+           "$PS3_TOOLCHAIN_ROOT"/tools/ps3dk-run/{hook-check.py,hook-check.ps1,{hook,common}/*.{c,h}}; do
+    file=${src#"$PS3_TOOLCHAIN_ROOT"/}
     [[ -f "$STAGE_DIR/$file" ]] || die "missing loader hook file: $file"
 done
 

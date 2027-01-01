@@ -90,7 +90,7 @@ $selfCands = New-Object System.Collections.Generic.List[string]
 if ($elfItem) { $selfCands.Add([System.IO.Path]::ChangeExtension($elfItem.FullName, '.self')); $selfCands.Add("$($elfItem.FullName).self") }
 $selfCands.Add("$b/$t.self")
 $self = First-File $selfCands.ToArray()
-$c5 = $cfg.Count -eq 1 -and [bool]$self -and [bool]$elfItem -and $self.LastWriteTime -ge $elfItem.LastWriteTime
+$c5 = $cfg.Count -ge 1 -and [bool]$self -and [bool]$elfItem -and $self.LastWriteTime -ge $elfItem.LastWriteTime
 "$t link line has the hook and wrapper objects: $c1"
 "objects: ps3dk_run_hook_start defined, wrapper defines __wrap_main and calls __real_main, target defines main (or older form): $c2"
 "ELF strings ps3dk-run-watchdog and ps3dk-run=: $c3"

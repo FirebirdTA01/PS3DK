@@ -108,6 +108,7 @@ install -m 0755 "$run_src"/hook-check.{py,ps1} "$run_dst/"
 cp -a "$PS3_TOOLCHAIN_ROOT/cmake/." "$PS3DK/cmake/"
 # The installed toolchain's freshness check reads the version and source header.
 install -D -m 0755 "$PS3_TOOLCHAIN_ROOT/scripts/version.sh" "$PS3DK/scripts/version.sh"
+install -m 0755 "$PS3_TOOLCHAIN_ROOT"/scripts/ps3dk-debug-rpcs3.{ps1,sh} "$PS3DK/scripts/"
 install -D -m 0644 "$PS3_TOOLCHAIN_ROOT/sdk/include/sysutil/video.h" "$PS3DK/sdk/include/sysutil/video.h"
 printf 'version=%s\ncommit=%s\n' "$(cat "$PS3DK/VERSION")" "$prof_source_commit" > "$PS3DK/.ps3sdk-version"
 
