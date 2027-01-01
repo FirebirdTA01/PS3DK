@@ -23,14 +23,17 @@
  *   Puts / Printf       Stage one string at normalized [0..1] screen
  *                       coords `(x,y)` (y=0 is top) with glyph
  *                       `scale` and ARGB `color`.  No FIFO traffic.
- *                       The first glyph beyond capacity returns 0x80510106.
+ *                       At capacity the call returns 0x80510106 and keeps
+ *                       the part of the string that fit.
  *   DrawGcm             Emit the batched quads + the render state
  *                       (alpha-blend on, depth-test off) and empty the
- *                       batch. The default FIFO protects every draw by
- *                       carrying its own vertices. With a custom callback
- *                       or a recording, only draws that fit inline have
- *                       this protection. Otherwise the draw uses the
- *                       caller's vertex area. Finish it before drawing
+ *                       batch. The default FIFO carries immediate vertices
+ *                       (about 96 bytes per character plus state and colour
+ *                       changes). This leaves the current position, colour
+ *                       and texture coordinates set to the last vertex.
+ *                       With a custom callback or a recording, a draw too
+ *                       large for the remaining space uses vertex arrays
+ *                       in the caller's buffer. Finish it before drawing
  *                       more text. If even this short form cannot fit,
  *                       DrawGcm returns -1 and keeps the staged text.
  *   ExitGcm             Releases the renderer's handle to the caller

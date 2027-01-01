@@ -1,6 +1,7 @@
 /* Run both SELF targets in RPCS3. Only record commands, never submit the
  * deliberately short contexts. A failed reservation must leave no prefix. */
 #include <cell/dbgfont.h>
+#include <cell/gcm/gcm_methods.h>
 #include <ppu-lv2.h>
 #include <rsx/rsx.h>
 #include <stdio.h>
@@ -12,7 +13,7 @@ SYS_PROCESS_PARAM(1001, 0x100000);
 
 enum { EXACT, SEGMENT, SHORT, REFUSE, NONE };
 enum { GUARD = 0x56789123 };
-static uint32_t first[2048], next[2048];
+static uint32_t first[4096], next[4096];
 static unsigned kind, calls, request, tests, failures;
 static void *pool;
 
@@ -37,7 +38,7 @@ static int start(unsigned size)
 
 static unsigned modified(const uint32_t *p)
 {
-    unsigned n = 2048;
+    unsigned n = 4096;
     while (n && p[n-1] == GUARD) --n;
     return n;
 }
@@ -47,7 +48,7 @@ static void recording(unsigned room, unsigned mode, unsigned length)
     ++tests;
     kind = mode;
     request = calls = 0;
-    for (unsigned i = 0; i < 2048; ++i) first[i] = next[i] = GUARD;
+    for (unsigned i = 0; i < 4096; ++i) first[i] = next[i] = GUARD;
     CellGcmContextData *saved = CELL_GCM_CURRENT;
     CellGcmContextData ctx = *saved;
     ctx.current = ctx.begin = first;
@@ -67,7 +68,8 @@ static void recording(unsigned room, unsigned mode, unsigned length)
     if (fits) {
         ok &= !rc && !calls && a && a <= room && !b;
         ok &= ctx.current == first + a;
-        ok &= room == 2000 ? a > 131 : a <= 131;
+        if (room == 3000) ok &= a > 78;
+        if (room == 80) ok &= a <= 80;
     } else if (mode == EXACT || mode == SEGMENT) {
         ok &= !rc && calls == 1 && !a && b == request && request >= 76 && request <= 86;
     } else {
@@ -81,7 +83,7 @@ static void recording(unsigned room, unsigned mode, unsigned length)
 }
 
 /* Record three different strings without advancing the RSX. Each packet
- * must carry all four colour words of its own quad, even after later Puts. */
+ * must keep its colour and positions without changing any array format. */
 static void snapshots(void)
 {
     ++tests;
@@ -100,15 +102,56 @@ static void snapshots(void)
         boundary[i+1] = ctx.current;
     }
     for (unsigned i = 0; i < 3; ++i) {
-        unsigned hits = 0;
-        uint32_t rgba = (colors[i] << 8) | (colors[i] >> 24);
-        for (uint32_t *p = boundary[i]; p < boundary[i+1]; ++p)
-            hits += *p == rgba;
-        ok &= hits == 4 * (3-i);
+        unsigned hits = 0, positions = 0;
+        uint32_t c = colors[i];
+        uint32_t abgr = (c & 0xff00ff00u) | ((c & 255u) << 16) | ((c >> 16) & 255u);
+        uint32_t *p = boundary[i];
+        while (p < boundary[i+1]) {
+            uint32_t method = *p++;
+            unsigned count = (method >> 18) & 2047;
+            unsigned addr = method & 0x1ffc;
+            if (count > (unsigned)(boundary[i+1] - p)) { ok = 0; break; }
+            if (addr == NV40TCL_VTX_ATTR_2F_X(0) && count == 2) ++positions;
+            for (unsigned j = 0; j < count; ++j) {
+                if (addr >= CELL_GCM_NV4097_SET_VERTEX_DATA_ARRAY_FORMAT && addr < CELL_GCM_NV4097_SET_VERTEX_DATA_ARRAY_FORMAT + 16 * 4) ok = 0;
+                hits += p[j] == abgr;
+                if (!(method & 0x40000000)) addr += 4;
+            }
+            p += count;
+        }
+        ok &= hits == 1 && positions == 4 * (3-i);
     }
     gCellGcmCurrentContext = saved;
     cellDbgFontExitGcm();
-    printf("%s three independent inline draws\n", ok ? "PASS" : "FAIL");
+    printf("%s three independent immediate draws\n", ok ? "PASS" : "FAIL");
+    if (!ok) ++failures;
+}
+
+/* With one place left, the accepted prefix must draw just like "A". */
+static void partial_string(void)
+{
+    ++tests;
+    CellGcmContextData *saved = CELL_GCM_CURRENT;
+    CellGcmContextData ctx = *saved;
+    ctx.callback = NULL;
+    gCellGcmCurrentContext = &ctx;
+    int ok = start(CELL_DBGFONT_FRAGMENT_SIZE + CELL_DBGFONT_TEXTURE_SIZE +
+                   4 * CELL_DBGFONT_VERTEX_SIZE) == 0;
+    ctx.begin = ctx.current = first;
+    ctx.end = first + 4096;
+    int rc = cellDbgFontPuts(0, 0, 1, 0xff193c5a, "ABC");
+    ok &= (uint32_t)rc == 0x80510106u;
+    ok &= cellDbgFontDrawGcm() == 0;
+    unsigned words = (unsigned)(ctx.current - first);
+    ctx.begin = ctx.current = next;
+    ctx.end = next + 4096;
+    ok &= cellDbgFontPuts(0, 0, 1, 0xff193c5a, "A") == 1;
+    ok &= cellDbgFontDrawGcm() == 0;
+    ok &= words && ctx.current == next + words &&
+          !memcmp(first, next, words * sizeof(*first));
+    gCellGcmCurrentContext = saved;
+    cellDbgFontExitGcm();
+    printf("%s partial string rc=%08x words=%u\n", ok ? "PASS" : "FAIL", (unsigned)rc, words);
     if (!ok) ++failures;
 }
 
@@ -135,6 +178,47 @@ static void large_recording(void)
     gCellGcmCurrentContext = saved;
     cellDbgFontExitGcm();
     printf("%s large recording (65536 characters)\n", ok ? "PASS" : "FAIL");
+    if (!ok) ++failures;
+}
+
+/* Generate the same immediate draw with the public API. Two adjacent
+ * glyphs share a colour and the third changes it within the batch. */
+static void method_words(void)
+{
+    ++tests;
+    CellGcmContextData *saved = CELL_GCM_CURRENT;
+    CellGcmContextData ctx = *saved;
+    ctx.callback = NULL;
+    ctx.begin = ctx.current = first;
+    ctx.end = first + 4096;
+    gCellGcmCurrentContext = &ctx;
+    int ok = start(390048) == 0;
+    ok &= cellDbgFontPuts(.5f, .5f, 1, 0xff193c5a, "AB") == 2;
+    ok &= cellDbgFontPuts(.5f, .5f, 1, 0x77443322, "C") == 1;
+    ok &= cellDbgFontDrawGcm() == 0;
+    unsigned total = (unsigned)(ctx.current - first);
+    ctx.begin = ctx.current = next;
+    ctx.end = next + 4096;
+    cellGcmSetDrawBegin(&ctx, GCM_TYPE_QUADS);
+    for (unsigned i = 0; i < 3; ++i) {
+        if (i == 0) cellGcmSetVertexData4ub(&ctx, 3, (uint8_t[]){0x19, 0x3c, 0x5a, 0xff});
+        if (i == 2) cellGcmSetVertexData4ub(&ctx, 3, (uint8_t[]){0x44, 0x33, 0x22, 0x77});
+        float x = i == 1 ? 9.f / 640.f : 0;
+        float u = (i+1) * 8.f / 128.f;
+        for (unsigned j = 0; j < 4; ++j) {
+            int right = j == 1 || j == 2;
+            float st[] = {u + (right ? 8.f / 128.f : 0), (j < 2 ? 19.f : 28.f) / 128.f};
+            float xy[] = {x + (right ? 8.f / 640.f : 0), j < 2 ? 0 : -9.f / 360.f};
+            cellGcmSetVertexData2f(&ctx, 8, st);
+            cellGcmSetVertexData2f(&ctx, 0, xy);
+        }
+    }
+    cellGcmSetDrawEnd(&ctx);
+    unsigned words = (unsigned)(ctx.current - next);
+    ok &= total >= words && !memcmp(first + total - words, next, words * sizeof(*next));
+    gCellGcmCurrentContext = saved;
+    cellDbgFontExitGcm();
+    printf("%s immediate methods vs public API words=%u\n", ok ? "PASS" : "FAIL", words);
     if (!ok) ++failures;
 }
 
@@ -168,8 +252,11 @@ int main(void)
         recording(80, NONE, n);
         recording(131, NONE, n);
         recording(2000, NONE, n);
+        recording(3000, NONE, n);
     }
+    partial_string();
     snapshots();
+    method_words();
     large_recording();
     recording(76, NONE, 10);
     /* Old, unchecked emitters can invoke a NULL callback here. Run the

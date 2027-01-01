@@ -6,7 +6,7 @@
  * overlay text on top of the current frame using an 8-bit font
  * atlas + a vertex/fragment shader pair compiled by cgcomp.
  *
- * Text accumulates in main memory. Draw streams interleaved quads into
+ * Text accumulates in main memory. Draw streams immediate quads into
  * the default FIFO. Short recordings can use the caller's local buffer.
  *
  * The shaders and atlas are embedded as bin2s symbols -- see
@@ -80,7 +80,10 @@ typedef struct {
     uint8_t code;
 } Glyph;
 
-typedef struct { uint16_t left, top, right, bottom; } GlyphUV;
+typedef struct {
+    uint16_t left, top, right, bottom;
+    float u0, v0, u1, v1;
+} GlyphUV;
 static GlyphUV uv[256];
 
 static struct {
@@ -146,7 +149,10 @@ static void init_uv(void)
         unsigned y = (c / 16 - 2) * DBGFONT_GLYPH_H_PX + 1;
         uv[c] = (GlyphUV){atlas_half(x), atlas_half(y),
                          atlas_half(x + DBGFONT_GLYPH_W_PX),
-                         atlas_half(y + DBGFONT_GLYPH_H_PX)};
+                         atlas_half(y + DBGFONT_GLYPH_H_PX),
+                         (float)x / DBGFONT_ATLAS_W, (float)y / DBGFONT_ATLAS_H,
+                         (float)(x + DBGFONT_GLYPH_W_PX) / DBGFONT_ATLAS_W,
+                         (float)(y + DBGFONT_GLYPH_H_PX) / DBGFONT_ATLAS_H};
     }
 }
 
@@ -189,7 +195,7 @@ int32_t cellDbgFontInitGcm(const CellDbgFontConfigGcm *cfg)
     uint8_t *atlas = base + CELL_DBGFONT_FRAGMENT_SIZE;
     uint32_t atlas_off, fp_off;
     if (gcmAddressToOffset(atlas, &atlas_off) || gcmAddressToOffset(base, &fp_off)) return -1;
-    /* The state and inline bindings fit in 256 words. For a recording,
+    /* The state and short array bindings fit in 256 words. For a recording,
      * rsxDrawVertexArray adds one data word per 256 vertices and at
      * most one method header per data word. Keep both in the same
      * allocation as the glyphs, even for very large user buffers. */
@@ -334,8 +340,7 @@ int32_t cellDbgFontPrintf(float x, float y, float scale, uint32_t color, const c
 /*   FIFO submit                                                      */
 /* ------------------------------------------------------------------ */
 
-/* The inline stream follows increasing attribute index (position, colour,
- * texcoord). The same interleaved layout works as a local vertex array. */
+/* Interleaved vertices for the short, vertex-array recording. */
 typedef struct {
     float x, y;
     uint32_t rgba;
@@ -367,8 +372,8 @@ static uint32_t room(const gcmContextData *ctx)
 }
 
 /* Internal diagnostics for the recording and FIFO tests. */
-unsigned dbgfont_inline_count;
-unsigned dbgfont_short_count;
+unsigned ps3tc_dbgfont_immediate_count;
+unsigned ps3tc_dbgfont_short_count;
 
 static int draw_recorded(gcmContextData *dst, gcmContextData *state)
 {
@@ -401,51 +406,85 @@ static int draw_recorded(gcmContextData *dst, gcmContextData *state)
                 g_dbgfont.batch, g_dbgfont.used);
     memcpy(dst->current, state->begin, count * sizeof(uint32_t));
     dst->current += count;
-    ++dbgfont_short_count;
+    ++ps3tc_dbgfont_short_count;
     return 0;
 }
 
-/* At most 1024 payload words per packet. Keep complete quads together
- * across a FIFO wrap. Only the default FIFO can wrap mid-draw. */
+/* Begin (including the vertex cache invalidation) and end take eight
+ * words together. Each corner has two 2f methods. A colour change takes
+ * one 4ub method, including the first colour of every chunk. */
+enum { CHUNK_QUADS = 64, DRAW_WORDS = 8, QUAD_WORDS = 24, COLOR_WORDS = 2 };
+
+static unsigned chunk_words(const Glyph *g, unsigned n)
+{
+    unsigned words = DRAW_WORDS + QUAD_WORDS * n + COLOR_WORDS;
+    for (unsigned i = 1; i < n; ++i)
+        if (g[i].rgba != g[i-1].rgba) words += COLOR_WORDS;
+    return words;
+}
+
+static inline void corner(gcmContextData *part, float x, float y, float u, float v)
+{
+    /* Position completes the vertex. These emitters write directly into
+     * the previously reserved chunk without a callback per attribute. */
+    ps3tc_gcm_state_vertex_data_2f_unsafe(part, g_dbgfont.uv_attrib, (float[]){u, v});
+    ps3tc_gcm_state_vertex_data_2f_unsafe(part, g_dbgfont.pos_attrib, (float[]){x, y});
+}
+
+static void emit_chunk(gcmContextData *part, const Glyph *glyphs, unsigned n)
+{
+    cellGcmSetDrawBegin(part, GCM_TYPE_QUADS);
+    for (unsigned i = 0; i < n; ++i) {
+        const Glyph *g = &glyphs[i];
+        if (!i || g->rgba != g[-1].rgba)
+            ps3tc_gcm_state_vertex_data_4ub_unsafe(part, g_dbgfont.col_attrib,
+                                                   (const uint8_t *)&g->rgba);
+        float x = g->x, y = g->y;
+        float right = x + snap_len(DBGFONT_GLYPH_NDC_W * g->scale, g_dbgfont.half_w);
+        float bottom = y - snap_len(DBGFONT_GLYPH_NDC_H * g->scale, g_dbgfont.half_h);
+        const GlyphUV *t = &uv[g->code];
+        corner(part, x, y, t->u0, t->v0);
+        corner(part, right, y, t->u1, t->v0);
+        corner(part, right, bottom, t->u1, t->v1);
+        corner(part, x, bottom, t->u0, t->v1);
+    }
+    cellGcmSetDrawEnd(part);
+}
+
 static int submit(gcmContextData *dst, gcmContextData *state)
 {
-    enum { QUADS = 64, WORDS = 4 * sizeof(Vertex) / sizeof(uint32_t) };
-    uint32_t *bindings = state->current;
-    for (int i = 0; i < 16; ++i) {
-        int components = i == g_dbgfont.col_attrib ? 4 :
-                         (i == g_dbgfont.pos_attrib || i == g_dbgfont.uv_attrib) ? 2 : 0;
-        int type = i == g_dbgfont.col_attrib ? CELL_GCM_VERTEX_UB :
-                   i == g_dbgfont.uv_attrib ? CELL_GCM_VERTEX_SF : CELL_GCM_VERTEX_F;
-        cellGcmSetVertexDataArray(state, i, 0, sizeof(Vertex), components, type,
-                                  CELL_GCM_LOCATION_LOCAL, 0);
+    unsigned prefix = (unsigned)(state->current - state->begin);
+    const Glyph *batch = g_dbgfont.batch;
+    unsigned used = g_dbgfont.used;
+    /* Only the default FIFO may wrap between chunks. A custom context
+     * must hold the entire draw before we write the first word. */
+    if (dst->callback != (gcmContextCallback)(uintptr_t)lv2_fn_to_callback_ea(ps3tc_fifo_wrap_callback)) {
+        unsigned words = prefix;
+        for (unsigned i = 0; i < used; i += CHUNK_QUADS) {
+            unsigned n = used - i;
+            words += chunk_words(batch + i, n > CHUNK_QUADS ? CHUNK_QUADS : n);
+            if (words > room(dst)) return draw_recorded(dst, state);
+        }
     }
-    cellGcmSetInvalidateVertexCache(state);
-    cellGcmSetDrawBegin(state, GCM_TYPE_QUADS);
-    uint32_t prefix = (uint32_t)(state->current - state->begin);
-    uint32_t packets = (g_dbgfont.used + QUADS - 1) / QUADS;
-    uint32_t words = prefix + packets + WORDS * g_dbgfont.used + 2;
-    if (room(dst) < words &&
-        dst->callback != (gcmContextCallback)(uintptr_t)lv2_fn_to_callback_ea(ps3tc_fifo_wrap_callback)) {
-        state->current = bindings;
-        return draw_recorded(dst, state);
-    }
-
     uint32_t *out = ps3tc_gcm_reserve(dst, prefix);
     if (!out) return -1;
     memcpy(out, state->begin, prefix * sizeof(*out));
-    for (unsigned i = 0; i < g_dbgfont.used; ) {
-        unsigned count = g_dbgfont.used - i;
-        if (count > QUADS) count = QUADS;
-        void *data = NULL;
-        cellGcmSetDrawInlineArrayPointer(dst, WORDS * count, &data);
-        if (!data) return -1;
-        write_quads((Vertex *)data, g_dbgfont.batch + i, count);
-        i += count;
+    for (unsigned i = 0; i < used; i += CHUNK_QUADS) {
+        unsigned n = used - i;
+        if (n > CHUNK_QUADS) n = CHUNK_QUADS;
+        unsigned words = chunk_words(batch + i, n);
+        uint32_t *p = ps3tc_gcm_reserve(dst, words);
+        if (!p) return -1;
+        gcmContextData part = *dst;
+        part.current = part.begin = p;
+        part.end = p + words;
+        part.callback = NULL;
+        emit_chunk(&part, batch + i, n);
     }
-    cellGcmSetDrawEnd(dst);
-    ++dbgfont_inline_count;
+    ++ps3tc_dbgfont_immediate_count;
     return 0;
 }
+
 
 int32_t cellDbgFontDrawGcm(void)
 {

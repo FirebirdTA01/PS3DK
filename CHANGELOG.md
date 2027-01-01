@@ -17,7 +17,7 @@ The version stamped into builds is generated from the most recent
 
 - **Debug text no longer mixes frames on the default command buffer.**
   Each draw carries its own vertices, and larger text buffers can hold more
-  characters. A custom or recorded buffer with too little room for inline
+  characters. A custom or recorded buffer with too little room for immediate
   text still needs a finish before the next text draw. Drawing text into a
   full buffer without a callback returns an error instead of stopping the
   program.
