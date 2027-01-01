@@ -53,7 +53,10 @@ struct Result {
     uint32_t modulePollResult;
     uint32_t cellSpursPoll_b;
     uint32_t sentinel;
+    uint32_t pad1[2];  // the SPU writes 64 bytes
 };
+
+static_assert(sizeof(Result) == 64, "the SPU writes 64 bytes");
 
 alignas(128) static volatile Result g_result;
 

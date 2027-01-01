@@ -18,7 +18,7 @@ int main(uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4)
 {
     (void)arg2; (void)arg3; (void)arg4;
 
-    // PPU passed ptr2ea(&spu_done) in sysSpuThreadArgument.arg0.
+    // PPU passed ptr2ea(spu_done) in sysSpuThreadArgument.arg0.
     uint64_t done_ea = arg1;
 
     // Prepare a 16-byte aligned buffer holding the value to write.
