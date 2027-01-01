@@ -19,7 +19,7 @@ function In-Build([string]$p) { if ([System.IO.Path]::IsPathRooted($p)) { $p } e
 
 # The link edge: "build <output>: <LANG>_EXECUTABLE_LINKER__<target>_<config> <inputs> [| ...]".
 function Find-LinkEdge([string]$x) {
-    $rx = '(?m)^build (.+?): (\w+_(?:EXECUTABLE|MODULE_LIBRARY|SHARED_LIBRARY)_LINKER__' + [regex]::Escape($x) + '(?:_\w*)?)( [^\r\n]*)?$'
+    $rx = '(?m)^build (.+?): (\w+_(?:EXECUTABLE|MODULE_LIBRARY|SHARED_LIBRARY)_LINKER__' + [regex]::Escape($x.Replace('.', '.2e').Replace('+', '.2b')) + '(?:_\w*)?)( [^\r\n]*)?$'
     # The rule name alone is ambiguous (Game_aux_Release could be Game with configuration "aux_Release"),
     # so an edge counts only when its objects come from this target's own CMakeFiles/<target>.dir/.
     $own = '(^|/)CMakeFiles/' + [regex]::Escape($x) + '\.dir/'

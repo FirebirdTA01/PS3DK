@@ -375,28 +375,22 @@ entry still works and loads the same module. `PS3DK_RUN_HOOK_DIR` overrides
 the directory containing `hook/` and `common/`. It defaults to `tools/ps3dk-run`
 in the SDK or checkout containing the CMake module.
 
-**An unmodified PSL1GHT Makefile project.** Build the hook as a library once,
-then add it at link time from the make command line:
+**PSL1GHT Makefile projects.** With the SDK's `ppu_rules`, run
+`make -B PS3_LOADER_HOOK=ON`. Use `make -B PS3_LOADER_HOOK=OFF` for a
+standalone program. Rebuild when switching modes because Make does not
+track changes to command-line variables.
 
-```bash
-tools/ps3dk-run/build-make-hook.sh <out-dir>     # prints the line below
-make PS3DK_PPU_LINK_EXTRA="-Wl,--wrap=main,--wrap=sysProcessExit,--wrap=sys_process_exit -L<out-dir>/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub"
-```
+The SDK includes both hook archives. The PPU link driver selects the data
+model from the final link flags. The default `ppu-gcc` mode uses LP64.
+For ILP32, apply `-mno-psl1ght` when compiling and linking, and set
+`PS3DK_PPU_MULTIDIR=` for the usual ILP32 library search. The switch
+leaves SPU links alone and keeps other `PS3DK_PPU_LINK_EXTRA` inputs.
+Remove any manual `-lps3dk_run_hook` first.
 
-- `PS3DK_PPU_LINK_EXTRA` is appended to every PPU link by the SDK's
-  `ppu_rules` and never reaches SPU programs (those take
-  `PS3DK_SPU_LINK_EXTRA`); nothing in the project's Makefile changes.
-- `--wrap=main` sends the startup code's call to `__wrap_main`
-  (`hook/hook_wrap_main.c`), which starts the hook and then calls the
-  program's own `main` with the marker removed. `main` is never
-  name-mangled, so C and C++ programs work the same way.
-- The two exit options route direct process exits through the hook. Leave
-  them out of ordinary builds. In the test child, `--direct-exit` and
-  `--thread-exit` should both report status 3 followed by READY.
-- Use `<out-dir>/lp64` for PSL1GHT-mode builds (`ppu-gcc`, LP64) and
-  `<out-dir>` for ILP32 ones (`-mno-psl1ght`).
-- The hook stays inert without the loader's marker, so the same SELF still
-  boots in RPCS3.
+The Makefile hook returns output and exit status, including direct process
+exits. It does not support `--app-home`. Use the CMake switch for that
+file service. The older `tools/ps3dk-run/build-make-hook.sh` still prints
+the manual link options for projects that use them.
 
 ### Checking that a SELF carries the hook
 

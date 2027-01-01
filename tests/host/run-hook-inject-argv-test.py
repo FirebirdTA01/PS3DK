@@ -270,6 +270,8 @@ def check_hook_check_subdirectory(root, out, hook):
     (src / 'app_build' / 'CMakeLists.txt').write_text(
         'add_executable(Game_aux ../app/aux.c)\n'
         'add_executable(Game ../app/main.c)\n'
+        'add_executable(c++17 ../app/main.c)\n'
+        'add_executable(app.de ../app/main.c)\n'
         'set_target_properties(Game PROPERTIES SUFFIX ".elf"\n'
         '    RUNTIME_OUTPUT_DIRECTORY "${GAME_ELF_DIR}/Release/Game")\n')
     hc = root / 'tools' / 'ps3dk-run' / 'hook-check.py'
@@ -280,7 +282,7 @@ def check_hook_check_subdirectory(root, out, hook):
             build = out / f'subdir_build_{gen.split()[0].lower()}_{"hooked" if hooked else "plain"}'
             game_elf_dir = elf_dir / build.name
             args = ['cmake', '-S', str(src), '-B', str(build), '-G', gen, f'-DPS3DK_RUN_HOOK_DIR={hook}',
-                    f'-DGAME_ELF_DIR={game_elf_dir}', '-DPS3DK_RUN_HOOK_TARGETS=Game']
+                    f'-DGAME_ELF_DIR={game_elf_dir}', '-DPS3DK_RUN_HOOK_TARGETS=Game;c++17;app.de']
             if hooked:
                 args.append(f'-DCMAKE_PROJECT_INCLUDE={root}/tests/hardware/psgl-sample-boot/run-hook-inject.cmake')
             run(args)
@@ -296,6 +298,15 @@ def check_hook_check_subdirectory(root, out, hook):
             if not ok:
                 print(r.stdout + r.stderr)
             fails += not ok
+            if hooked and gen == 'Ninja':
+                for name in ('c++17', 'app.de'):
+                    r = subprocess.run([sys.executable, str(hc), str(build), name, '--nm', 'nm',
+                                        '--self', str(build / 'app_build' / name)], capture_output=True, text=True)
+                    ok = r.returncode == 0 and 'HOOK PRESENT' in r.stdout
+                    print(f'{"PASS" if ok else "FAIL"} hook-check, Ninja rule for {name}')
+                    if not ok:
+                        print(r.stdout + r.stderr)
+                    fails += not ok
     return fails
 
 

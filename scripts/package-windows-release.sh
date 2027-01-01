@@ -346,6 +346,10 @@ for src in "$PS3_TOOLCHAIN_ROOT"/cmake/ps3-loader-{hook.cmake,main.c} \
     [[ -f "$STAGE_DIR/$file" ]] || die "missing loader hook file: $file"
 done
 
+for lib in tools/ps3dk-run/lib/{,lp64/}libps3dk_run_hook.a; do
+    [[ -s "$STAGE_DIR/$lib" ]] || die "missing loader hook archive: $lib"
+done
+
 # tools/psgl: samples reference the GLSL translator by a source-tree-relative
 # path (hello-psgl-glsl-object's CMakeLists uses ../../../tools/psgl/), which
 # resolves to <package-root>/tools/psgl for an extracted release.  It was never

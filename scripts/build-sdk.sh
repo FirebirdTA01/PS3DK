@@ -112,6 +112,14 @@ install -m 0755 "$PS3_TOOLCHAIN_ROOT"/scripts/ps3dk-debug-rpcs3.{ps1,sh} "$PS3DK
 install -D -m 0644 "$PS3_TOOLCHAIN_ROOT/sdk/include/sysutil/video.h" "$PS3DK/sdk/include/sysutil/video.h"
 printf 'version=%s\ncommit=%s\n' "$(cat "$PS3DK/VERSION")" "$prof_source_commit" > "$PS3DK/.ps3sdk-version"
 
+# The Makefile rules link a prebuilt archive, including on Windows.
+# These sources use the just-installed headers as a PPU application does.
+hook_out="$PS3_BUILD_ROOT/sdk/loader-hook"
+env -u PS3DK_NO_DEFAULT_INCLUDE bash "$run_src/build-make-hook.sh" "$hook_out"
+for abi in . lp64; do
+    install -D -m 0644 "$hook_out/$abi/libps3dk_run_hook.a" "$run_dst/lib/$abi/libps3dk_run_hook.a"
+done
+
 # Debug-checked GCM commands (CELL_GCM_DEBUG): libgcm_cmddbg.a, its own
 # objects, next to libgcm_cmd.a.
 say "building + installing libgcm_cmddbg.a (ILP32 + LP64)"

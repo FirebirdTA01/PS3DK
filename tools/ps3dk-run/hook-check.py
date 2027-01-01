@@ -72,8 +72,10 @@ def find_link(build: Path, target: str) -> Link:
         text = ninja.read_text(errors='replace').replace('$\r\n', ' ').replace('$\n', ' ')
         # CMake names the link rule after the target: <LANG>_EXECUTABLE_LINKER__<target>_<config>
         # (or _MODULE_/_SHARED_LIBRARY_LINKER__ for modules), wherever the target is defined.
+        # Encode the target for the rule, leaving the object directory name alone.
+        rule_target = target.replace('.', '.2e').replace('+', '.2b')
         rule = re.compile(r'^build (.+?): (\w+_(?:EXECUTABLE|MODULE_LIBRARY|SHARED_LIBRARY)_LINKER__'
-                          + re.escape(target) + r'(?:_\w*)?)( .*)?$')
+                          + re.escape(rule_target) + r'(?:_\w*)?)( .*)?$')
         # The rule name alone is ambiguous (Game_aux_Release could be Game with configuration
         # "aux_Release"), so an edge counts only when its objects come from this target's own
         # object directory, CMakeFiles/<target>.dir/.
