@@ -3357,6 +3357,8 @@ jobs:
         run: bash tests/shader-compiler/preprocessor-integer-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "File and line after #line and other lines with #"
         run: bash tests/shader-compiler/line-directive-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "Unknown directives in a switched-off #if block are ignored"
+        run: bash tests/shader-compiler/inactive-directive-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Qualifiers in any order, and struct S as a type
         run: bash tests/shader-compiler/declaration-qualifier-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Functions that return a struct, their parameter or another result

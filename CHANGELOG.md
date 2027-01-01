@@ -23,6 +23,9 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler` accepts `DEPR` for `DEPTH` and `PSIZ` for `PSIZE`.** They were
   refused before. A vertex output `TEX<N>` is now recorded as `TEXCOORD<N>`, so a
   lookup by resource finds it.
+- **`rsx-cg-compiler` ignores unknown directives in a switched-off block.** A line
+  like `#frob` inside `#if 0` stopped the compiler with an error. In code that is
+  compiled, an unknown directive is still an error.
 - **The return value of a shader with `out` parameters is in its parameter list.**
   A fragment program like `float4 main(..., out float d : DEPTH) : COLOR` listed
   only `d`. Depth outputs also have the right type there, and the write of an
