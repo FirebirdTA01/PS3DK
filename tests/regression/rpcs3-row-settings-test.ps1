@@ -13,8 +13,8 @@
 #     wrong key case, malformed syntax, duplicate key, invalid boolean/integer
 #     value, and missing base config/config.yml.
 #  4. Legacy 6-column manifest without config/config.yml runs unchanged.
-#  5. Checked-in tests/regression/manifest.txt has the expected 12 configured
-#     rows (10 psgl-teardown + 2 psgl-readpixels-fullsize).
+#  5. Checked-in tests/regression/manifest.txt has the expected 14 configured
+#     rows (10 psgl-teardown + 2 psgl-readpixels-fullsize + 2 dbgfont-scene).
 
 $ErrorActionPreference = "Continue"
 
@@ -323,16 +323,21 @@ row_legacy,selfs/plain1.self,10,RAN-CLEAN,FAKE_ROW_OK,ENOSYS
     Write-Host "PASS [5] legacy 6-column manifest runs unchanged without config/config.yml"
 
     # =========================================================================
-    # TEST 6: Checked-in tests/regression/manifest.txt pins the 12 rows
+    # TEST 6: Checked-in tests/regression/manifest.txt pins the 14 rows
     # =========================================================================
     $realRows = @(Get-Content -LiteralPath $RealManifest | Where-Object { $_ -notmatch '^\s*(#|$)' } | ConvertFrom-Csv)
     $withSettings = @($realRows | Where-Object { $_.PSObject.Properties['rpcs3_settings'] -and -not [string]::IsNullOrWhiteSpace($_.rpcs3_settings) })
-    Assert-Equal $withSettings.Count 12 "Test 6: checked-in manifest must have exactly 12 rows with rpcs3_settings"
+    Assert-Equal $withSettings.Count 14 "Test 6: checked-in manifest must have exactly 14 rows with rpcs3_settings"
     $teardownRows = @($withSettings | Where-Object { $_.name -like "psgl-teardown-*" -and $_.rpcs3_settings -ceq "Video.Driver Recovery Timeout=5000000" })
     $readpixRows = @($withSettings | Where-Object { $_.name -like "psgl-readpixels-fullsize-*" -and $_.rpcs3_settings -ceq "Video.Write Color Buffers=true" })
     Assert-Equal $teardownRows.Count 10 "Test 6: expected 10 psgl-teardown rows with Driver Recovery Timeout=5000000"
     Assert-Equal $readpixRows.Count 2 "Test 6: expected 2 psgl-readpixels-fullsize rows with Write Color Buffers=true"
-    Write-Host "PASS [6] checked-in manifest pins the 12 rows (10 psgl-teardown + 2 psgl-readpixels-fullsize)"
+    $sceneSettings = "Video.Write Color Buffers=true;Video.Shader Mode=Legacy Recompiler (single-threaded)"
+    foreach ($sceneName in "dbgfont-scene-ilp32", "dbgfont-scene-lp64") {
+        $sceneRows = @($withSettings | Where-Object { $_.name -ceq $sceneName -and $_.rpcs3_settings -ceq $sceneSettings })
+        Assert-Equal $sceneRows.Count 1 "Test 6: expected exactly one $sceneName row with $sceneSettings"
+    }
+    Write-Host "PASS [6] checked-in manifest pins the 14 rows (10 psgl-teardown + 2 psgl-readpixels-fullsize + 2 dbgfont-scene)"
 
     Write-Host "rpcs3-row-settings-test: PASS"
     exit 0
