@@ -781,8 +781,8 @@ ContainerResult emitFragmentContainerImpl(
         }
         // isReferenced reflects whether the IR actually consumes the
         // param.  Synthesised inside emitFragmentProgramEx by walking
-        // every instruction's operand list; `out` params are added
-        // unconditionally (StoreOutput keys off semantic, not operand).
+        // every instruction's operand list; an `out` param is added when
+        // a StoreOutput writes its semantic.
         d.isReferenced = attrs.referencedParamIndices.count(
                              static_cast<unsigned>(i)) ? 1u : 0u;
         if (d.res == kCgUnassignedRes && p.storage == StorageQualifier::Out) d.isReferenced = 0u;
