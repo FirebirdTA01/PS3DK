@@ -10,22 +10,31 @@
  *
  *   InitGcm(cfg)        Init once per process.  `cfg` describes the
  *                       caller-provided buffer that holds the fragment
- *                       program, font atlas, and vertex pool in that
+ *                       program, font atlas and fallback vertices in that
  *                       order.  Size the buffer as
  *                           CELL_DBGFONT_FRAGMENT_SIZE
  *                         + CELL_DBGFONT_TEXTURE_SIZE
  *                         + 1024 * CELL_DBGFONT_VERTEX_SIZE      (typical)
- *                       and align 128 bytes.
+ *                       and align to 128 bytes. Init allocates a main
+ *                       memory batch and returns 0x80010004 if it fails.
+ *                       For localBufSize S, the character limit is the
+ *                       larger of (S - 66048) / 144 and (S - 98432) / 64,
+ *                       rounded down with negative values treated as zero.
  *   Puts / Printf       Stage one string at normalized [0..1] screen
  *                       coords `(x,y)` (y=0 is top) with glyph
- *                       `scale` and ARGB `color`.  No FIFO traffic --
- *                       only vertex accumulation.
+ *                       `scale` and ARGB `color`.  No FIFO traffic.
+ *                       The first glyph beyond capacity returns 0x80510106.
  *   DrawGcm             Emit the batched quads + the render state
- *                       (alpha-blend on, depth-test off).  Call once
- *                       per frame after all Puts/Printf for that
- *                       frame have been staged.
+ *                       (alpha-blend on, depth-test off) and empty the
+ *                       batch. The default FIFO protects every draw by
+ *                       carrying its own vertices. With a custom callback
+ *                       or a recording, only draws that fit inline have
+ *                       this protection. Otherwise the draw uses the
+ *                       caller's vertex area. Finish it before drawing
+ *                       more text. If even this short form cannot fit,
+ *                       DrawGcm returns -1 and keeps the staged text.
  *   ExitGcm             Releases the renderer's handle to the caller
- *                       buffer.  Caller owns the memory.
+ *                       buffer.  Keep it alive until the RSX has finished.
  *
  * Tier-2 limitation: the API doesn't take a screen resolution so
  * the NDC conversion assumes a 1280x720 baseline (see dbgfont.c);
@@ -50,7 +59,7 @@ extern "C" {
 
 #define CELL_DBGFONT_FRAGMENT_SIZE    512
 #define CELL_DBGFONT_TEXTURE_SIZE     (256 * 256)
-#define CELL_DBGFONT_VERTEX_SIZE      36   /* DbgPos(12) + DbgUV(8) + DbgColor(16) */
+#define CELL_DBGFONT_VERTEX_SIZE      36   /* legacy buffer sizing unit */
 #define CELL_DBGFONT_VERTEX_LOCAL     0x00000001u
 #define CELL_DBGFONT_TEXTURE_LOCAL    0x00000002u
 #define CELL_DBGFONT_VERTEX_MAIN      0x00000004u
