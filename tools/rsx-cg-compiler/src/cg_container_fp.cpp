@@ -44,6 +44,7 @@
 #include "compact_parameter_tree.h"
 #include "fp_sampler_bindings.h"
 #include "uniform_bindings.h"
+#include "output_semantic_names.h"
 
 #include "ir.h"
 
@@ -182,8 +183,9 @@ uint32_t cgTypeForIRType(const IRTypeInfo& t)
 
 // FP semantic → CGresource code.  Returns 0 when the semantic doesn't
 // map (uniform parameters, etc.).
-uint32_t fpResourceFor(const std::string& semUpper, int semIndex)
+uint32_t fpResourceFor(const std::string& semUpperIn, int semIndex)
 {
+    const std::string semUpper = rsx_cg::canonicalOutputSemanticName(semUpperIn);
     // The established compiler canonicalises COL to COLOR (2757..2760 family), confirmed
     // on the established compiler for both inputs and outputs.  Fragment MRT supports up to 4 targets
     // (indices 0..3: 2757..2760, fragment-colour-reflection).  Indices > 3 are refused by the
@@ -245,9 +247,18 @@ uint32_t fpInputResource(const std::string& semUpper, int semIndex)
 // not the FLOAT the Cg source declares (measured: type 0x0417 where we
 // emitted 0x0415).  Byte identity depends on reproducing it, so it is
 // recorded here rather than normalised away.
-bool isFpDepthOutput(const std::string& semUpper, int semIndex)
+//
+// The established compiler records a depth output's CG type by its declared
+// type: scalar float/half -> FLOAT3 (1047), float3 -> 1047, float4 -> FLOAT4
+// (1048), float2 -> FLOAT2 (1046).  cgTypeForIRType already maps the vector
+// cases correctly; the only override it needs is scalar -> FLOAT3.  DEPR is an
+// alias for DEPTH, canonicalised here so callers pass the raw spelling.
+bool isFpDepthOutput(const std::string& semUpper, int semIndex, IRType baseType)
 {
-    return (semUpper == "DEPTH" || semUpper == "DEPTH0") && semIndex == 0;
+    const std::string name = rsx_cg::canonicalOutputSemanticName(semUpper);
+    if (name != "DEPTH" && name != "DEPTH0") return false;
+    if (semIndex != 0) return false;
+    return baseType == IRType::Float32 || baseType == IRType::Float16;
 }
 
 }  // namespace
@@ -693,7 +704,7 @@ ContainerResult emitFragmentContainerImpl(
                         : (rsx_cg::writtenSemantic(p));
         d.type      = cgTypeForIRType(p.type);
         if (p.storage == StorageQualifier::Out &&
-            isFpDepthOutput(toUpper(p.semanticName), p.semanticIndex))
+            isFpDepthOutput(toUpper(p.semanticName), p.semanticIndex, p.type.baseType))
             d.type = kCgFloat3;
         d.paramno   = irParamOrdinal(entry->parameters[i], i);
 
@@ -1077,7 +1088,7 @@ ContainerResult emitFragmentContainerImpl(
             d.semantic  = in.inferredSemantic ? std::string{} : rsx_cg::writtenSemantic(in);
             d.type      = cgTypeForIRType(in.resultType);
             if (d.type == 0) d.type = kCgFloat4;
-            if (isFpDepthOutput(toUpper(in.semanticName), in.semanticIndex))
+            if (isFpDepthOutput(toUpper(in.semanticName), in.semanticIndex, in.resultType.baseType))
                 d.type = kCgFloat3;
             d.var       = kCgVarying;
             d.direction = kCgOut;
@@ -1200,44 +1211,46 @@ ContainerResult emitFragmentContainerImpl(
     // and the IR builder emits a StoreOutput for the return value.
     // The container needs a param entry for that synthetic output
     // named `<entry>` (matching the established compiler) with paramno =
-    // 0xFFFFFFFF.  Skip if the entry uses an `out` parameter shape
-    // (already covered above).
+    // 0xFFFFFFFF.  The established compiler records the return value as its
+    // own output even when the entry also has `out` parameters (measured:
+    // `float main(..., out float4 c : COLOR) : DEPTH` lists both c and main),
+    // so the return record is written whenever its resource is not already
+    // present among the outputs — the same "present" rule the vertex side
+    // uses (cg_container_vp.cpp).  Out parameters keep their place first, the
+    // `main` record follows.  A void function returns nothing, and the write
+    // of an `inout` parameter is not the return value.
+    if (entry->returnType.baseType != IRType::Void)
     {
-        bool returnHasOutParam = false;
-        for (const auto& p : entry->parameters)
-            if (p.storage == StorageQualifier::Out ||
-                p.storage == StorageQualifier::InOut)
-            { returnHasOutParam = true; break; }
-
-        if (!returnHasOutParam)
+        for (const auto& blockPtr : entry->blocks)
         {
-            for (const auto& blockPtr : entry->blocks)
+            if (!blockPtr) continue;
+            for (const auto& instPtr : blockPtr->instructions)
             {
-                if (!blockPtr) continue;
-                for (const auto& instPtr : blockPtr->instructions)
-                {
-                    if (!instPtr) continue;
-                    const IRInstruction& in = *instPtr;
-                    if (in.op != IROp::StoreOutput) continue;
-                    if (!in.fieldName.empty()) continue;  // struct-return path handled separately
-                    ParamDesc d;
-                    d.name      = entry->name;
-                    d.semantic  = rsx_cg::writtenSemantic(in);
-                    d.type      = cgTypeForIRType(in.resultType);
-                    if (d.type == 0) d.type = kCgFloat4;
-                    d.var       = kCgVarying;
-                    d.direction = kCgOut;
-                    d.paramno   = kInvalidIndex;
-                    d.res       = fpResourceFor(toUpper(in.semanticName), in.semanticIndex);
-                    d.isReferenced = 1;
-                    // A program with more than one return stores each output once per
-                    // return; the output is still one record (a second `main_fragment`
-                    // record was emitted for an early return).
-                    if (std::any_of(params.begin(), params.end(), [&](const ParamDesc& o) {
-                            return o.direction == kCgOut && o.name == d.name; }))
-                        continue;
-                    params.push_back(d);
-                }
+                if (!instPtr) continue;
+                const IRInstruction& in = *instPtr;
+                if (in.op != IROp::StoreOutput) continue;
+                if (!in.fieldName.empty()) continue;  // struct-return path handled separately
+                if (rsx_cg::storesInOutParameter(*entry, in)) continue;
+                ParamDesc d;
+                d.name      = entry->name;
+                d.semantic  = rsx_cg::writtenSemantic(in);
+                d.type      = cgTypeForIRType(in.resultType);
+                if (d.type == 0) d.type = kCgFloat4;
+                if (isFpDepthOutput(toUpper(in.semanticName), in.semanticIndex, in.resultType.baseType))
+                    d.type = kCgFloat3;
+                d.var       = kCgVarying;
+                d.direction = kCgOut;
+                d.paramno   = kInvalidIndex;
+                d.res       = fpResourceFor(toUpper(in.semanticName), in.semanticIndex);
+                d.isReferenced = 1;
+                // One record per resource: a program with more than one return,
+                // or a return whose resource an `out` parameter already claims,
+                // does not add a second `main` record (the vertex side does the
+                // same by resource).
+                if (std::any_of(params.begin(), params.end(), [&](const ParamDesc& o) {
+                        return o.direction == kCgOut && o.res == d.res; }))
+                    continue;
+                params.push_back(d);
             }
         }
     }
