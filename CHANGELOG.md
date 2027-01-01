@@ -20,6 +20,13 @@ The version stamped into builds is generated from the most recent
   `out float a : DEPTH`, `rsx-cg-compiler` wrote that output for real. The
   semantic of a helper parameter now has no effect. Shaders with such a helper
   must be compiled again.
+- **`rsx-cg-compiler` accepts `DEPR` for `DEPTH` and `PSIZ` for `PSIZE`.** They were
+  refused before. A vertex output `TEX<N>` is now recorded as `TEXCOORD<N>`, so a
+  lookup by resource finds it.
+- **The return value of a shader with `out` parameters is in its parameter list.**
+  A fragment program like `float4 main(..., out float d : DEPTH) : COLOR` listed
+  only `d`. Depth outputs also have the right type there, and the write of an
+  `inout` parameter is no longer listed as a second return value.
 - **Two LV2 memory samples expect what a PS3 answers, not only what RPCS3 answers.**
   In `hello-ppu-lv2-mmapper`, four invalid calls accept the PS3 code or the RPCS3
   code and print which one came back. `hello-ppu-lv2-vm` uses a 2 MB memory
@@ -31,13 +38,6 @@ The version stamped into builds is generated from the most recent
   The parameter list of the compiled shader said every `out` parameter was in
   use. Now a write that can never run, for example in `if (0)`, does not count,
   as in the established compiler. The shader code itself is unchanged.
-- **`rsx-cg-compiler` accepts `DEPR` for `DEPTH` and `PSIZ` for `PSIZE`.** They were
-  refused before. A vertex output `TEX<N>` is now recorded as `TEXCOORD<N>`, so a
-  lookup by resource finds it.
-- **The return value of a shader with `out` parameters is in its parameter list.**
-  A fragment program like `float4 main(..., out float d : DEPTH) : COLOR` listed
-  only `d`. Depth outputs also have the right type there, and the write of an
-  `inout` parameter is no longer listed as a second return value.
 
 ## [v0.40.0] — 2026-12-31
 
