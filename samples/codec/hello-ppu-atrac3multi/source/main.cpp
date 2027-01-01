@@ -13,7 +13,7 @@ int main(void) {
     rc = cellSysmoduleLoadModule(CELL_SYSMODULE_LIBATRAC3MULTI);
     printf("[hello-ppu-atrac3multi] LoadModule = %08x\n", (unsigned)rc);
     if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED) { printf("[hello-ppu-atrac3multi] FAIL: load LIBATRAC3MULTI = %08x\n", (unsigned)rc); return 1; }
-    CellAtracMultiHandle h;
+    CellAtracMultiHandle h{};
     uint32_t workSize = 0;
     int failures = 0;
     /* No sound data is given on purpose: a PS3 refuses both calls. */

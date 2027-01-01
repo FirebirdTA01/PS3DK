@@ -40,7 +40,7 @@ int main(void)
     CellAdecType type;
     type.audioCodecType = CELL_ADEC_TYPE_LPCM_PAMF;
 
-    CellAdecAttr attr;
+    CellAdecAttr attr{};
     rc = cellAdecQueryAttr(&type, &attr);
     printf("[hello-ppu-adec] cellAdecQueryAttr(LPCM) = %08x, mem=%u\n",
            (unsigned)rc, attr.workMemSize);
@@ -62,7 +62,7 @@ int main(void)
     cb.callbackFunc = adec_cb_msg;
     cb.callbackArg  = NULL;
 
-    CellAdecHandle handle;
+    CellAdecHandle handle{};
     rc = cellAdecOpen(&type, &res, &cb, &handle);
     printf("[hello-ppu-adec] cellAdecOpen = %08x, handle=%08x\n",
            (unsigned)rc, handle);
