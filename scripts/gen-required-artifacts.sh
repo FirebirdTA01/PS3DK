@@ -48,13 +48,16 @@ ppu_names="$(
     xargs -0 awk '
         # A comment runs from an unquoted "#" to the end of the line; a ")"
         # inside it must not end the call. A "#" inside double quotes is not
-        # a comment, so scan each line for the first "#" outside quotes.
+        # a comment, so look for the first "#" outside quotes. A quoted
+        # argument can go on in the next line, but not in the next file.
+        FNR == 1 { inq = 0 }
         {
             line = $0
             out = ""
-            inq = 0
             for (i = 1; i <= length(line); i++) {
                 c = substr(line, i, 1)
+                # A backslash takes the next character with it: \" ends nothing.
+                if (c == "\\") { out = out c substr(line, ++i, 1); continue }
                 if (c == "\"") { inq = !inq; out = out c; continue }
                 if (c == "#" && !inq) break
                 out = out c
