@@ -13,6 +13,13 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **`rsx-cg-compiler` marks an output that a shader never writes as unused.**
+  The parameter list of the compiled shader said every `out` parameter was in
+  use. Now a write that can never run, for example in `if (0)`, does not count,
+  as in the established compiler. The shader code itself is unchanged.
+
 ## [v0.40.0] — 2026-12-31
 
 ### Added
