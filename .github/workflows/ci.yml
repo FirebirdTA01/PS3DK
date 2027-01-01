@@ -1742,7 +1742,7 @@ jobs:
         run: python3 tests/regression/cellgcm-transfer-data/judge_control_test.py
 
       # Generated pictures for the checker itself, then every stored
-      # render-checkpoints.txt file: size line present, points in the picture.
+      # file in render-checkpoints/: size line present, points in the picture.
       - name: Test the render-checkpoints checker and its files
         run: |
           python3 tests/regression/check-render-checkpoints-test.py

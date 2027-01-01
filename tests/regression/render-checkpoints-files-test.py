@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Test for the render-checkpoints.txt files under samples/toolchain/.
+"""Test for the files in tests/regression/render-checkpoints/.
 
 Loads parse_checkpoints from check-render-checkpoints.py (importlib, because
-of the hyphens in the name), finds all samples/toolchain/*/render-checkpoints.txt
+of the hyphens in the name), finds all render-checkpoints/<sample>.txt
 and checks for each file: (a) it parses, (b) every point lies inside the
 capture and outside the bars, same rule as in main().  Also checks (c) that
 exactly 11 files were found, and (d) that hello-psgl-rotating-quad is the
-only file that fails to parse, named in KNOWN_WITHOUT_CAPTURE.
+only file that fails to parse, named in KNOWN_WITHOUT_CAPTURE.  (e) Every file
+is named after a sample in samples/toolchain/, and (f) samples/ holds no such
+file: the release package copies that folder as it is.
 """
 
 import glob
@@ -16,8 +18,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKER = os.path.join(HERE, "check-render-checkpoints.py")
-SAMPLES_GLOB = os.path.join(HERE, "..", "..", "samples", "toolchain", "*",
-                            "render-checkpoints.txt")
+FILES_GLOB = os.path.join(HERE, "render-checkpoints", "*.txt")
+SAMPLES = os.path.normpath(os.path.join(HERE, "..", "..", "samples"))
 
 KNOWN_WITHOUT_CAPTURE = {"hello-psgl-rotating-quad"}
 
@@ -42,14 +44,17 @@ def load_parse_checkpoints():
 
 def main():
     parse_checkpoints = load_parse_checkpoints()
-    files = sorted(glob.glob(os.path.normpath(SAMPLES_GLOB)))
+    files = sorted(glob.glob(FILES_GLOB))
 
     check("count", len(files) == 11,
           "expected 11 files, found %d: %s" % (len(files), files))
 
     parse_failures = set()
     for path in files:
-        name = os.path.basename(os.path.dirname(path))
+        name = os.path.splitext(os.path.basename(path))[0]
+        check("%s:sample" % name,
+              os.path.isfile(os.path.join(SAMPLES, "toolchain", name, "CMakeLists.txt")),
+              "no sample of this name in samples/toolchain")
         try:
             W, H, cbx, cby, frame, points = parse_checkpoints(path)
         except ValueError:
@@ -67,6 +72,10 @@ def main():
     check("parse-failures", parse_failures == KNOWN_WITHOUT_CAPTURE,
           "expected only %s to fail, got %s"
           % (KNOWN_WITHOUT_CAPTURE, parse_failures))
+
+    shipped = [os.path.join(d, f) for d, _, names in os.walk(SAMPLES)
+               for f in names if "checkpoints" in f]
+    check("not-in-samples", not shipped, "would ship with the SDK: %s" % shipped)
 
     print("%d checks, %d failed" % (CHECKS, len(FAILURES)))
     sys.exit(1 if FAILURES else 0)
