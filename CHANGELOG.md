@@ -13,6 +13,15 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **Ten samples no longer hide errors.** Nine samples went on after a system module
+  failed to load; they now name the module and stop. `hello-ppu-adec`, `-celp8enc`,
+  `-celpenc` and `-pngenc` say "all tests passed" only when every call succeeded.
+  `hello-ppu-atrac3multi` and `-atrac3plus` get no sound data on purpose and now
+  check for the error codes a PS3 returns for that. `hello-event-port-spu` calls
+  0x8001000a by its right name, EBUSY.
+
 ## [v0.40.0] — 2026-12-31
 
 ### Added
