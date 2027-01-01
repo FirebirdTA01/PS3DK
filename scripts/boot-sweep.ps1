@@ -52,7 +52,7 @@ foreach ($name in $targets) {
 
     $tty = @(Get-Content "$sdir\TTY.log" -EA SilentlyContinue)
     # Wide, not a curated list: the severity marker plus the usual suspects.
-    $pat = 'Fatal|Access violation|frozen|Dead FIFO|recover_fifo|runtime_error|ENOSYS'
+    $pat = '\bFatal\b|Access violation|frozen|Dead FIFO|recover_fifo|runtime_error|ENOSYS'
     $hits = @(Select-String -Path "$sdir\RPCS3.log" -Pattern $pat -EA SilentlyContinue)
     $fatal = @($hits | Where-Object { $_.Line -notmatch 'Show fatal error hints' })
     $first = if ($fatal.Count) { ($fatal[0].Line -replace ',',';').Trim() } else { "" }
