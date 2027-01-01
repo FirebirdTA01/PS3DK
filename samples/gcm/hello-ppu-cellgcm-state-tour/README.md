@@ -1,9 +1,9 @@
 # cellGcm state tour
 
-A self-checking tour over the native cellGcm state calls. 23 groups draw into one
-64x64 offscreen surface and read the pixels back on the PPU. Each of the 31
-checks prints one `PASS` or `FAIL` line, and the program returns 0 only when all
-of them pass.
+A self-checking tour over the native cellGcm state calls. Its 23 groups run 31
+checks. The drawing tests use a 64x64 offscreen surface and read the pixels back
+on the PPU. Each check prints one `PASS` or `FAIL` line, and the program returns
+0 only when all of them pass.
 
 ## Running it in RPCS3
 
