@@ -2,6 +2,7 @@ void RSX_FUNC(ResetCommandBuffer)(gcmContextData *context)
 {
 	u32 offset = 0x1000;			// init state offset;
 #ifdef PS3TC_PROF_AUTO
+	/* Return the report ring tail to the FIFO before checking room for the jump. */
 	ps3dk_prof__auto_context_reset(context);
 #endif
 	RSX_CONTEXT_CURRENT_BEGIN(1);

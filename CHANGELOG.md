@@ -13,6 +13,14 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **RSX command buffers handle a missing or unsuccessful refill callback.**
+  A full buffer could stop the program, write past the end or leave it
+  waiting forever. Checked commands now skip a packet that does not fit.
+  If the reference packet cannot be written, `rsxFinish` returns without
+  waiting and the GPU may still be busy.
+
 ## [v0.40.0] — 2026-12-31
 
 ### Added
