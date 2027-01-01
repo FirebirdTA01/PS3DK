@@ -14,8 +14,9 @@
 
 #define ptr2ea(x) ((u64)((uintptr_t)(x)))
 
-// 16-byte aligned, cache-line safe. The SPU writes its output here via DMA.
-static volatile u32 spu_done __attribute__((aligned(128))) = 0;
+// The SPU writes 16 bytes here with one DMA, so the object is 16 bytes long;
+// element 0 is the flag.
+static volatile u32 spu_done[4] __attribute__((aligned(128)));
 
 int main(int argc, char **argv)
 {
@@ -46,7 +47,7 @@ int main(int argc, char **argv)
         .option = SPU_THREAD_ATTR_NONE,
     };
     sysSpuThreadArgument arg = {
-        .arg0 = ptr2ea(&spu_done),
+        .arg0 = ptr2ea(spu_done),
         .arg1 = 0,
         .arg2 = 0,
         .arg3 = 0,
@@ -58,12 +59,12 @@ int main(int argc, char **argv)
 
     // Busy-wait on the SPU-flagged completion word. Real code would use the
     // event queue — this is the minimum viable check.
-    while (spu_done == 0) { /* spin */ }
+    while (spu_done[0] == 0) { /* spin */ }
 
     sysSpuThreadGroupJoin(group_id, &cause, &status);
     sysSpuImageClose(&image);
 
     printf("hello-spu: spu finished; cause=%u status=%u done=%u\n",
-           cause, status, spu_done);
+           cause, status, spu_done[0]);
     return 0;
 }
