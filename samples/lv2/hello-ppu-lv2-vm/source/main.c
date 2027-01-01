@@ -1,7 +1,7 @@
 /*
  * hello-ppu-lv2-vm - on-demand memory: LV2 virtual memory and the mmapper.
  *
- * Part 1 (sys_vm_*): reserve 32 MB of address space backed by 1 MB of
+ * Part 1 (sys_vm_*): reserve 32 MB of address space backed by 2 MB of
  * physical memory and write a pattern over 4 MB of it; the kernel pages
  * between them on demand.  Then read the pattern back, query page state
  * and statistics, and unmap.
@@ -42,19 +42,19 @@ static void part_vm(void)
 	sys_addr_t base = 0;
 	int rc;
 
-	printf("part 1: sys_vm_* - 32 MB of address space over 1 MB of memory\n");
-	rc = sys_memory_container_create(&cid, 1 * MB);
-	check(rc == 0, "sys_memory_container_create(1 MB)", (unsigned)rc);
+	printf("part 1: sys_vm_* - 32 MB of address space over 2 MB of memory\n");
+	rc = sys_memory_container_create(&cid, 2 * MB);
+	check(rc == 0, "sys_memory_container_create(2 MB)", (unsigned)rc);
 
-	rc = sys_vm_memory_map(32 * MB, 1 * MB, cid, SYS_MEMORY_PAGE_SIZE_64K,
+	rc = sys_vm_memory_map(32 * MB, 2 * MB, cid, SYS_MEMORY_PAGE_SIZE_64K,
 	                       SYS_VM_POLICY_AUTO_RECOMMENDED, &base);
-	check(rc == 0 && base != 0, "sys_vm_memory_map(32 MB virtual, 1 MB physical)", base);
+	check(rc == 0 && base != 0, "sys_vm_memory_map(32 MB virtual, 2 MB physical)", base);
 	if (rc != 0) {
 		sys_memory_container_destroy(cid);
 		return;
 	}
 
-	/* 4 MB of writes through 1 MB of physical memory. */
+	/* 4 MB of writes through 2 MB of physical memory. */
 	volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)base;
 	const uint32_t words = 4 * MB / 4;
 	for (uint32_t i = 0; i < words; i += 1024)
@@ -62,7 +62,7 @@ static void part_vm(void)
 	uint32_t bad = 0;
 	for (uint32_t i = 0; i < words; i += 1024)
 		bad += p[i] != pattern(i);
-	check(bad == 0, "4 MB pattern reads back through 1 MB of physical memory", bad);
+	check(bad == 0, "4 MB pattern reads back through 2 MB of physical memory", bad);
 
 	uint64_t state = 0;
 	rc = sys_vm_touch(base, 64 * 1024);
@@ -71,6 +71,8 @@ static void part_vm(void)
 	check(rc == 0 && state == SYS_VM_STATE_ON_MEMORY,
 	      "sys_vm_test: a touched page is on memory", state);
 
+	/* A PS3 refuses the lock (0x8001000a) when the area has only 1 MB of
+	   physical memory. */
 	rc = sys_vm_lock(base, 64 * 1024);
 	check(rc == 0, "sys_vm_lock", (unsigned)rc);
 	rc = sys_vm_unlock(base, 64 * 1024);
@@ -80,7 +82,7 @@ static void part_vm(void)
 
 	sys_vm_statistics_t st;
 	rc = sys_vm_get_statistics(base, &st);
-	check(rc == 0 && st.pmem_total == 1 * MB, "sys_vm_get_statistics: 1 MB of physical memory",
+	check(rc == 0 && st.pmem_total == 2 * MB, "sys_vm_get_statistics: 2 MB of physical memory",
 	      st.pmem_total);
 	printf("  stats: ppu faults %llu, page in %llu, page out %llu, pmem used %u\n",
 	       (unsigned long long)st.page_fault_ppu, (unsigned long long)st.page_in,
