@@ -9,6 +9,8 @@ SYS_PROCESS_PARAM(1001, 0x10000);
 /* Raw LV2 invalid-argument result; not the host/newlib errno value. */
 #define LV2_INVALID_ARGUMENT ((int)0x80010002u)
 #define LV2_NO_SUCH_CONTAINER ((int)0x80010005u)
+#define LV2_NO_SUCH_OBJECT ((int)0x80010005u)
+#define LV2_BUSY ((int)0x8001000au)
 
 static int failures;
 
@@ -18,6 +20,21 @@ static int expect(const char *name, int rc, int wanted)
            (unsigned)rc, (unsigned)wanted, rc == wanted ? "" : " FAIL");
     if (rc != wanted) ++failures;
     return rc == wanted;
+}
+
+static int expect_ps3(const char *name, int rc, int ps3, int rpcs3)
+{
+    printf("  %s -> 0x%08x", name, (unsigned)rc);
+    if (rc == ps3) {
+        puts(" (PS3)");
+    } else if (rc == rpcs3) {
+        puts(" (RPCS3)");
+    } else {
+        printf(" FAIL (PS3 gives 0x%08x, RPCS3 0x%08x)\n",
+               (unsigned)ps3, (unsigned)rpcs3);
+        ++failures;
+    }
+    return rc == ps3 || rc == rpcs3;
 }
 
 int main(void)
@@ -62,14 +79,20 @@ int main(void)
                    CELL_OK);
         }
     }
-    expect("sys_mmapper_free_address(0)", sys_mmapper_free_address(0), LV2_INVALID_ARGUMENT);
     sys_addr_t map_addr = 0;
-    expect("sys_mmapper_search_and_map(key=0)",
-           sys_mmapper_search_and_map(0, 0, 0, &map_addr), LV2_INVALID_ARGUMENT);
-    expect("sys_mmapper_change_address_access_right",
-           sys_mmapper_change_address_access_right(0, 0), CELL_OK);
-    expect("sys_mmapper_enable_page_fault_notification",
-           sys_mmapper_enable_page_fault_notification(0, 0), LV2_INVALID_ARGUMENT);
+    /* These four calls are invalid on purpose; a PS3 and RPCS3 refuse them
+       with different codes. */
+    expect_ps3("sys_mmapper_free_address(0)", sys_mmapper_free_address(0),
+               LV2_BUSY, LV2_INVALID_ARGUMENT);
+    expect_ps3("sys_mmapper_search_and_map(key=0)",
+               sys_mmapper_search_and_map(0, 0, 0, &map_addr),
+               LV2_NO_SUCH_OBJECT, LV2_INVALID_ARGUMENT);
+    expect_ps3("sys_mmapper_change_address_access_right",
+               sys_mmapper_change_address_access_right(0, 0),
+               LV2_INVALID_ARGUMENT, CELL_OK);
+    expect_ps3("sys_mmapper_enable_page_fault_notification",
+               sys_mmapper_enable_page_fault_notification(0, 0),
+               LV2_NO_SUCH_OBJECT, LV2_INVALID_ARGUMENT);
     printf("result: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
 }

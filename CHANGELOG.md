@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **Two LV2 memory samples expect what a PS3 answers, not only what RPCS3 answers.**
+  In `hello-ppu-lv2-mmapper`, four invalid calls accept the PS3 code or the RPCS3
+  code and print which one came back. `hello-ppu-lv2-vm` uses a 2 MB memory
+  container: with 1 MB a PS3 refuses `sys_vm_lock` with 0x8001000a.
+- **`hello-spu` and `hello-spurs-getters` no longer write past their result.**
+  The SPU wrote 16 bytes into a 4-byte variable and 64 bytes into a 56-byte one.
+  Both now have the size of the transfer.
+
 ## [v0.40.0] — 2026-12-31
 
 ### Added
