@@ -6,6 +6,7 @@
  *
  * The source is included, so that the test can set the state of the connection. */
 #include "ps3dk_run_appfs.c"
+#include <assert.h>
 
 static int link_rc, host_up, staged_dir;          /* what the fakes answer */
 static int real_calls, connects;
@@ -98,8 +99,19 @@ static void begin(int link, int dir)
     link_rc = link; staged_dir = dir; host_up = 0; connects = 0;
 }
 
+static pthread_barrier_t gate;
+static void *first_call(void *out)
+{
+    pthread_barrier_wait(&gate);
+    *(int *)out = call(6, "/app_home/../x");      /* staged: no real call, so the fakes are not shared */
+    return NULL;
+}
+
 int main(void)
 {
+    static char too_long[1250];
+    memset(too_long, 'a', sizeof too_long - 1);
+    memcpy(too_long, "/app_home/", 10);
     const char *const p = "/app_home/data/../tune.vag";
     for (int n = 0; n < 7; n++) {
         begin(-1, 0); real_calls = 0;
@@ -121,6 +133,17 @@ int main(void)
         got = call(n, p);
         check(got == 0 && real_calls == 0 && !connects, "after the break, not found", name[n]);
 
+        /* Names that no app home can hold: one climbs out of it, one is too long. */
+        for (int k = 0; k < 2; k++) {
+            const char *bad = k ? too_long : "/app_home/../x";
+            begin(0, 1); real_calls = 0;
+            got = call(n, bad);
+            check(got == 0 && real_calls == 0, k ? "staged, a name too long" : "staged, a climbing path", name[n]);
+            begin(-1, 0); real_calls = 0;
+            got = call(n, bad);
+            check(got == 1 && real_calls == 1 && !strcmp(real_path, bad), k ? "no loader, a long name" : "no loader, a climbing path", name[n]);
+        }
+
         begin(-1, 0); real_calls = 0;
         got = call(n, "/app_homes/x");
         check(got == 1 && real_calls == 1 && !strcmp(real_path, "/app_homes/x"), "another path, the real call", name[n]);
@@ -134,6 +157,14 @@ int main(void)
     begin(-1, 0); real_calls = 0;
     check(__wrap_cellFsOpen(p, CELL_FS_O_WRONLY, &fd, NULL, 0) == 0 && real_calls == 1, "no loader, writing", "cellFsOpen");
     check(__wrap___librt_open_r(&r, p, O_WRONLY, 0) == 5 && real_calls == 2, "no loader, writing", "open");
+    /* Eight threads make the first call of the run together. */
+    pthread_t t[8];
+    int out[8], good = 0;
+    begin(0, 1); real_calls = 0;
+    pthread_barrier_init(&gate, NULL, 8);
+    for (int i = 0; i < 8; i++) assert(pthread_create(&t[i], NULL, first_call, &out[i]) == 0);
+    for (int i = 0; i < 8; i++) { pthread_join(t[i], NULL); good += out[i] == 0; }
+    check(good == 8 && !real_calls && !connects && staged_state == 1, "eight first calls together", "opendir");
     printf("ps3dk-run-appfs: %d failed\n", fails);
     return fails != 0;
 }

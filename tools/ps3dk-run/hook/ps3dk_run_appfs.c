@@ -413,11 +413,12 @@ static const char *staged_path(const char *path)
 /* The path for the host when this /app_home path is the host's, or NULL: then the real call gets the path as it
  * is.  Without the loader, or with one whose host serves no app home, /app_home is the system's (RPCS3 and other
  * loaders provide it).  After a broken connection it stays the host's and its files are missing, so that one run
- * never mixes two sources. */
+ * never mixes two sources.  In a staged run staged_path has taken every valid path; one that climbs out of
+ * /app_home or is too long is missing. */
 static const char *host_rel(const char *path)
 {
     const char *rel = app_rel(path);
-    return rel && LOCKED(serving() || A.lost) ? rel : NULL;
+    return rel && LOCKED(staged() || serving() || A.lost) ? rel : NULL;
 }
 
 /* ---- cellGame: the content and USRDIR paths ---- */
