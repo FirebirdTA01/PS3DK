@@ -8,7 +8,7 @@
 #include "cube-types.h"
 typedef struct {
     void *gcm, *bound_vertex_program, *bound_fragment_program;
-    unsigned dirty, ffp_installed_mask, gl_sampler_mask, gl_sampler_cube_mask;
+    unsigned raw_programs, dirty, ffp_installed_mask, gl_sampler_mask, gl_sampler_cube_mask;
     GLboolean gl_sampler_routing;
     uint8_t gl_sampler_units[8];
 } PSGLcontext;
@@ -50,7 +50,8 @@ static int psgl_context_wait_idle_bounded(void *context,const char *what)
 #undef calloc
 /* State emitters are the command boundary. The production validator must
    reject mixed units before calling any of them, even with dirty==0. */
-typedef void PSGLcgProgram;
+typedef struct { unsigned loaded; } PSGLcgProgram;
+static struct { unsigned raw_installed; } g_psgl;
 typedef void PSGLffpTexProgram;
 static unsigned commands, attributes, g_psgl_ffp_tex_refusal_reported, psgl_ffp_program_installs;
 static PSGLtextureObject *draw_texture;

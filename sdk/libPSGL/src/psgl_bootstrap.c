@@ -272,6 +272,7 @@ PSGL_EXPORT void psglSetVertexProgramConfiguration(
     *w++ = conf->attributeInputMask;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TRANSFORM_TIMEOUT, 1);
     *w++ = (conf->registerCount <= 32u) ? 0x0020ffffu : 0x0030ffffu;
+    psgl_context_select_raw_program(context, PSGL_VALIDATE_VERTEX_PROGRAM);
 }
 
 PSGL_EXPORT void psglSetFragmentProgramEmbeddedConstant(
@@ -321,13 +322,15 @@ PSGL_EXPORT void psglSetFragmentProgramConfigurationMemoryLocation(
     if (!context || !context->gcm || !conf) return;
     location = inLocalMemory ? GCM_LOCATION_RSX : GCM_LOCATION_CELL;
 
-    w = ps3tc_gcm_reserve(context->gcm, 2u);
+    /* Reserve the whole upload before changing the active FP address. */
+    uint32_t words = 6u;
+    for (uint32_t bits = conf->texCoordsInputMask; bits; bits &= bits - 1u)
+        words += 2u;
+    w = ps3tc_gcm_reserve(context->gcm, words);
     if (!w) return;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_ADDRESS, 1);
     *w++ = (location + 1u) | (conf->offset & 0x1fffffffu);
 
-    w = ps3tc_gcm_reserve(context->gcm, 2u);
-    if (!w) return;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_RESULT_EN, 1);
     *w++ = conf->attributeInputMask;
 
@@ -335,8 +338,6 @@ PSGL_EXPORT void psglSetFragmentProgramConfigurationMemoryLocation(
     texcoords_2d = conf->texCoords2D;
     for (uint32_t i = 0u; texcoords; i++) {
         if (texcoords & 1u) {
-            w = ps3tc_gcm_reserve(context->gcm, 2u);
-            if (!w) return;
             *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_COORD_CONTROL(i), 1);
             *w++ = texcoords_2d & 1u;
         }
@@ -345,10 +346,9 @@ PSGL_EXPORT void psglSetFragmentProgramConfigurationMemoryLocation(
     }
 
     fp_control = psgl_bootstrap_fp_control(conf);
-    w = ps3tc_gcm_reserve(context->gcm, 2u);
-    if (!w) return;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_CONTROL, 1);
     *w++ = fp_control;
+    psgl_context_select_raw_program(context, PSGL_VALIDATE_FRAGMENT_PROGRAM);
 }
 
 /* user clip planes */
@@ -382,7 +382,14 @@ PSGL_EXPORT GLuint psglValidateStates(GLuint mask)
 
 PSGL_EXPORT void psglInvalidateStates(GLuint mask)
 {
-    (void)mask;
+    PSGLcontext *context = psgl_context_current();
+    if (!context) return;
+    if (mask & PSGL_VALIDATE_FFX_VERTEX_PROGRAM) mask |= PSGL_VALIDATE_VERTEX_PROGRAM;
+    if (mask & PSGL_VALIDATE_FFX_FRAGMENT_PROGRAM) mask |= PSGL_VALIDATE_FRAGMENT_PROGRAM;
+    if (mask & (PSGL_VALIDATE_VERTEX_PROGRAM | PSGL_VALIDATE_FRAGMENT_PROGRAM)) {
+        context->raw_programs &= ~mask;
+        context->dirty |= PSGL_DIRTY_CG;
+    }
 }
 
 PSGL_EXPORT GLuint psglValidateAttributes(const GLvoid *indices,
