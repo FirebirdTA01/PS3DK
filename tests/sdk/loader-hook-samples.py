@@ -77,7 +77,10 @@ def build(src, out, tools, mode, options, expected, both):
     images = {p.name[:-5] for p in out.glob("*.self") if not p.name.endswith(".fake.self")}
     if sorted(images) != sorted(targets):
         raise RuntimeError(f"{src}: declared {targets}, built {sorted(images)}")
-    for name in modules + (targets if mode == "OFF" else []):
+    # A hooked PRX can discard the watchdog strings. Keep the raw linked
+    # module for an exact comparison before signing or renaming the PRX.
+    linked_modules = {name: (out / name).read_bytes() for name in modules}
+    for name in targets if mode == "OFF" else []:
         image = (out / name).read_bytes()
         if b"ps3dk-run-watchdog" in image or b"ps3dk-run=" in image:
             raise RuntimeError(f"unexpected hook in {name}")
@@ -95,7 +98,7 @@ def build(src, out, tools, mode, options, expected, both):
                      out, name, main.relative_to(objdir)])
             print(f"{name}: HOOK PRESENT", flush=True)
             checked.append(name)
-    return checked
+    return checked, linked_modules
 
 
 def main():
@@ -134,9 +137,17 @@ def main():
     for i, (folder, options) in enumerate(selected):
         expected = [name for name in groups[folder, options] if name != "-"]
         print(folder, options, expected, flush=True)
+        off_modules = {}
         for mode in ("OFF", "ON"):
-            names = build(samples / folder, args.out.resolve() / str(i), tools, mode, options, expected,
-                          args.suite == "smoke" and folder == BOTH)
+            names, modules = build(samples / folder, args.out.resolve() / str(i), tools, mode,
+                                   options, expected, args.suite == "smoke" and folder == BOTH)
+            if mode == "OFF":
+                off_modules = modules
+            else:
+                for name in sorted(off_modules.keys() | modules.keys()):
+                    if off_modules.get(name) != modules.get(name):
+                        raise RuntimeError(f"{folder}: PRX {name} differs between OFF and ON")
+                    print(f"{name}: PRX identical with hook OFF and ON", flush=True)
             if mode == "ON" and sorted(names) != sorted(expected):
                 raise RuntimeError(f"{folder}: expected {expected}, checked {names}")
             count += len(names)
