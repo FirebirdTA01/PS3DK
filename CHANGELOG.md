@@ -15,6 +15,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **A helper function in a shader no longer overwrites a shader output.** When a
+  helper had an `out` or `inout` parameter with a semantic, for example
+  `out float a : DEPTH`, `rsx-cg-compiler` wrote that output for real. The
+  semantic of a helper parameter now has no effect. Shaders with such a helper
+  must be compiled again.
 - **Two LV2 memory samples expect what a PS3 answers, not only what RPCS3 answers.**
   In `hello-ppu-lv2-mmapper`, four invalid calls accept the PS3 code or the RPCS3
   code and print which one came back. `hello-ppu-lv2-vm` uses a 2 MB memory

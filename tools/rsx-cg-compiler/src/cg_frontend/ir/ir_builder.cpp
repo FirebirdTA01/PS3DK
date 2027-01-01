@@ -1842,9 +1842,15 @@ bool IRBuilder::isDefaultedFragmentOutput(const ParamDecl* param) const
     if (!module_ || module_->shaderStage != ShaderStage::Fragment) return false;
     if (!currentFunctionDecl_ ||
         currentFunctionDecl_->name != module_->entryPointName) return false;
-    // Only the ENTRY's own parameter: while a helper is inlined the current
-    // function is still the entry, and a helper's `out float4 o` assigned in
-    // its body was taken for the entry's default COLOR and stored there.
+    return isCurrentFunctionParameter(param);
+}
+
+// While a helper is inlined the current function is still the entry.  The
+// semantic of the helper's own `out` or `inout` parameter means nothing
+// (measured): its value goes to the caller's argument, not to an output.
+bool IRBuilder::isCurrentFunctionParameter(const ParamDecl* param) const
+{
+    if (!param || !currentFunctionDecl_) return false;
     for (const auto& own : currentFunctionDecl_->parameters)
         if (own.get() == param) return true;
     return false;
@@ -15757,7 +15763,8 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
         {
             auto* param = static_cast<ParamDecl*>(ident->resolvedDecl);
             const bool defaultedOut = isDefaultedFragmentOutput(param);
-            if ((param->storage == StorageQualifier::Out ||
+            if (isCurrentFunctionParameter(param) &&
+                (param->storage == StorageQualifier::Out ||
                  param->storage == StorageQualifier::InOut) &&
                 (!param->semantic.isEmpty() || defaultedOut))
             {
@@ -16015,7 +16022,8 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
                         defaultedOut ? std::string() : param->semantic.bracket;
                     const int outSemIndex =
                         defaultedOut ? 0 : param->semantic.index;
-                    if ((param->storage == StorageQualifier::Out ||
+                    if (isCurrentFunctionParameter(param) &&
+                        (param->storage == StorageQualifier::Out ||
                          param->storage == StorageQualifier::InOut) &&
                         (!param->semantic.isEmpty() || defaultedOut))
                     {

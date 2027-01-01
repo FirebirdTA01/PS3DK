@@ -20,9 +20,7 @@
  *       POSITION  / HPOS      → CG_HPOS    = 0x8c3
  *       COLOR     / COL0      → CG_COL0    = 0x8c5
  *       COLOR1    / COL1      → CG_COL1    = 0x8c6
- *       TEXCOORDn / TEXn      → CG_TEX0+n  = 0x883+n  (note: VP's
- *                                                       TEX0 vs FP's
- *                                                       TEXCOORD0)
+ *       TEXCOORDn / TEXn      → CG_TEXCOORD0+n = 0xc94+n
  *       CLP0                 → CG_CLP0    = 0x906
  *
  *     Uniforms land in the const bank (C[0..511]):
