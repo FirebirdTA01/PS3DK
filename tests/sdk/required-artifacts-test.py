@@ -120,6 +120,20 @@ def run(bash, work):
          manifest=ROWS + 'optional spu/lib/libspurs_job.a shipped-for-user-code\n',
          archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a',
                    'spu/lib/libspurs_job.a'])
+    # A ")" inside a CMake comment must not end the PPU target_link_libraries
+    # call: the library after the comment is still a required link.
+    case('comment-before-ppu-libs', {'one': LINKS +
+         'target_link_libraries(probe PRIVATE\n'
+         '    # uses the ( maths ) library\n'
+         '    extra)\n'},
+         1, 'ppu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    # A "#" inside a double-quoted argument is not a comment: the library
+    # after it on the same line is still found.
+    case('hash-inside-quotes-ppu-libs', {'one': LINKS +
+         'target_link_libraries(probe PRIVATE "#not-a-comment" quoted)\n'},
+         1, 'ppu/lib/libquoted.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
     case('ppu-portlib-cannot-supply-spu', {'one': LINKS.replace('LIBS baz', 'LIBS baz extra')},
          1, 'spu/lib/libextra.a', archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a',
                                            'spu/lib/libbaz.a', 'portlibs/ppu/lib/libextra.a'])

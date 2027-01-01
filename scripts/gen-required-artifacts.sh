@@ -46,6 +46,21 @@ MANIFEST="$ROOT/cmake/ps3-required-artifacts.txt"
 ppu_names="$(
     find "$ROOT/samples" -name CMakeLists.txt -not -path '*/host-tests/*' -print0 |
     xargs -0 awk '
+        # A comment runs from an unquoted "#" to the end of the line; a ")"
+        # inside it must not end the call. A "#" inside double quotes is not
+        # a comment, so scan each line for the first "#" outside quotes.
+        {
+            line = $0
+            out = ""
+            inq = 0
+            for (i = 1; i <= length(line); i++) {
+                c = substr(line, i, 1)
+                if (c == "\"") { inq = !inq; out = out c; continue }
+                if (c == "#" && !inq) break
+                out = out c
+            }
+            $0 = out
+        }
         # The FIRST token after the paren is the TARGET, not a library --
         # dropping it is what keeps sample names (libhttptest.a, libsputest.a)
         # out of the missing-library report.
