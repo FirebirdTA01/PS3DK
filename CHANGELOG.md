@@ -25,6 +25,12 @@ The version stamped into builds is generated from the most recent
 - **`hello-spu` and `hello-spurs-getters` no longer write past their result.**
   The SPU wrote 16 bytes into a 4-byte variable and 64 bytes into a 56-byte one.
   Both now have the size of the transfer.
+- **Debug text no longer mixes frames on the default command buffer.**
+  Each draw carries its own vertices, and larger text buffers can hold more
+  characters. A custom or recorded buffer with too little room for immediate
+  text still needs a finish before the next text draw. Drawing text into a
+  full buffer without a callback returns an error instead of stopping the
+  program.
 - **`rsx-cg-compiler` marks an output that a shader never writes as unused.**
   The parameter list of the compiled shader said every `out` parameter was in
   use. Now a write that can never run, for example in `if (0)`, does not count,

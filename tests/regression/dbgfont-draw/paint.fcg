@@ -1,0 +1,4 @@
+void main(float4 c : COLOR0, out float4 color : COLOR)
+{
+    color = c;
+}

@@ -10,6 +10,10 @@ heap-small-blocks-lp64,tests/regression/heap-small-blocks/heap-small-blocks-lp64
 malloc-stats-ilp32,tests/regression/malloc-stats/malloc-stats-ilp32.fake.self,45,RAN-CLEAN,malloc-stats: PASS,malloc-stats: FAIL
 malloc-stats-lp64,tests/regression/malloc-stats/malloc-stats-lp64.fake.self,45,RAN-CLEAN,malloc-stats: PASS,malloc-stats: FAIL
 mspace-model,tests/regression/malloc-stats/mspace-model.fake.self,90,RAN-CLEAN,mspace-test: PASS,mspace-test: FAIL
+dbgfont-draw-ilp32,tests/regression/dbgfont-draw/dbgfont-draw.fake.self,60,RAN-CLEAN,(?m)^DBGFONT_DRAW tests=41 pass=41 fail=0\r?$,^FAIL\b|DBGFONT_DRAW .* fail=[1-9]
+dbgfont-draw-lp64,tests/regression/dbgfont-draw/dbgfont-draw-lp64.fake.self,60,RAN-CLEAN,(?m)^DBGFONT_DRAW tests=41 pass=41 fail=0\r?$,^FAIL\b|DBGFONT_DRAW .* fail=[1-9]
+dbgfont-scene-ilp32,tests/regression/dbgfont-draw/dbgfont-scene.fake.self,60,RAN-CLEAN,ATTR_SCENE PASS,ATTR_SCENE FAIL,Video.Write Color Buffers=true;Video.Shader Mode=Legacy Recompiler (single-threaded)
+dbgfont-scene-lp64,tests/regression/dbgfont-draw/dbgfont-scene-lp64.fake.self,60,RAN-CLEAN,ATTR_SCENE PASS,ATTR_SCENE FAIL,Video.Write Color Buffers=true;Video.Shader Mode=Legacy Recompiler (single-threaded)
 psgl-buffer-churn-ilp32,tests/regression/psgl-buffer-churn/psgl-buffer-churn-ilp32.fake.self,60,RAN-CLEAN,(?m)^CHURN_OK\r?$,HEAP_SMALL_FAIL
 psgl-buffer-churn-lp64,tests/regression/psgl-buffer-churn/psgl-buffer-churn-lp64.fake.self,60,RAN-CLEAN,(?m)^CHURN_OK\r?$,HEAP_SMALL_FAIL
 sprx-load,tests/regression/sprx-load/sprx-load.fake.self,30,RAN-CLEAN,PRX_IMPORT_OK,PRX_FAIL
