@@ -80,8 +80,8 @@ int main(void)
         }
     }
     sys_addr_t map_addr = 0;
-    /* These four calls are invalid on purpose; a PS3 and RPCS3 refuse them
-       with different codes. */
+    /* These four calls are invalid on purpose.  A PS3 refuses all of them;
+       RPCS3 answers with other codes and accepts the third one. */
     expect_ps3("sys_mmapper_free_address(0)", sys_mmapper_free_address(0),
                LV2_BUSY, LV2_INVALID_ARGUMENT);
     expect_ps3("sys_mmapper_search_and_map(key=0)",

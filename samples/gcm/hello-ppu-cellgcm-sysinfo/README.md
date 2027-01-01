@@ -3,7 +3,7 @@
 Calls every `gcm*` / `cellGcm*` system-query function that had no definition
 in the SDK and judges the ones whose result can be predicted: allocation and
 report queries, tile and ZCULL bind/read-back, address translation, flip
-state.  Ten gated checks; the screen is GREEN when all of them pass and RED
+state.  Twelve gated checks; the screen is GREEN when all of them pass and RED
 otherwise, and the failing check indices are printed and drawn so a headless
 capture still names them.  A short draw loop at 60 Hz supplies real flips for
 the flip-time check.
