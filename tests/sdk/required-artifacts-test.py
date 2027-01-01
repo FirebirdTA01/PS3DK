@@ -144,6 +144,11 @@ def run(bash, work):
          'target_link_libraries(probe PRIVATE "${LIB}\n#a" extra)\n'},
          1, 'ppu/lib/libextra.a',
          archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    # The SPU scan follows the same rules for quotes and comments.
+    case('hash-inside-quotes-spu-source', {'one': LINKS +
+         'ps3_add_spu_image(two NAME two SOURCES "file#part.c" LIBS extra)\n'},
+         1, 'spu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
     # An open quote in one file must not reach into the next one.
     case('open-quote-stays-in-its-file', {'a': 'message("open\n', 'b': LINKS +
          'target_link_libraries(probe PRIVATE # a ) here\n    extra)\n'},

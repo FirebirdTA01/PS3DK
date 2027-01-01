@@ -29,6 +29,29 @@ MANIFEST="$ROOT/cmake/ps3-required-artifacts.txt"
     exit 2
 }
 
+# awk rules that remove CMake comments, used by the PPU and the SPU scan.
+# shellcheck disable=SC2016
+strip_comments='
+    # A comment runs from an unquoted "#" to the end of the line; a ")"
+    # inside it must not end the call. A "#" inside double quotes is not
+    # a comment, so look for the first "#" outside quotes. A quoted
+    # argument can go on in the next line, but not in the next file.
+    FNR == 1 { inq = 0 }
+    {
+        line = $0
+        out = ""
+        for (i = 1; i <= length(line); i++) {
+            c = substr(line, i, 1)
+            # A backslash takes the next character with it: \" ends nothing.
+            if (c == "\\") { out = out c substr(line, ++i, 1); continue }
+            if (c == "\"") { inq = !inq; out = out c; continue }
+            if (c == "#" && !inq) break
+            out = out c
+        }
+        $0 = out
+    }
+'
+
 # Every token inside a target_link_libraries(...) call across the bundled
 # samples.  Tokens may be bare (rsx) or literal linker flags (-lspurs appears in
 # samples/PSL1GHT/spu/spurs), so strip a leading -l.  The target name is swept
@@ -45,25 +68,7 @@ MANIFEST="$ROOT/cmake/ps3-required-artifacts.txt"
 # out of the SDK-install scan.
 ppu_names="$(
     find "$ROOT/samples" -name CMakeLists.txt -not -path '*/host-tests/*' -print0 |
-    xargs -0 awk '
-        # A comment runs from an unquoted "#" to the end of the line; a ")"
-        # inside it must not end the call. A "#" inside double quotes is not
-        # a comment, so look for the first "#" outside quotes. A quoted
-        # argument can go on in the next line, but not in the next file.
-        FNR == 1 { inq = 0 }
-        {
-            line = $0
-            out = ""
-            for (i = 1; i <= length(line); i++) {
-                c = substr(line, i, 1)
-                # A backslash takes the next character with it: \" ends nothing.
-                if (c == "\\") { out = out c substr(line, ++i, 1); continue }
-                if (c == "\"") { inq = !inq; out = out c; continue }
-                if (c == "#" && !inq) break
-                out = out c
-            }
-            $0 = out
-        }
+    xargs -0 awk "$strip_comments"'
         # The FIRST token after the paren is the TARGET, not a library --
         # dropping it is what keeps sample names (libhttptest.a, libsputest.a)
         # out of the missing-library report.
@@ -126,9 +131,7 @@ fi
 # library — the manifest had zero SPU coverage for exactly that reason.
 spu_names="$(
     find "$ROOT/samples" -name CMakeLists.txt -not -path '*/host-tests/*' -print0 |
-    xargs -0 awk '
-        # A closing parenthesis in a comment must not end the call.
-        { sub(/#.*/, "") }
+    xargs -0 awk "$strip_comments"'
         /ps3_add_spu_image[[:space:]]*\(/ { inblk = 1; want = 0 }
         inblk {
             line = $0
