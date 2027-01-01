@@ -19,11 +19,11 @@ so this checks the build that produced it instead:
      argv marker prefix "ps3dk-run=";
   4. with --module, that module ELF holds neither string and its link line
      no hook object (a PRX module must not get the hook);
-  5. the build was configured with the injection (CMAKE_PROJECT_INCLUDE names
-     run-hook-inject.cmake) and the SELF is newer than its ELF;
+  5. the cache enables PS3_LOADER_HOOK or names run-hook-inject.cmake,
+     and the SELF is at least as new as the linked ELF;
   6. on PPU, only the exit wrapper branches to the process exit import.
 
-usage: hook-check.py BUILD_DIR TARGET MAIN_OBJ [--module MODULE] [--nm NM] [--self PATH] [--elf PATH]
+usage: hook-check.py BUILD_DIR TARGET [MAIN_OBJ] [--module MODULE] [--nm NM] [--self PATH] [--elf PATH]
   MAIN_OBJ   the target's main object relative to the target's object directory
              (<subdir>/CMakeFiles/<TARGET>.dir, e.g. source/main.c.obj, main.cpp.o)
   --nm       nm to use (default: $PS3DEV/ppu/bin/powerpc64-ps3-elf-nm, else nm)
@@ -168,7 +168,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('build', type=Path)
     ap.add_argument('target')
-    ap.add_argument('main_obj')
+    ap.add_argument('main_obj', nargs='?',
+                    help='main object relative to target directory (default: inspect link inputs)')
     ap.add_argument('--module')
     ap.add_argument('--nm', default=None)
     ap.add_argument('--self', type=Path, default=None)
@@ -203,7 +204,18 @@ def main():
     c1 = 'ps3dk_run_hook.c.' in ll and bool(wrappers) and wrappers[0].name in ll
     hs = syms(nm, hook_obj) if hook_obj else []
     ws = syms(nm, wrappers[0]) if wrappers else []
-    ms = syms(nm, odir / a.main_obj)
+    if a.main_obj:
+        ms = syms(nm, odir / a.main_obj)
+    else:
+        # Sample names and source layouts vary. Only consider objects on this link.
+        mains = []
+        for obj in objs:
+            if obj not in wrappers and obj.suffix in ('.o', '.obj'):
+                symbols = syms(nm, obj)
+                if has(symbols, 'TD', 'main'):
+                    mains.append((obj, symbols))
+        ms = mains[0][1] if len(mains) == 1 else []
+        print('main objects:', [str(obj) for obj, _ in mains])
     c2 = has(hs, 'TD', 'ps3dk_run_hook_start') and (
         (has(ws, 'TD', WRAP_MAIN) and has(ws, 'U', REAL_MAIN) and has(ms, 'TD', 'main'))
         or (has(ws, 'TD', 'main') and has(ws, 'Uw', SAMPLE_MAIN) and has(ms, 'TD', SAMPLE_MAIN)))
@@ -227,7 +239,7 @@ def main():
     cache = (b / 'CMakeCache.txt').read_text(errors='replace') if (b / 'CMakeCache.txt').is_file() else ''
     near = [elf.with_suffix('.self'), elf.with_name(elf.name + '.self')] if elf else []
     self_path = a.self or next((p for p in near + [b / f'{t}.self', b / t] if p.is_file()), None)
-    c5 = bool(re.search(r'(?m)^CMAKE_PROJECT_INCLUDE:[^=]*=.*run-hook-inject\.cmake', cache)) and bool(self_path) \
+    c5 = bool(re.search(r'(?im)^(?:CMAKE_PROJECT_INCLUDE:[^=]*=.*run-hook-inject\.cmake|PS3_LOADER_HOOK:[^=]*=(?:ON|TRUE|YES|1)$)', cache)) and bool(self_path) \
         and bool(elf) and self_path.stat().st_mtime >= elf.stat().st_mtime
     print(f'{t}: link line has the hook object and the injected main: {c1}')
     print(f'objects: ps3dk_run_hook_start defined, wrapper defines __wrap_main and calls __real_main, '
@@ -235,7 +247,7 @@ def main():
     print(f'ELF strings ps3dk-run-watchdog and ps3dk-run=: {c3}')
     if a.module:
         print(f'module {a.module} has no hook: {c4}')
-    print(f'configured with run-hook-inject.cmake, SELF not older than its ELF: {c5}')
+    print(f'configured with PS3_LOADER_HOOK or run-hook-inject.cmake, SELF not older than its ELF: {c5}')
     if self_path:
         print(f'self {self_path.name} sha256 {hashlib.sha256(self_path.read_bytes()).hexdigest()}')
     c6 = exit_wrapped(nm, elf, data)

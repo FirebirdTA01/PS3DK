@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """The injected main hands the sample the arguments the host passed.
 
-tests/hardware/psgl-sample-boot/run-hook-inject.cmake renames a sample's main
-to ps3dk_sample_main and adds hook_main.c, which starts the ps3dk-run hook and
-then calls the sample.  It used to call ps3dk_sample_main() with no arguments,
-so on a console every hooked sample saw argc 0 and no argv: the arguments given
-after "--" to ps3dk-run never arrived.
+The compatibility include selects the same --wrap=main entry as the PPU
+toolchain. It must pass the remaining arguments to the original main.
 
 Builds five host samples through the real injection (C and C++, each with a
 main taking argc/argv and one taking none, plus a C++ main(int, const char *[])) against a stand-in hook that, like
@@ -195,6 +192,19 @@ int main(int argc, char **argv) {
         print(f'{"PASS" if ok else "FAIL"} hook-check ({what}): rc {r.returncode}, want {want_rc}')
         if not ok:
             print(r.stdout + r.stderr)
+        fails += not ok
+    # Hold the hooked binary constant while changing only the cache evidence.
+    cache = build / 'CMakeCache.txt'
+    plain = ''.join(line for line in cache.read_text().splitlines(True)
+                    if not line.startswith('CMAKE_PROJECT_INCLUDE:'))
+    for setting, want in (('ON', 0), ('OFF', 1), (None, 1)):
+        cache.write_text(plain + (f'PS3_LOADER_HOOK:BOOL={setting}\n' if setting else ''))
+        result = subprocess.run([sys.executable, str(hc), str(build), 'c_args', '--nm', 'nm'],
+                                capture_output=True, text=True)
+        ok = result.returncode == want
+        print(f'{"PASS" if ok else "FAIL"} hook-check, cache switch {setting}: rc {result.returncode}, want {want}')
+        if not ok:
+            print(result.stdout + result.stderr)
         fails += not ok
     fails += check_shared_source_filter(root, out, hook)
     fails += check_hook_check_subdirectory(root, out, hook)

@@ -356,23 +356,24 @@ int main(int argc, const char *argv[])
 }
 ```
 
-**Leaving an unmodified project alone.** Inject the hook at configure time:
+**CMake projects.** Use a separate build directory for runs through the loader.
 
 ```bash
-cmake -S app -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=$PS3DK/cmake/ps3-ppu-toolchain.cmake \
-      -DCMAKE_PROJECT_INCLUDE=<repo>/tests/hardware/psgl-sample-boot/run-hook-inject.cmake \
-      [-DPS3DK_RUN_HOOK_DIR=<dir with hook/ and common/>] [-DPS3DK_RUN_HOOK_TARGETS="app"]
+cmake -S app -B build-loader -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PS3DK/cmake/ps3-ppu-toolchain.cmake" -DPS3_LOADER_HOOK=ON
+cmake --build build-loader
+python3 "$PS3DK/tools/ps3dk-run/hook-check.py" build-loader app
 ```
 
-- Every executable target's `main` is kept; the linker wraps it.
-- A generated entry point (`hook_main.c`) defines `__wrap_main`, which starts
-  the hook and then calls the sample's `main` with the marker already removed.
-- The hook objects are compiled without `-finstrument-functions`, so
-  profiler instrumentation never covers the loader's code.
-- `PS3DK_RUN_HOOK_DIR` defaults to this checkout's `tools/ps3dk-run`.
-- Use `PS3DK_RUN_HOOK_TARGETS` when the project also builds PRX modules:
-  `ps3_add_prx` targets are executables to CMake, and a module must not get
-  the hook or a `main`.
+The default is `OFF`. Both PPU toolchains support the switch. Each PPU
+executable gets the hook, including programs in subdirectories. The linker
+wraps `main` and direct process exits. SPU images and `ps3_add_prx` modules
+are excluded. To select a subset, pass `"-DPS3DK_RUN_HOOK_TARGETS=app;demo"`.
+Naming a PRX there is an error.
+
+The old `-DCMAKE_PROJECT_INCLUDE=<repo>/tests/hardware/psgl-sample-boot/run-hook-inject.cmake`
+entry still works and loads the same module. `PS3DK_RUN_HOOK_DIR` overrides
+the directory containing `hook/` and `common/`. It defaults to `tools/ps3dk-run`
+in the SDK or checkout containing the CMake module.
 
 **An unmodified PSL1GHT Makefile project.** Build the hook as a library once,
 then add it at link time from the make command line:

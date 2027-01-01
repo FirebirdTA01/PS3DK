@@ -5,7 +5,7 @@
 # defined, the wrapper defines __wrap_main and calls __real_main, and the target's main object defines main (or older:
 # wrapper defines main and calls ps3dk_sample_main, target defines ps3dk_sample_main); (3) the ELF holds
 # "ps3dk-run-watchdog" and "ps3dk-run="; (4) a named module has neither string and no hook object on its link line;
-# (5) the build was configured with run-hook-inject.cmake and the SELF is not older than its ELF.  The target is found
+# (5) the build was configured with PS3_LOADER_HOOK or run-hook-inject.cmake and the SELF is not older than its ELF.  The target is found
 # by its link edge in build.ninja wherever it is defined (the top project or an add_subdirectory); its objects
 # (<subdir>/CMakeFiles/<target>.dir/...) and its ELF come from that edge.  Prints the SELF sha256; exit 0 only when
 # every check holds.  nm: $env:PS3DEV/ppu/bin/powerpc64-ps3-elf-nm.exe, or $env:PS3DK_NM.
@@ -85,7 +85,7 @@ if ($mod) {
     $ml = if ($medge) { $medge.Line } else { '' }
     $c4 = [bool]$modItem -and -not $m.Contains('ps3dk-run-watchdog') -and -not $m.Contains('ps3dk-run=') -and $ml -and -not $ml.Contains('ps3dk_run_hook')
 }
-$cfg = @(Select-String -Path "$b/CMakeCache.txt" -Pattern '^CMAKE_PROJECT_INCLUDE:[^=]*=.*run-hook-inject\.cmake' | ForEach-Object Line)
+$cfg = @(Select-String -Path "$b/CMakeCache.txt" -Pattern '^(?:CMAKE_PROJECT_INCLUDE:[^=]*=.*run-hook-inject\.cmake|PS3_LOADER_HOOK:[^=]*=(?:ON|TRUE|YES|1)$)' | ForEach-Object Line)
 $selfCands = New-Object System.Collections.Generic.List[string]
 if ($elfItem) { $selfCands.Add([System.IO.Path]::ChangeExtension($elfItem.FullName, '.self')); $selfCands.Add("$($elfItem.FullName).self") }
 $selfCands.Add("$b/$t.self")
@@ -95,7 +95,7 @@ $c5 = $cfg.Count -eq 1 -and [bool]$self -and [bool]$elfItem -and $self.LastWrite
 "objects: ps3dk_run_hook_start defined, wrapper defines __wrap_main and calls __real_main, target defines main (or older form): $c2"
 "ELF strings ps3dk-run-watchdog and ps3dk-run=: $c3"
 if ($mod) { "module $mod has no hook: $c4" }
-"configured with run-hook-inject.cmake, SELF not older than its ELF: $c5"
+"configured with PS3_LOADER_HOOK or run-hook-inject.cmake, SELF not older than its ELF: $c5"
 if ($self) { "self $($self.Name) sha256 $((Get-FileHash -Algorithm SHA256 $self.FullName).Hash.ToLower())" }
 "PPU direct branches to the exit import stay inside the wrapper: $c6"
 if ($c1 -and $c2 -and $c3 -and $c4 -and $c5 -and $c6) { 'HOOK PRESENT' + $(if ($mod) { ' (module: ABSENT)' } else { '' }); exit 0 }

@@ -335,8 +335,14 @@ for launcher in ps3dk-debug-rpcs3.ps1 ps3dk-debug-rpcs3.sh; do
     install -m 0755 "$PS3_TOOLCHAIN_ROOT/scripts/$launcher" "$STAGE_DIR/scripts/$launcher"
 done
 if [[ -d "$PS3_TOOLCHAIN_ROOT/sdk/include" ]]; then
-    cp -a "$PS3_TOOLCHAIN_ROOT/sdk/include" "$STAGE_DIR/sdk/include"
+    mkdir -p "$STAGE_DIR/sdk/include"
+    cp -a "$PS3_TOOLCHAIN_ROOT/sdk/include/." "$STAGE_DIR/sdk/include/"
 fi
+
+# These files come from the SDK install, including the direct exit wrapper.
+for file in cmake/ps3-loader-{hook.cmake,main.c} tools/ps3dk-run/{hook/ps3dk_run_{hook,exit,appfs}.c,common/prn_net.c,hook-check.py}; do
+    [[ -f "$STAGE_DIR/$file" ]] || die "missing loader hook file: $file"
+done
 
 # tools/psgl: samples reference the GLSL translator by a source-tree-relative
 # path (hello-psgl-glsl-object's CMakeLists uses ../../../tools/psgl/), which

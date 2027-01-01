@@ -107,6 +107,10 @@ cmake -S . -B cmake-build -DCMAKE_TOOLCHAIN_FILE=../../../cmake/ps3-ppu-toolchai
 cmake --build cmake-build
 ```
 
+For runs through the PS3DK loader, add `-DPS3_LOADER_HOOK=ON` to the CMake
+configure command. The hook sends output and exit status to the loader.
+Keep the default `OFF` for standalone runs and any program you give to others.
+
 Final artefacts land under the build directory (`cmake-build/` in the example
 above), keeping sample source trees completely clean across different ABIs.
 To restore the legacy layout where outputs land next to `CMakeLists.txt`, set
