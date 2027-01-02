@@ -1,3 +1,11 @@
+ifeq ($(PS3_LOADER_HOOK),ON)
+$(error PS3_LOADER_HOOK needs a PPU program with main and a C runtime. This freestanding payload has neither)
+else ifneq ($(PS3_LOADER_HOOK),)
+ifneq ($(PS3_LOADER_HOOK),OFF)
+$(error PS3_LOADER_HOOK must be ON or OFF)
+endif
+endif
+
 TARGET := powerpc64-ps3-kernel-elf
 
 PS3DEV ?= $(abspath ../../../stage/ps3dev)

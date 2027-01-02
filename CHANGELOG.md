@@ -13,6 +13,21 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- Enable the loader hook for PPU programs with `-DPS3_LOADER_HOOK=ON` in CMake
+  or `make -B PS3_LOADER_HOOK=ON` with PSL1GHT. The default is `OFF`.
+  The SDK includes the hook sources and prebuilt ILP32 and LP64 archives.
+  Tested on a PS3 with the hook: six samples from this SDK, the PSL1GHT port
+  `spudma` and a C program that calls `sys_process_exit(0)` directly all return
+  to the loader.
+
+### Changed
+
+- `hook-check.py` now finds the object that defines `main` on the program's link line.
+- The SDK now includes `.ps3sdk-version` for version checks outside a checkout
+  and `tools/ps3dk-run/` for the loader hook and its checks.
+
 ### Fixed
 
 - **Two LV2 memory samples expect what a PS3 answers, not only what RPCS3 answers.**

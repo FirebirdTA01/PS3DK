@@ -356,46 +356,41 @@ int main(int argc, const char *argv[])
 }
 ```
 
-**Leaving an unmodified project alone.** Inject the hook at configure time:
+**CMake projects.** Use a separate build directory for runs through the loader.
 
 ```bash
-cmake -S app -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=$PS3DK/cmake/ps3-ppu-toolchain.cmake \
-      -DCMAKE_PROJECT_INCLUDE=<repo>/tests/hardware/psgl-sample-boot/run-hook-inject.cmake \
-      [-DPS3DK_RUN_HOOK_DIR=<dir with hook/ and common/>] [-DPS3DK_RUN_HOOK_TARGETS="app"]
+cmake -S app -B build-loader -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PS3DK/cmake/ps3-ppu-toolchain.cmake" -DPS3_LOADER_HOOK=ON
+cmake --build build-loader
+python3 "$PS3DK/tools/ps3dk-run/hook-check.py" build-loader app
 ```
 
-- Every executable target's `main` is kept; the linker wraps it.
-- A generated entry point (`hook_main.c`) defines `__wrap_main`, which starts
-  the hook and then calls the sample's `main` with the marker already removed.
-- The hook objects are compiled without `-finstrument-functions`, so
-  profiler instrumentation never covers the loader's code.
-- `PS3DK_RUN_HOOK_DIR` defaults to this checkout's `tools/ps3dk-run`.
-- Use `PS3DK_RUN_HOOK_TARGETS` when the project also builds PRX modules:
-  `ps3_add_prx` targets are executables to CMake, and a module must not get
-  the hook or a `main`.
+The default is `OFF`. Both PPU toolchains support the switch. Each PPU
+executable gets the hook, including programs in subdirectories. The linker
+wraps `main` and direct process exits. SPU images and `ps3_add_prx` modules
+are excluded. To select a subset, pass `"-DPS3DK_RUN_HOOK_TARGETS=app;demo"`.
+Naming a PRX there is an error.
 
-**An unmodified PSL1GHT Makefile project.** Build the hook as a library once,
-then add it at link time from the make command line:
+The old `-DCMAKE_PROJECT_INCLUDE=<repo>/tests/hardware/psgl-sample-boot/run-hook-inject.cmake`
+entry still works and loads the same module. `PS3DK_RUN_HOOK_DIR` overrides
+the directory containing `hook/` and `common/`. It defaults to `tools/ps3dk-run`
+in the SDK or checkout containing the CMake module.
 
-```bash
-tools/ps3dk-run/build-make-hook.sh <out-dir>     # prints the line below
-make PS3DK_PPU_LINK_EXTRA="-Wl,--wrap=main,--wrap=sysProcessExit,--wrap=sys_process_exit -L<out-dir>/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub"
-```
+**PSL1GHT Makefile projects.** With the SDK's `ppu_rules`, run
+`make -B PS3_LOADER_HOOK=ON`. Use `make -B PS3_LOADER_HOOK=OFF` for a
+standalone program. Rebuild when switching modes because Make does not
+track changes to command-line variables.
 
-- `PS3DK_PPU_LINK_EXTRA` is appended to every PPU link by the SDK's
-  `ppu_rules` and never reaches SPU programs (those take
-  `PS3DK_SPU_LINK_EXTRA`); nothing in the project's Makefile changes.
-- `--wrap=main` sends the startup code's call to `__wrap_main`
-  (`hook/hook_wrap_main.c`), which starts the hook and then calls the
-  program's own `main` with the marker removed. `main` is never
-  name-mangled, so C and C++ programs work the same way.
-- The two exit options route direct process exits through the hook. Leave
-  them out of ordinary builds. In the test child, `--direct-exit` and
-  `--thread-exit` should both report status 3 followed by READY.
-- Use `<out-dir>/lp64` for PSL1GHT-mode builds (`ppu-gcc`, LP64) and
-  `<out-dir>` for ILP32 ones (`-mno-psl1ght`).
-- The hook stays inert without the loader's marker, so the same SELF still
-  boots in RPCS3.
+The SDK includes both hook archives. The PPU link driver selects the data
+model from the final link flags. The default `ppu-gcc` mode uses LP64.
+For ILP32, apply `-mno-psl1ght` when compiling and linking, and set
+`PS3DK_PPU_MULTIDIR=` for the usual ILP32 library search. The switch
+leaves SPU links alone and keeps other `PS3DK_PPU_LINK_EXTRA` inputs.
+Remove any manual `-lps3dk_run_hook` first.
+
+The Makefile hook returns output and exit status, including direct process
+exits. It does not support `--app-home`. Use the CMake switch for that
+file service. The older `tools/ps3dk-run/build-make-hook.sh` still prints
+the manual link options for projects that use them.
 
 ### Checking that a SELF carries the hook
 

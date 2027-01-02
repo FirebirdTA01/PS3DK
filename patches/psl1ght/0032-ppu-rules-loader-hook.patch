@@ -1,0 +1,31 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] ppu_rules: select the loader archive for the link data model
+
+The runtime can introduce the first exit reference after the hook archive
+has been scanned. Require both wrappers before the archive.
+
+diff --git a/ppu_rules b/ppu_rules
+--- a/ppu_rules
++++ b/ppu_rules
+@@ -25,4 +25,21 @@
+ # take PS3DK_SPU_LINK_EXTRA instead.
+ PS3DK_LINK_EXTRA = $(PS3DK_PPU_LINK_EXTRA)
++ifeq ($(PS3_LOADER_HOOK),ON)
++# LDFLAGS and LD are often set after this file is included. Ask the link
++# driver when make expands the recipe, so its actual ABI selects the archive.
++ps3dk_hook_root := $(PSL1GHT)/tools/ps3dk-run/lib
++ps3dk_hook_archive = $(ps3dk_hook_root)/$(1)/libps3dk_run_hook.a
++define ps3dk_hook_link
++$(if $(findstring ps3dk_run_hook,$(PS3DK_PPU_LINK_EXTRA)),$(error PS3_LOADER_HOOK: remove the old hook from PS3DK_PPU_LINK_EXTRA))
++$(if $(filter . lp64,$(1)),,$(error PS3_LOADER_HOOK: unknown PPU multilib '$(1)' from $(LD)))
++$(if $(wildcard $(call ps3dk_hook_archive,$(1))),,$(error PS3_LOADER_HOOK: missing $(call ps3dk_hook_archive,$(1))))
++-Wl,--wrap=main,--wrap=sysProcessExit,--wrap=sys_process_exit,-u,__wrap_sysProcessExit,-u,__wrap_sys_process_exit $(call ps3dk_hook_archive,$(1)) -lnet -lsysmodule_stub
++endef
++PS3DK_LINK_EXTRA = $(PS3DK_PPU_LINK_EXTRA) $(strip $(call ps3dk_hook_link,$(shell $(LD) $(LDFLAGS) -print-multi-directory)))
++else ifneq ($(PS3_LOADER_HOOK),)
++ifneq ($(PS3_LOADER_HOOK),OFF)
++$(error PS3_LOADER_HOOK must be ON or OFF)
++endif
++endif
+ include $(PSL1GHT)/base_rules
+ include $(PSL1GHT)/data_rules

@@ -7,7 +7,7 @@
 # (LP64: the data model of PSL1GHT-mode builds) and prints the make argument
 # that links the hook into an unmodified PSL1GHT Makefile build:
 #
-#   make PS3DK_PPU_LINK_EXTRA="-Wl,--wrap=main,--wrap=sysProcessExit,--wrap=sys_process_exit -L<out-dir>/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub"
+#   make PS3DK_PPU_LINK_EXTRA="-Wl,--wrap=main,--wrap=sysProcessExit,--wrap=sys_process_exit,-u,__wrap_sysProcessExit,-u,__wrap_sys_process_exit -L<out-dir>/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub"
 #
 # PS3DK_PPU_LINK_EXTRA is appended to every PPU link by the SDK's ppu_rules and
 # never reaches SPU links.  --wrap=main sends the startup code's call to the
@@ -28,14 +28,15 @@ for abi in ilp32 lp64; do
     objs=()
     for s in "${srcs[@]}"; do
         o="$dir/obj/$(basename "${s%.c}").o"
-        "$cc" "${flags[@]}" -O2 -Wall -I"$here/hook" -I"$here/common" -c "$s" -o "$o"
+        "$cc" "${flags[@]}" -O2 -Wall -ffile-prefix-map="$here"=. \
+            -I"$here/hook" -I"$here/common" -c "$s" -o "$o"
         objs+=("$o")
     done
     rm -f "$dir/libps3dk_run_hook.a"
-    "$ar" rcs "$dir/libps3dk_run_hook.a" "${objs[@]}"
+    "$ar" rcsD "$dir/libps3dk_run_hook.a" "${objs[@]}"
     echo "built $dir/libps3dk_run_hook.a ($abi)"
 done
 echo "link it with:"
-wrap="-Wl,--wrap=main,--wrap=sysProcessExit,--wrap=sys_process_exit"
+wrap="-Wl,--wrap=main,--wrap=sysProcessExit,--wrap=sys_process_exit,-u,__wrap_sysProcessExit,-u,__wrap_sys_process_exit"
 echo "  make PS3DK_PPU_LINK_EXTRA=\"$wrap -L$out/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub\"   # PSL1GHT mode (LP64)"
 echo "  make PS3DK_PPU_LINK_EXTRA=\"$wrap -L$out -lps3dk_run_hook -lnet -lsysmodule_stub\"        # ILP32 (-mno-psl1ght)"
