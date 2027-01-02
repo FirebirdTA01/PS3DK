@@ -24,6 +24,10 @@ Preprocessor::Preprocessor()
 	initBuiltinMacros();
 }
 
+// The line after a bare `# 0` is line -1 for __LINE__.  A message names it
+// 65535, as the established compiler does.
+static int messageLine(int line) { return line < 0 ? 65535 : line; }
+
 void Preprocessor::addIncludePath(const std::string& path)
 {
 	includePaths.push_back(path);
@@ -212,7 +216,7 @@ std::string Preprocessor::process(const std::string& source, const std::string& 
 			if (!noLineMarkers &&
 				(logicalLine != nextEmittedLine || logicalFile != nextEmittedFile))
 			{
-				output += "#line " + std::to_string(logicalLine) + " \"" + logicalFile + "\"\n";
+				output += "#line " + std::to_string(messageLine(logicalLine)) + " \"" + logicalFile + "\"\n";
 			}
 			if (keepComments)
 			{
@@ -226,7 +230,7 @@ std::string Preprocessor::process(const std::string& source, const std::string& 
 				std::string expandedLine = expandMacros(line, logicalFile, logicalLine);
 				output += expandedLine + "\n";
 			}
-			nextEmittedLine = logicalLine + 1;
+			nextEmittedLine = messageLine(logicalLine) + 1;
 			nextEmittedFile = logicalFile;
 		}
 
@@ -516,7 +520,7 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 			if (Lexer::parseLineMarker(directive, markerLine, markerFile, nullptr, &reason))
 				output += directive + "\n";
 			else if (!reason.empty())
-				throw std::runtime_error(currentFile + ":" + std::to_string(lineNum) + ": " + reason);
+				throw std::runtime_error(currentFile + ":" + std::to_string(messageLine(lineNum)) + ": " + reason);
 		}
 	}
 	else if (cmd == "error")
@@ -524,7 +528,7 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 		if (conditionalStack.empty() || conditionalStack.top().active)
 		{
 			std::string errorMsg = directive.substr(directive.find("error") + 5);
-			throw std::runtime_error("Preprocessor Error Directive at " + currentFile + ":" + std::to_string(lineNum) + ": " + trim(errorMsg));
+			throw std::runtime_error("Preprocessor Error Directive at " + currentFile + ":" + std::to_string(messageLine(lineNum)) + ": " + trim(errorMsg));
 		}
 	}
 	else if(cmd == "warning")
@@ -533,7 +537,7 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 		{
 			std::string warningMsg = directive.substr(directive.find("warning") + 7);
 			// Just print a warning to stderr
-			std::cerr << "Preprocessor Warning at " << currentFile << ":" << lineNum << ": " << trim(warningMsg) << std::endl;
+			std::cerr << "Preprocessor Warning at " << currentFile << ":" << messageLine(lineNum) << ": " << trim(warningMsg) << std::endl;
 		}
 	}
 	else
@@ -563,7 +567,7 @@ void Preprocessor::processInclude(const std::string& directive, std::string& out
 		std::string filepath = findIncludeFile(filename, isSystem, currentProcessingFile);
 		if (filepath.empty())
 		{
-			throw std::runtime_error(currentFile + ":" + std::to_string(lineNum) + ": Cannot find include file: " + filename);
+			throw std::runtime_error(currentFile + ":" + std::to_string(messageLine(lineNum)) + ": Cannot find include file: " + filename);
 		}
 
 		if(includeGuards.count(filepath) > 0)
@@ -622,7 +626,7 @@ void Preprocessor::processInclude(const std::string& directive, std::string& out
 	}
 	else
 	{
-		throw std::runtime_error("Malformed #include directive at " + currentFile + ":" + std::to_string(lineNum));
+		throw std::runtime_error("Malformed #include directive at " + currentFile + ":" + std::to_string(messageLine(lineNum)));
 	}
 }
 
@@ -767,7 +771,7 @@ void Preprocessor::processDefine(const std::string& directive, const std::string
 		if (!replacement.empty())
 		{
 			const int replacementColumn = static_cast<int>(match.position(4)) + 1;
-			Lexer lexer(replacement, currentFile, lineNum, replacementColumn);
+			Lexer lexer(replacement, currentFile, messageLine(lineNum), replacementColumn);
 			try
 			{
 				macro.replacementList = lexer.tokenize();
@@ -1903,7 +1907,7 @@ std::string Preprocessor::expandMacros(
 	int startColumn,
 	bool conditional)
 {
-	Lexer lexer(text, currentFile, lineNum, startColumn);
+	Lexer lexer(text, currentFile, messageLine(lineNum), startColumn);
 	std::deque<HsToken> in;
 	bool anyMacroName = false;
 	for (const Token& t : lexer.tokenize())

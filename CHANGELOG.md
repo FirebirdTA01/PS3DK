@@ -50,6 +50,7 @@ The version stamped into builds is generated from the most recent
   `030` (octal) and `30u` now count as the established compiler counts them. A
   wrong number such as `08` or `30L` is now an error with file and line, and
   `30.5` or `30f` is ignored. Before, only the leading digits were read.
+  After `# 0`, messages name the same lines as the established compiler.
 - **The return value of a shader with `out` parameters is in its parameter list.**
   A fragment program like `float4 main(..., out float d : DEPTH) : COLOR` listed
   only `d`. Depth outputs also have the right type there, and the write of an

@@ -6,6 +6,7 @@ nothing does; `#` alone and `# !!` say nothing.  That is how the established
 compiler counts.  Every row has a wrong line after the directive, and the same
 program without it has to compile.
 """
+import re
 import subprocess
 import sys
 import tempfile
@@ -36,6 +37,11 @@ ROWS = [
     ('# 30u "x.cg"', "x.cg", 30),
     # What else can follow the number.
     ("# 30_", "s.cg", 30), ("# 30+", "s.cg", 30), ("# 30,", "s.cg", 30),
+    # The line after a bare zero is 65535 in a message.
+    ("# 0", "s.cg", 65535), ("# 0x0", "s.cg", 65535), ("# 00U", "s.cg", 65535),
+    ("#line 0", "s.cg", 65535), ('# 0 "x.cg"', "x.cg", 0),
+    # The established compiler keeps 16 bits (here 1); we name the real line.
+    ("# 65538", "s.cg", 65537),
     # Above 100000000 we ignore the line; the established compiler keeps 16 bits.
     ("# 100000001", "s.cg", 4), ("# 4294967295", "s.cg", 4),
     ("# 30u.5", "s.cg", 30), ("# 0x1.5", "s.cg", 1),
@@ -145,6 +151,16 @@ def main():
             if code != 1 or written or want_text not in text or "s.cg:3: " not in text:
                 failures += 1
                 print("FAIL %r: exit %d, written=%s, want text %r in %r" % (directive, code, written, want_text, text.strip()[:150]))
+        # Behind a bare zero the lines are 65535, 0, 1 in messages and -1, 0, 1 in __LINE__.
+        for rest, place in (("\nr=nope;", 0), ("\n\nr=nope;", 1), ("#error frob", 65535), ("\n#error frob", 0),
+                            ('#include "none.cg"', 65535), ("# 08", 65535), ("r=@;", 65535),
+                            ("# 0\nr=nope;", 65535),
+                            ("#if __LINE__ == (0-1)\nr=nope;\n#endif", 0),
+                            ("\n#if __LINE__ == 0\nr=nope;\n#endif", 1)):
+            code, text, written = compile_program(compiler, directory, "# 0\n" + rest, False)
+            if code != 1 or written or not re.search(r"s\.cg:%d\b" % place, text):
+                failures += 1
+                print("FAIL # 0, %r: exit %d, %r, want line %d" % (rest, code, text.strip()[:150], place))
         # A marker after #line 20 names line 19.
         source, out = Path(directory, "s.cg"), Path(directory, "out")
         source.write_text("float4 main():POSITION{\nfloat r=0;\n#line 20\n# 08\nreturn r;}\n")
@@ -154,7 +170,7 @@ def main():
         if run.returncode != 1 or out.exists() or "s.cg:19: " not in run.stderr:
             failures += 1
             print("FAIL #line 20 then # 08: exit %d, %r" % (run.returncode, run.stderr.strip()[:150]))
-    print("line-directive: %d cases, %d failures" % (len(ROWS) + len(REFUSED) + 24, failures))
+    print("line-directive: %d cases, %d failures" % (len(ROWS) + len(REFUSED) + 34, failures))
     return failures != 0
 
 
