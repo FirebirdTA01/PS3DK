@@ -81,6 +81,7 @@ The version stamped into builds is generated from the most recent
   waiting forever. Checked commands now skip a packet that does not fit.
   If the reference packet cannot be written, `rsxFinish` returns without
   waiting and the GPU may still be busy.
+- Packaging the same Windows SDK files from the same commit now produces a byte-identical zip regardless of access times or file creation order.
 
 ## [v0.40.0] — 2026-12-31
 

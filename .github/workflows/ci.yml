@@ -1937,6 +1937,8 @@ jobs:
       # SDK install put there, never nested as cmake/cmake.
       - name: Test the packaged cmake/ layout and its release-tree check
         run: bash tests/host/release-tree-cmake-layout-test.sh
+      - name: Check Windows SDK zip order and timestamps
+        run: python3 tests/host/release-zip-times-test.py
       # The Windows release tree must ship ppu/bin/powerpc64-ps3-elf-gdb.exe
       # (a ppu_bin manifest row): the shipped PPU GDB is the top gap for engine
       # ports, and the manifest is the single source of truth both validators read.
