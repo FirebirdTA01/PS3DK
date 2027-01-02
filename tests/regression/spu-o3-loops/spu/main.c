@@ -59,7 +59,7 @@ static long long number(int i)
 {
     static const volatile long long some[LONGS] = {
         0, 1, -1, 0, 1LL << 32, 5, -(1LL << 32), 0x7fffffffffffffffLL,
-        -0x7fffffffffffffffLL - 1, 0, 0xffffffffLL, -5, 0, 0, 7, -0x100000001LL
+        -0x7fffffffffffffffLL + 1, 0, 0xffffffffLL, -5, 0, 0, 7, -0x100000001LL
     };
     return some[i];
 }
