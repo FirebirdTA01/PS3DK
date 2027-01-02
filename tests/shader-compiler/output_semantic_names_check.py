@@ -409,9 +409,11 @@ def build(compiler, folder, profile, source):
     run = subprocess.run(
         [compiler, "-p", "sce_%s_rsx" % profile, "--emit-container", out, src],
         capture_output=True, text=True, timeout=60)
-    if run.returncode < 0 or run.returncode > 2:
-        raise RuntimeError("compiler stopped with %d" % run.returncode)
     if run.returncode:
+        # A refusal is exit 1 without a file. Anything else is a fault.
+        if run.returncode != 1 or os.path.exists(out):
+            raise RuntimeError("compiler stopped with %d, output file %s"
+                               % (run.returncode, os.path.exists(out)))
         return None, run.stderr
     with open(out, "rb") as f:
         return f.read(), ""
