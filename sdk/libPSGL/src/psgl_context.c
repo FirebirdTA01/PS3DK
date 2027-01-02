@@ -1329,7 +1329,7 @@ static void psgl_bind_render_target(PSGLcontext *context)
 
 static void psgl_emit_viewport(PSGLcontext *context)
 {
-    if (!context || !context->gcm) return;
+    if (!context || !context->gcm || !context->device) return;
     float scale[4];
     float offset[4];
     GLint *vp = context->viewport;
@@ -3463,21 +3463,25 @@ void psgl_context_make_current(PSGLcontext *context, PSGLdevice *device)
     /* Raw uploads have no retained copy to replay after another context. */
     if (context != g_psgl.current_context) {
         context->raw_programs = 0u;
-        context->dirty |= PSGL_DIRTY_CG;
+        /* The shared command buffer still holds the previous context's state. */
+        context->dirty |= PSGL_DIRTY_ALL;
     }
     context->device = device;
     context->gcm = CELL_GCM_CURRENT;
     g_psgl.current_context = context;
     g_psgl.current_device = device;
     if (!device) return;
-    context->viewport[0] = 0;
-    context->viewport[1] = 0;
-    context->viewport[2] = device->render_width;
-    context->viewport[3] = device->render_height;
-    context->scissor[0] = 0;
-    context->scissor[1] = 0;
-    context->scissor[2] = device->render_width;
-    context->scissor[3] = device->render_height;
+    if (!context->drawable_initialized) {
+        context->viewport[0] = 0;
+        context->viewport[1] = 0;
+        context->viewport[2] = device->render_width;
+        context->viewport[3] = device->render_height;
+        context->scissor[0] = 0;
+        context->scissor[1] = 0;
+        context->scissor[2] = device->render_width;
+        context->scissor[3] = device->render_height;
+        context->drawable_initialized = GL_TRUE;
+    }
     context->dirty |= PSGL_DIRTY_FRAMEBUFFER | PSGL_DIRTY_VIEWPORT |
                       PSGL_DIRTY_SCISSOR;
     psgl_bind_render_target(context);

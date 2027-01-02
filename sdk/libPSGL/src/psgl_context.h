@@ -143,6 +143,7 @@ struct PSGLcontext {
     uint32_t modelview_stack_depth;
     uint32_t projection_stack_depth;
     uint32_t texture_stack_depth[PSGL_MAX_TEXTURE_UNITS];
+    GLboolean drawable_initialized;
     GLint viewport[4];
     GLint scissor[4];
     GLboolean blend_enabled;

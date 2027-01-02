@@ -112,6 +112,10 @@ The version stamped into builds is generated from the most recent
   gcc-16.x patches spu 0062 to 0064. Tests: `tests/sdk/spu-o3-loops-test.sh`
   and `tests/regression/spu-o3-loops`.
 - Packaging the same Windows SDK files from the same commit now produces a byte-identical zip regardless of access times or file creation order.
+- **libPSGL keeps each context's viewport and scissor when you call `psglMakeCurrent` again.**
+  The first device sets the default size. Switching back to a context also
+  restores its drawing settings, including blending and color writes.
+  Calling `glViewport` before attaching a device no longer crashes.
 
 ## [v0.40.0] — 2026-12-31
 

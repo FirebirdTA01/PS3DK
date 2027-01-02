@@ -1748,6 +1748,9 @@ jobs:
       - name: PSGL raw and managed program selection
         run: python3 tests/host/psgl-raw-program-test.py
 
+      - name: PSGL viewport and scissor across context changes
+        run: python3 tests/host/psgl-make-current-test.py
+
       - name: PSGL cube storage lifetime and allocation faults
         run: bash tests/host/psgl-cube-storage-test.sh
 
