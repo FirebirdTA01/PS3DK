@@ -15041,12 +15041,22 @@ static VSrc assignVpLiteralSource(const VSrc& literal,
 static void populateReferencedParams(const IRFunction& entry, FpAttributes& attrs)
 {
     std::unordered_set<IRValueID> usedValueIds;
+    // The semantic (name + index) of every output the program WRITES. An
+    // `out` parameter is referenced only when a write to its semantic exists:
+    // a write inside a condition the compiler decides is already gone by the
+    // time this runs (an `if (0)` body is folded away), while a write of a
+    // constant 0 is still here - it is dropped later, in the instruction
+    // stream, not in the entry IR.
+    std::unordered_set<std::string> writtenSemantics;
     for (const auto& blockPtr : entry.blocks) {
         if (!blockPtr) continue;
         for (const auto& instPtr : blockPtr->instructions) {
             if (!instPtr) continue;
             for (IRValueID id : instPtr->operands)
                 usedValueIds.insert(id);
+            if (instPtr->op == IROp::StoreOutput)
+                writtenSemantics.insert(toUpper(instPtr->semanticName) + ":" +
+                                        std::to_string(instPtr->semanticIndex));
         }
     }
 
@@ -15054,7 +15064,9 @@ static void populateReferencedParams(const IRFunction& entry, FpAttributes& attr
         const auto& p = entry.parameters[i];
         // The record of an `inout` parameter is that of its input.
         const bool isOut = p.storage == StorageQualifier::Out;
-        if (isOut || usedValueIds.count(p.valueId))
+        const bool written = writtenSemantics.count(toUpper(p.semanticName) + ":" +
+                                                    std::to_string(p.semanticIndex)) != 0;
+        if ((isOut && written) || usedValueIds.count(p.valueId))
             attrs.referencedParamIndices.insert(static_cast<unsigned>(i));
     }
 }

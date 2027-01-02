@@ -1,7 +1,15 @@
 /*! \file commands.h
  \brief RSX commands.
 
-These are functions to enqueue commands into the RSX's command buffer.
+The checked PPU commands reserve space one packet at a time. When the
+buffer is short and the callback is missing, refuses the request or supplies
+too little space, the void emitter returns without writing that packet or
+advancing current. Any buffer change made by the callback remains in
+effect. Earlier packets in a multi-packet command can already be present.
+
+A refused rsxFinish or rsxResetCommandBuffer returns without publishing or
+waiting. After a refused Finish the GPU is not known to be idle. Callers of
+Unsafe commands must provide enough space themselves.
 */
 
 #ifndef __RSX_COMMANDS_H__

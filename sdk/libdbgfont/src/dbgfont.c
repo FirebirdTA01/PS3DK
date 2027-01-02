@@ -6,25 +6,8 @@
  * overlay text on top of the current frame using an 8-bit font
  * atlas + a vertex/fragment shader pair compiled by cgcomp.
  *
- * Pipeline:
- *   cellDbgFontInitGcm(cfg)
- *     - slice the provided local buffer into { fragment-ucode,
- *       texture-atlas, vertex-pool } regions;
- *     - upload the font atlas to the texture region;
- *     - memcpy the fragment ucode into vidmem (the vertex ucode
- *       lives in sysmem as delivered by cgcomp).
- *
- *   cellDbgFontPuts / cellDbgFontPrintf (x, y, scale, color, ...)
- *     - convert normalized [0..1] position + ARGB color into
- *       per-glyph quads, appended to the vertex pool;
- *     - no FIFO traffic -- buffering only.
- *
- *   cellDbgFontDrawGcm()
- *     - emit all the state (blend, depth-off, VP/FP bind, texture,
- *       attribs) + the draw(quads), and zero the vertex count.
- *
- *   cellDbgFontExitGcm()
- *     - no-op; caller owns the localBufAddr allocation.
+ * Text accumulates in main memory. Draw streams immediate quads into
+ * the default FIFO. Short recordings can use the caller's local buffer.
  *
  * The shaders and atlas are embedded as bin2s symbols -- see
  * build/(vp|fp)shader_dbgfont.(vpo|fpo).o and
@@ -41,7 +24,10 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <stdio.h>
+#include <ppu-lv2.h>
+#include <cell/gcm/ps3tc_fifo_wrap.h>
 #include <stdarg.h>
 #include <string.h>
 
@@ -88,9 +74,17 @@ extern const uint8_t fpshader_dbgfont_fpo[];
 
 /* ----- renderer state --------------------------------------------- */
 
-typedef struct { float x, y, z; }      DbgPos;
-typedef struct { float s, t; }         DbgUV;
-typedef struct { float r, g, b, a; }   DbgColor;
+typedef struct {
+    float x, y, scale;
+    uint32_t rgba;
+    uint8_t code;
+} Glyph;
+
+typedef struct {
+    uint16_t left, top, right, bottom;
+    float u0, v0, u1, v1;
+} GlyphUV;
+static GlyphUV uv[256];
 
 static struct {
     int      initialized;
@@ -101,17 +95,11 @@ static struct {
     uint8_t *fp_ucode_mem;     /* vidmem addr of fragment ucode copy */
     uint32_t fp_ucode_off;     /* RSX IO offset for fragment ucode   */
 
-    /* Vertex pool -- interleaved in caller's buffer: positions, then
-     * texcoords, then colors.  We keep CPU-visible pointers + IO
-     * offsets for each stream. */
-    DbgPos   *pos_cpu;
-    DbgUV    *uv_cpu;
-    DbgColor *col_cpu;
-    uint32_t  pos_off;
-    uint32_t  uv_off;
-    uint32_t  col_off;
-    int       num_verts;
-    int       max_verts;
+    Glyph *batch;
+    uint32_t *commands;
+    unsigned command_words;
+    unsigned used;
+    unsigned limit;
 
     /* Shader handles.  The .vpo / .fpo blobs we ship are CgBinaryProgram
      * containers (rsx-cg-compiler output), so we consume them through
@@ -145,26 +133,28 @@ static struct {
 /*   Helpers                                                          */
 /* ------------------------------------------------------------------ */
 
-static inline float argb_to_f(uint32_t channel)
+/* Atlas coordinates are exact, nonnegative multiples of 1/128. For
+ * n/128 the biased binary16 exponent is floor(log2(n)) + 8. */
+static uint16_t atlas_half(unsigned n)
 {
-    return (float)channel * (1.0f / 255.0f);
+    if (!n) return 0;
+    unsigned top = 31u - __builtin_clz(n);
+    return (uint16_t)(((top + 7u) << 10) + (n << (10u - top)));
 }
 
-static void unpack_argb(uint32_t color, DbgColor *out)
+static void init_uv(void)
 {
-    out->a = argb_to_f((color >> 24) & 0xff);
-    out->r = argb_to_f((color >> 16) & 0xff);
-    out->g = argb_to_f((color >> 8)  & 0xff);
-    out->b = argb_to_f( color        & 0xff);
+    for (unsigned c = 32; c < 256; ++c) {
+        unsigned x = (c % 16) * DBGFONT_GLYPH_W_PX;
+        unsigned y = (c / 16 - 2) * DBGFONT_GLYPH_H_PX + 1;
+        uv[c] = (GlyphUV){atlas_half(x), atlas_half(y),
+                         atlas_half(x + DBGFONT_GLYPH_W_PX),
+                         atlas_half(y + DBGFONT_GLYPH_H_PX),
+                         (float)x / DBGFONT_ATLAS_W, (float)y / DBGFONT_ATLAS_H,
+                         (float)(x + DBGFONT_GLYPH_W_PX) / DBGFONT_ATLAS_W,
+                         (float)(y + DBGFONT_GLYPH_H_PX) / DBGFONT_ATLAS_H};
+    }
 }
-
-/* UV calculation for glyph `c` in the 128x128 atlas -- 16 glyphs per
- * row.  The atlas data starts at row 2 (ASCII 0x20 == space begins
- * on the third row), matching PSL1GHT's calcT0/T1. */
-static inline float glyph_s0(uint8_t c) { return (float)((c % 16) * DBGFONT_GLYPH_W_PX) / (float)DBGFONT_ATLAS_W; }
-static inline float glyph_s1(uint8_t c) { return (float)(((c % 16) * DBGFONT_GLYPH_W_PX) + DBGFONT_GLYPH_W_PX) / (float)DBGFONT_ATLAS_W; }
-static inline float glyph_t0(uint8_t c) { return (float)((((c / 16) - 2) * DBGFONT_GLYPH_H_PX) + 1) / (float)DBGFONT_ATLAS_H; }
-static inline float glyph_t1(uint8_t c) { return (float)((((c / 16) - 2) * DBGFONT_GLYPH_H_PX) + DBGFONT_GLYPH_H_PX + 1) / (float)DBGFONT_ATLAS_H; }
 
 static inline int is_printable(char c) { return ((uint8_t)c & 0x7fu) > 31; }
 
@@ -191,45 +181,33 @@ int32_t cellDbgFontInitGcm(const CellDbgFontConfigGcm *cfg)
 {
     if (!cfg || !cfg->localBufAddr || cfg->localBufSize == 0) return -1;
 
-    memset(&g_dbgfont, 0, sizeof(g_dbgfont));
-
+    /* Preserve the old 36-byte vertex budget for small buffers. Larger
+     * buffers get the measured character limit. Both layouts can hold
+     * the corresponding number of 64-byte quads after the atlas. */
+    const uint32_t prefix = CELL_DBGFONT_FRAGMENT_SIZE + CELL_DBGFONT_TEXTURE_SIZE;
+    if (cfg->localBufSize < prefix + 4u * CELL_DBGFONT_VERTEX_SIZE) return -1;
+    unsigned limit = (cfg->localBufSize - prefix) / (4u * CELL_DBGFONT_VERTEX_SIZE);
+    if (cfg->localBufSize > 98432u) {
+        unsigned measured = (cfg->localBufSize - 98432u) / 64u;
+        if (measured > limit) limit = measured;
+    }
     uint8_t *base = (uint8_t *)(uintptr_t)cfg->localBufAddr;
-
-    /* Region carve-up matches the sample's allocator sketch:
-     *   [ fragment ucode: CELL_DBGFONT_FRAGMENT_SIZE bytes ]
-     *   [ texture atlas: CELL_DBGFONT_TEXTURE_SIZE bytes   ]
-     *   [ vertex pool: remainder                            ]
-     * The sample passes localBufSize = frag + tex + 1024*vtx_bytes
-     * so the remainder is exactly the vertex pool. */
-    const uint32_t frag_bytes  = CELL_DBGFONT_FRAGMENT_SIZE;
-    const uint32_t atlas_bytes = CELL_DBGFONT_TEXTURE_SIZE;
-    if (cfg->localBufSize < frag_bytes + atlas_bytes) return -1;
-
+    uint8_t *atlas = base + CELL_DBGFONT_FRAGMENT_SIZE;
+    uint32_t atlas_off, fp_off;
+    if (gcmAddressToOffset(atlas, &atlas_off) || gcmAddressToOffset(base, &fp_off)) return -1;
+    /* The state and short array bindings fit in 256 words. For a recording,
+     * rsxDrawVertexArray adds one data word per 256 vertices and at
+     * most one method header per data word. Keep both in the same
+     * allocation as the glyphs, even for very large user buffers. */
+    unsigned command_words = 256u + 2u * ((limit + 63u) / 64u);
+    Glyph *batch = malloc(limit * sizeof(*batch) + command_words * sizeof(uint32_t));
+    if (!batch) return CELL_ERROR_CAST(0x80010004);
+    free(g_dbgfont.batch);
+    memset(&g_dbgfont, 0, sizeof(g_dbgfont));
     g_dbgfont.fp_ucode_mem = base;
-    g_dbgfont.atlas_mem    = base + frag_bytes;
-
-    /* Vertex pool region + stream partitioning.  Interleaving is
-     * single-attribute-per-stream (positions | texcoords | colors) so
-     * each array can be handed to rsxBindVertexArrayAttrib with a
-     * tight stride.  Divide the remaining space proportionally. */
-    uint32_t vtx_bytes = cfg->localBufSize - frag_bytes - atlas_bytes;
-    uint32_t per_vertex = sizeof(DbgPos) + sizeof(DbgUV) + sizeof(DbgColor);
-    uint32_t max_verts  = vtx_bytes / per_vertex;
-    if (max_verts < 4) return -1;  /* not even one quad */
-
-    uint8_t *vpool = base + frag_bytes + atlas_bytes;
-    g_dbgfont.pos_cpu = (DbgPos   *)(vpool);
-    g_dbgfont.uv_cpu  = (DbgUV    *)(vpool + max_verts * sizeof(DbgPos));
-    g_dbgfont.col_cpu = (DbgColor *)(vpool + max_verts * (sizeof(DbgPos) + sizeof(DbgUV)));
-    g_dbgfont.num_verts = 0;
-    g_dbgfont.max_verts = (int)max_verts;
-
-    /* Resolve RSX IO offsets for each resident region. */
-    if (gcmAddressToOffset(g_dbgfont.atlas_mem,    &g_dbgfont.atlas_off)    != 0) return -1;
-    if (gcmAddressToOffset(g_dbgfont.fp_ucode_mem, &g_dbgfont.fp_ucode_off) != 0) return -1;
-    if (gcmAddressToOffset(g_dbgfont.pos_cpu, &g_dbgfont.pos_off) != 0) return -1;
-    if (gcmAddressToOffset(g_dbgfont.uv_cpu,  &g_dbgfont.uv_off)  != 0) return -1;
-    if (gcmAddressToOffset(g_dbgfont.col_cpu, &g_dbgfont.col_off) != 0) return -1;
+    g_dbgfont.fp_ucode_off = fp_off;
+    g_dbgfont.atlas_mem = atlas;
+    g_dbgfont.atlas_off = atlas_off;
 
     /* Copy the atlas bitmap into vidmem.  The provided texture
      * region is 256x256; we only use the top-left 128x128. */
@@ -249,7 +227,7 @@ int32_t cellDbgFontInitGcm(const CellDbgFontConfigGcm *cfg)
     void *fp_src = NULL;
     uint32_t fp_size = 0;
     cellGcmCgGetUCode(g_dbgfont.fp, &fp_src, &fp_size);
-    if (!fp_src || fp_size > frag_bytes) return -1;
+    if (!fp_src || fp_size > CELL_DBGFONT_FRAGMENT_SIZE) goto fail;
     memcpy(g_dbgfont.fp_ucode_mem, fp_src, fp_size);
 
     uint32_t vp_size = 0;
@@ -264,7 +242,7 @@ int32_t cellDbgFontInitGcm(const CellDbgFontConfigGcm *cfg)
     CGparameter ca = cellGcmCgGetNamedParameter(g_dbgfont.vp, "color");
     CGparameter ta = cellGcmCgGetNamedParameter(g_dbgfont.vp, "texcoord");
     CGparameter tu = cellGcmCgGetNamedParameter(g_dbgfont.fp, "texture");
-    if (!pa || !ca || !ta || !tu) return -1;
+    if (!pa || !ca || !ta || !tu) goto fail;
     g_dbgfont.pos_attrib = (int)cellGcmCgGetParameterResource(g_dbgfont.vp, pa) - CG_ATTR0;
     g_dbgfont.col_attrib = (int)cellGcmCgGetParameterResource(g_dbgfont.vp, ca) - CG_ATTR0;
     g_dbgfont.uv_attrib  = (int)cellGcmCgGetParameterResource(g_dbgfont.vp, ta) - CG_ATTR0;
@@ -273,12 +251,20 @@ int32_t cellDbgFontInitGcm(const CellDbgFontConfigGcm *cfg)
     g_dbgfont.mag_linear = (cfg->option & CELL_DBGFONT_MAGFILTER_LINEAR) != 0;
     g_dbgfont.half_w = cfg->screenWidth * 0.5f;
     g_dbgfont.half_h = cfg->screenHeight * 0.5f;
+    init_uv();
+    g_dbgfont.batch = batch;
+    g_dbgfont.limit = limit;
+    g_dbgfont.commands = (uint32_t *)(batch + limit);
+    g_dbgfont.command_words = command_words;
     g_dbgfont.initialized = 1;
 
     /* Auto-create the stdout console at slot 0. */
     _cellDbgFontInitStdoutConsole();
-
     return 0;
+
+fail:
+    free(batch);
+    return -1;
 }
 
 int32_t cellDbgFontExitGcm(void)
@@ -287,49 +273,9 @@ int32_t cellDbgFontExitGcm(void)
     for (int i = 0; i < 8; i++) {
         cellDbgFontConsoleClose((CellDbgFontConsoleId)i);
     }
+    free(g_dbgfont.batch);
+    g_dbgfont.batch = NULL;
     g_dbgfont.initialized = 0;
-    return 0;
-}
-
-/* ------------------------------------------------------------------ */
-/*   Glyph quad builder                                               */
-/* ------------------------------------------------------------------ */
-
-/* Append one glyph quad (4 verts: TL, TR, BR, BL) at NDC top-left
- * (nx, ny) with per-vertex color `col`.  Returns 0 on success, -1 if
- * the vertex pool is full.  The winding matches CELL_GCM_PRIMITIVE_QUADS
- * which NV40 consumes as TL->TR->BR->BL. */
-static int append_glyph(float nx_tl, float ny_tl, float scale,
-                        uint8_t ch, const DbgColor *col)
-{
-    if (g_dbgfont.num_verts + 4 > g_dbgfont.max_verts) return -1;
-
-    float gw = snap_len(DBGFONT_GLYPH_NDC_W * scale, g_dbgfont.half_w);
-    float gh = snap_len(DBGFONT_GLYPH_NDC_H * scale, g_dbgfont.half_h);
-    float nx_br = nx_tl + gw;
-    float ny_br = ny_tl - gh;
-
-    float s0 = glyph_s0(ch), s1 = glyph_s1(ch);
-    float t0 = glyph_t0(ch), t1 = glyph_t1(ch);
-
-    int i = g_dbgfont.num_verts;
-    g_dbgfont.pos_cpu[i + 0] = (DbgPos){ nx_tl, ny_tl, 0.0f };
-    g_dbgfont.uv_cpu [i + 0] = (DbgUV ){ s0, t0 };
-    g_dbgfont.col_cpu[i + 0] = *col;
-
-    g_dbgfont.pos_cpu[i + 1] = (DbgPos){ nx_br, ny_tl, 0.0f };
-    g_dbgfont.uv_cpu [i + 1] = (DbgUV ){ s1, t0 };
-    g_dbgfont.col_cpu[i + 1] = *col;
-
-    g_dbgfont.pos_cpu[i + 2] = (DbgPos){ nx_br, ny_br, 0.0f };
-    g_dbgfont.uv_cpu [i + 2] = (DbgUV ){ s1, t1 };
-    g_dbgfont.col_cpu[i + 2] = *col;
-
-    g_dbgfont.pos_cpu[i + 3] = (DbgPos){ nx_tl, ny_br, 0.0f };
-    g_dbgfont.uv_cpu [i + 3] = (DbgUV ){ s0, t1 };
-    g_dbgfont.col_cpu[i + 3] = *col;
-
-    g_dbgfont.num_verts = i + 4;
     return 0;
 }
 
@@ -341,8 +287,7 @@ int32_t cellDbgFontPuts(float x, float y, float scale, uint32_t color, const cha
 {
     if (!g_dbgfont.initialized || !s) return 0;
 
-    DbgColor col;
-    unpack_argb(color, &col);
+    uint32_t rgba = (color << 8) | (color >> 24);
 
     /* Convert normalized [0..1] anchor to NDC [-1..+1] with Y-down
      * screen convention (y=0 is top).  Subsequent glyph positions
@@ -359,8 +304,9 @@ int32_t cellDbgFontPuts(float x, float y, float scale, uint32_t color, const cha
     for (const char *p = s; *p; p++) {
         char ch = *p;
         if (is_printable(ch)) {
-            if (append_glyph(cursor_x_ndc, cursor_y_ndc, scale, (uint8_t)ch, &col) != 0)
-                break;  /* vertex pool exhausted */
+            if (g_dbgfont.used == g_dbgfont.limit) return CELL_ERROR_CAST(0x80510106);
+            g_dbgfont.batch[g_dbgfont.used++] =
+                (Glyph){cursor_x_ndc, cursor_y_ndc, scale, rgba, (uint8_t)ch};
             cursor_x_ndc += kern_w;
             written++;
         } else if (ch == '\n') {
@@ -394,20 +340,169 @@ int32_t cellDbgFontPrintf(float x, float y, float scale, uint32_t color, const c
 /*   FIFO submit                                                      */
 /* ------------------------------------------------------------------ */
 
+/* Interleaved vertices for the short, vertex-array recording. */
+typedef struct {
+    float x, y;
+    uint32_t rgba;
+    uint16_t u, v;
+} Vertex;
+
+_Static_assert(sizeof(Vertex) == 16, "one quad must occupy 64 bytes");
+
+static void write_quads(Vertex *v, const Glyph *glyphs, unsigned count)
+{
+    for (unsigned i = 0; i < count; ++i) {
+        const Glyph *g = &glyphs[i];
+        float x = g->x, y = g->y;
+        float right = x + snap_len(DBGFONT_GLYPH_NDC_W * g->scale, g_dbgfont.half_w);
+        float bottom = y - snap_len(DBGFONT_GLYPH_NDC_H * g->scale, g_dbgfont.half_h);
+        GlyphUV t = uv[g->code];
+        uint32_t c = g->rgba;
+        *v++ = (Vertex){x,     y,      c, t.left,  t.top};
+        *v++ = (Vertex){right, y,      c, t.right, t.top};
+        *v++ = (Vertex){right, bottom, c, t.right, t.bottom};
+        *v++ = (Vertex){x,     bottom, c, t.left,  t.bottom};
+    }
+}
+
+static uint32_t room(const gcmContextData *ctx)
+{
+    uintptr_t here = (uintptr_t)ctx->current, end = (uintptr_t)ctx->end;
+    return here && end > here ? (uint32_t)((end - here) / sizeof(uint32_t)) : 0;
+}
+
+/* Internal diagnostics for the recording and FIFO tests. */
+unsigned ps3tc_dbgfont_immediate_count;
+unsigned ps3tc_dbgfont_short_count;
+
+static int draw_recorded(gcmContextData *dst, gcmContextData *state)
+{
+    const uint32_t off = g_dbgfont.atlas_off + CELL_DBGFONT_TEXTURE_SIZE;
+    rsxBindVertexArrayAttrib(state, g_dbgfont.pos_attrib, 0, off,
+                             sizeof(Vertex), 2, CELL_GCM_VERTEX_F, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(state, g_dbgfont.col_attrib, 0, off + offsetof(Vertex, rgba),
+                             sizeof(Vertex), 4, CELL_GCM_VERTEX_UB, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(state, g_dbgfont.uv_attrib, 0, off + offsetof(Vertex, u),
+                             sizeof(Vertex), 2, CELL_GCM_VERTEX_SF, GCM_LOCATION_RSX);
+
+    /* rsxDrawVertexArray already sends the three 0x1714 invalidations.
+     * Add 0x1710 in front where possible. Preserve the historical minimum
+     * length of an exact-fit recording. */
+    uint32_t *extra = state->current;
+    *state->current++ = PS3TC_GCM_METHOD(NV40TCL_VTX_CACHE_INVALIDATE2, 1);
+    *state->current++ = 0;
+    rsxDrawVertexArray(state, GCM_TYPE_QUADS, 0, 4u * g_dbgfont.used);
+    uint32_t count = (uint32_t)(state->current - state->begin);
+    if (room(dst) < count) {
+        if (room(dst) >= count - 2u) {
+            memmove(extra, extra + 2, (state->current - extra - 2) * sizeof(*extra));
+            count -= 2;
+        } else if (!dst->callback || ps3tc_gcm_invoke_callback(dst, count) != 0 ||
+                   room(dst) < count) {
+            return -1;
+        }
+    }
+    write_quads((Vertex *)(g_dbgfont.atlas_mem + CELL_DBGFONT_TEXTURE_SIZE),
+                g_dbgfont.batch, g_dbgfont.used);
+    memcpy(dst->current, state->begin, count * sizeof(uint32_t));
+    dst->current += count;
+    ++ps3tc_dbgfont_short_count;
+    return 0;
+}
+
+/* Begin (including the vertex cache invalidation) and end take eight
+ * words together. Each corner has two 2f methods. A colour change takes
+ * one 4ub method, including the first colour of every chunk. */
+enum { CHUNK_QUADS = 64, DRAW_WORDS = 8, QUAD_WORDS = 24, COLOR_WORDS = 2 };
+
+static unsigned chunk_words(const Glyph *g, unsigned n)
+{
+    unsigned words = DRAW_WORDS + QUAD_WORDS * n + COLOR_WORDS;
+    for (unsigned i = 1; i < n; ++i)
+        if (g[i].rgba != g[i-1].rgba) words += COLOR_WORDS;
+    return words;
+}
+
+static inline void corner(gcmContextData *part, float x, float y, float u, float v)
+{
+    /* Position completes the vertex. These emitters write directly into
+     * the previously reserved chunk without a callback per attribute. */
+    ps3tc_gcm_state_vertex_data_2f_unsafe(part, g_dbgfont.uv_attrib, (float[]){u, v});
+    ps3tc_gcm_state_vertex_data_2f_unsafe(part, g_dbgfont.pos_attrib, (float[]){x, y});
+}
+
+static void emit_chunk(gcmContextData *part, const Glyph *glyphs, unsigned n)
+{
+    cellGcmSetDrawBegin(part, GCM_TYPE_QUADS);
+    for (unsigned i = 0; i < n; ++i) {
+        const Glyph *g = &glyphs[i];
+        if (!i || g->rgba != g[-1].rgba)
+            ps3tc_gcm_state_vertex_data_4ub_unsafe(part, g_dbgfont.col_attrib,
+                                                   (const uint8_t *)&g->rgba);
+        float x = g->x, y = g->y;
+        float right = x + snap_len(DBGFONT_GLYPH_NDC_W * g->scale, g_dbgfont.half_w);
+        float bottom = y - snap_len(DBGFONT_GLYPH_NDC_H * g->scale, g_dbgfont.half_h);
+        const GlyphUV *t = &uv[g->code];
+        corner(part, x, y, t->u0, t->v0);
+        corner(part, right, y, t->u1, t->v0);
+        corner(part, right, bottom, t->u1, t->v1);
+        corner(part, x, bottom, t->u0, t->v1);
+    }
+    cellGcmSetDrawEnd(part);
+}
+
+static int submit(gcmContextData *dst, gcmContextData *state)
+{
+    unsigned prefix = (unsigned)(state->current - state->begin);
+    const Glyph *batch = g_dbgfont.batch;
+    unsigned used = g_dbgfont.used;
+    /* Only the default FIFO may wrap between chunks. A custom context
+     * must hold the entire draw before we write the first word. */
+    if (dst->callback != (gcmContextCallback)(uintptr_t)lv2_fn_to_callback_ea(ps3tc_fifo_wrap_callback)) {
+        unsigned words = prefix;
+        for (unsigned i = 0; i < used; i += CHUNK_QUADS) {
+            unsigned n = used - i;
+            words += chunk_words(batch + i, n > CHUNK_QUADS ? CHUNK_QUADS : n);
+            if (words > room(dst)) return draw_recorded(dst, state);
+        }
+    }
+    uint32_t *out = ps3tc_gcm_reserve(dst, prefix);
+    if (!out) return -1;
+    memcpy(out, state->begin, prefix * sizeof(*out));
+    for (unsigned i = 0; i < used; i += CHUNK_QUADS) {
+        unsigned n = used - i;
+        if (n > CHUNK_QUADS) n = CHUNK_QUADS;
+        unsigned words = chunk_words(batch + i, n);
+        uint32_t *p = ps3tc_gcm_reserve(dst, words);
+        if (!p) return -1;
+        gcmContextData part = *dst;
+        part.current = part.begin = p;
+        part.end = p + words;
+        part.callback = NULL;
+        emit_chunk(&part, batch + i, n);
+    }
+    ++ps3tc_dbgfont_immediate_count;
+    return 0;
+}
+
+
 int32_t cellDbgFontDrawGcm(void)
 {
     if (!g_dbgfont.initialized) return -1;
 
-    /* Render all active console ring-buffers first.  Each console
-     * feeds its lines through cellDbgFontPuts, which batches quads
-     * into the vertex pool.  Then the remaining code draws all the
-     * quads in a single FIFO submit. */
+    gcmContextData *dst = gCellGcmCurrentContext;
+    if (!dst) return -1;
+    unsigned pending = g_dbgfont.used;
     _cellDbgFontDrawConsoles();
+    if (!g_dbgfont.used) return 0;
 
-    if (g_dbgfont.num_verts == 0) return 0;
-
-    gcmContextData *ctx = gCellGcmCurrentContext;
-    if (!ctx) return -1;
+    /* Stage the renderer state. Both submission paths can
+     * determine the exact space required before touching a recording. */
+    gcmContextData scratch = *dst;
+    scratch.begin = scratch.current = g_dbgfont.commands;
+    scratch.end = scratch.begin + g_dbgfont.command_words;
+    scratch.callback = NULL;
+    gcmContextData *ctx = &scratch;
 
     /* Overlay render state: alpha-blend on, depth-test off, no logic
      * op, no depth write.  Matches the PSL1GHT renderer. */
@@ -462,26 +557,10 @@ int32_t cellDbgFontDrawGcm(void)
                        GCM_TEXTURE_UNSIGNED_REMAP_NORMAL,
                        GCM_TEXTURE_ZFUNC_LESS, 0);
 
-    /* Bind the vertex-attribute streams -- each attribute reads from a
-     * contiguous, tightly-packed array at its own RSX IO offset. */
-    rsxBindVertexArrayAttrib(ctx, g_dbgfont.pos_attrib, 0, g_dbgfont.pos_off,
-                             sizeof(DbgPos), 3, GCM_VERTEX_DATA_TYPE_F32,
-                             GCM_LOCATION_RSX);
-    rsxBindVertexArrayAttrib(ctx, g_dbgfont.uv_attrib, 0, g_dbgfont.uv_off,
-                             sizeof(DbgUV), 2, GCM_VERTEX_DATA_TYPE_F32,
-                             GCM_LOCATION_RSX);
-    rsxBindVertexArrayAttrib(ctx, g_dbgfont.col_attrib, 0, g_dbgfont.col_off,
-                             sizeof(DbgColor), 4, GCM_VERTEX_DATA_TYPE_F32,
-                             GCM_LOCATION_RSX);
-
-    rsxDrawVertexArray(ctx, GCM_TYPE_QUADS, 0, (uint32_t)g_dbgfont.num_verts);
-    rsxInvalidateVertexCache(ctx);
-
-    /* Reset for next frame.  We don't wait here -- the caller's flip
-     * path handles GPU/PPU synchronisation.  Next frame's Puts/Printf
-     * calls overwrite the vertex pool in place. */
-    g_dbgfont.num_verts = 0;
-    return 0;
+    int result = submit(dst, ctx);
+    /* On retry the consoles will be appended again. */
+    g_dbgfont.used = result ? pending : 0;
+    return result;
 }
 
 /* ------------------------------------------------------------------ */

@@ -15,6 +15,31 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Two LV2 memory samples expect what a PS3 answers, not only what RPCS3 answers.**
+  In `hello-ppu-lv2-mmapper`, four invalid calls accept the PS3 code or the RPCS3
+  code and print which one came back. `hello-ppu-lv2-vm` uses a 2 MB memory
+  container: with 1 MB a PS3 refuses `sys_vm_lock` with 0x8001000a.
+- **`hello-ppu-event-flag` waits for its workers before it ends.** It destroyed
+  the event flags while a worker could still wait on them, which then printed
+  error 80010005.
+- **`hello-spu` and `hello-spurs-getters` no longer write past their result.**
+  The SPU wrote 16 bytes into a 4-byte variable and 64 bytes into a 56-byte one.
+  Both now have the size of the transfer.
+- **Debug text no longer mixes frames on the default command buffer.**
+  Each draw carries its own vertices, and larger text buffers can hold more
+  characters. A custom or recorded buffer with too little room for immediate
+  text still needs a finish before the next text draw. Drawing text into a
+  full buffer without a callback returns an error instead of stopping the
+  program.
+- **`rsx-cg-compiler` marks an output that a shader never writes as unused.**
+  The parameter list of the compiled shader said every `out` parameter was in
+  use. Now a write that can never run, for example in `if (0)`, does not count,
+  as in the established compiler. The shader code itself is unchanged.
+- **RSX command buffers handle a missing or unsuccessful refill callback.**
+  A full buffer could stop the program, write past the end or leave it
+  waiting forever. Checked commands now skip a packet that does not fit.
+  If the reference packet cannot be written, `rsxFinish` returns without
+  waiting and the GPU may still be busy.
 - Packaging the same Windows SDK files from the same commit now produces a byte-identical zip regardless of access times or file creation order.
 
 ## [v0.40.0] — 2026-12-31
