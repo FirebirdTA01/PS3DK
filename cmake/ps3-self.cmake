@@ -504,6 +504,7 @@ function(ps3_add_prx target)
     if(NOT TARGET ${target})
         message(FATAL_ERROR "ps3_add_prx: target '${target}' does not exist")
     endif()
+    set_property(TARGET ${target} PROPERTY _ps3dk_prx TRUE)
     # NAME / VERSION / ATTRIBUTES may instead come from SYS_MODULE_INFO in the
     # module source (<sys/moduleexport.h>); prx-gen refuses a module that
     # declares neither a name here nor one in its source, and one whose

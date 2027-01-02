@@ -13,6 +13,21 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- Enable the loader hook for PPU programs with `-DPS3_LOADER_HOOK=ON` in CMake
+  or `make -B PS3_LOADER_HOOK=ON` with PSL1GHT. The default is `OFF`.
+  The SDK includes the hook sources and prebuilt ILP32 and LP64 archives.
+  Tested on a PS3 with the hook: six samples from this SDK, the PSL1GHT port
+  `spudma` and a C program that calls `sys_process_exit(0)` directly all return
+  to the loader.
+
+### Changed
+
+- `hook-check.py` now finds the object that defines `main` on the program's link line.
+- The SDK now includes `.ps3sdk-version` for version checks outside a checkout
+  and `tools/ps3dk-run/` for the loader hook and its checks.
+
 ### Fixed
 
 - **Two LV2 memory samples expect what a PS3 answers, not only what RPCS3 answers.**
@@ -22,9 +37,23 @@ The version stamped into builds is generated from the most recent
 - **`hello-ppu-event-flag` waits for its workers before it ends.** It destroyed
   the event flags while a worker could still wait on them, which then printed
   error 80010005.
+- **Ten samples no longer hide errors.** Nine samples went on after a system module
+  failed to load; they now name the module and stop. `hello-ppu-adec`, `-celp8enc`,
+  `-celpenc` and `-pngenc` say "all tests passed" only when every call succeeded.
+  `hello-ppu-atrac3multi` and `-atrac3plus` get no sound data on purpose and now
+  check for the error codes a PS3 returns for that. `hello-event-port-spu` calls
+  0x8001000a by its right name, EBUSY.
+- **`hello-ppu-libm-sysnames` passes at `-O3`.** It compared vectors through
+  `uint32_t` pointers, which breaks the C aliasing rule; the compiler then left
+  zeros in the reference values and 113 of 822 checks failed. The library was
+  never wrong. Code of your own that does this needs `memcpy` or
+  `-fno-strict-aliasing`.
 - **`hello-spu` and `hello-spurs-getters` no longer write past their result.**
   The SPU wrote 16 bytes into a 4-byte variable and 64 bytes into a 56-byte one.
   Both now have the size of the transfer.
+- Loader hook: a program with the hook that runs without the PS3DK loader, for
+  example in RPCS3, finds its files under `/app_home`.  Until now the hook
+  reported every such file as missing when no host served the data.
 - **Debug text no longer mixes frames on the default command buffer.**
   Each draw carries its own vertices, and larger text buffers can hold more
   characters. A custom or recorded buffer with too little room for immediate
@@ -35,6 +64,21 @@ The version stamped into builds is generated from the most recent
   The parameter list of the compiled shader said every `out` parameter was in
   use. Now a write that can never run, for example in `if (0)`, does not count,
   as in the established compiler. The shader code itself is unchanged.
+- **A helper function in a shader no longer overwrites a shader output.** When a
+  helper had an `out` or `inout` parameter with a semantic, for example
+  `out float a : DEPTH`, `rsx-cg-compiler` wrote that output for real. The
+  semantic of a helper parameter now has no effect. Shaders with such a helper
+  must be compiled again.
+- **`rsx-cg-compiler` accepts `DEPR` for `DEPTH` and `PSIZ` for `PSIZE`.** They were
+  refused before. A vertex output `TEX<N>` is now recorded as `TEXCOORD<N>`, so a
+  lookup by resource finds it.
+- **`rsx-cg-compiler` ignores unknown directives in a switched-off block.** A line
+  like `#frob` inside `#if 0` stopped the compiler with an error. In code that is
+  compiled, an unknown directive is still an error.
+- **The return value of a shader with `out` parameters is in its parameter list.**
+  A fragment program like `float4 main(..., out float d : DEPTH) : COLOR` listed
+  only `d`. Depth outputs also have the right type there, and the write of an
+  `inout` parameter is no longer listed as a second return value.
 - **RSX command buffers handle a missing or unsuccessful refill callback.**
   A full buffer could stop the program, write past the end or leave it
   waiting forever. Checked commands now skip a packet that does not fit.
@@ -49,6 +93,7 @@ The version stamped into builds is generated from the most recent
   that is compiled with `-O3`.
   gcc-16.x patches spu 0062 to 0064. Tests: `tests/sdk/spu-o3-loops-test.sh`
   and `tests/regression/spu-o3-loops`.
+- Packaging the same Windows SDK files from the same commit now produces a byte-identical zip regardless of access times or file creation order.
 
 ## [v0.40.0] — 2026-12-31
 

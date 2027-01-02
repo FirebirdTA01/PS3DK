@@ -31,17 +31,23 @@ int main(void)
 
     rc = cellSysmoduleLoadModule(CELL_SYSMODULE_ADEC);
     printf("[hello-ppu-adec] cellSysmoduleLoadModule(ADEC) = %08x\n", (unsigned)rc);
-    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED && rc != CELL_SYSMODULE_ERROR_FATAL)
+    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED) {
+        printf("[hello-ppu-adec] FAIL: load ADEC = %08x\n", (unsigned)rc);
         return 1;
+    }
 
     /* Query memory requirements for LPCM decoder. */
     CellAdecType type;
     type.audioCodecType = CELL_ADEC_TYPE_LPCM_PAMF;
 
-    CellAdecAttr attr;
+    CellAdecAttr attr{};
     rc = cellAdecQueryAttr(&type, &attr);
     printf("[hello-ppu-adec] cellAdecQueryAttr(LPCM) = %08x, mem=%u\n",
            (unsigned)rc, attr.workMemSize);
+    if (rc != CELL_OK) {
+        printf("[hello-ppu-adec] FAIL: cellAdecQueryAttr\n");
+        return 1;
+    }
 
     /* Allocate and open a decoder instance. */
     uint8_t *mem = (uint8_t *)malloc(attr.workMemSize ? attr.workMemSize : 65536);
@@ -56,17 +62,22 @@ int main(void)
     cb.callbackFunc = adec_cb_msg;
     cb.callbackArg  = NULL;
 
-    CellAdecHandle handle;
+    CellAdecHandle handle{};
     rc = cellAdecOpen(&type, &res, &cb, &handle);
     printf("[hello-ppu-adec] cellAdecOpen = %08x, handle=%08x\n",
            (unsigned)rc, handle);
 
+    /* rc keeps the first error: Close runs only after a good Open. */
     if (rc == CELL_OK) {
         rc = cellAdecClose(handle);
         printf("[hello-ppu-adec] cellAdecClose = %08x\n", (unsigned)rc);
     }
 
     free(mem);
+    if (rc != CELL_OK) {
+        printf("[hello-ppu-adec] FAIL: open or close = %08x\n", (unsigned)rc);
+        return 1;
+    }
     printf("[hello-ppu-adec] all tests passed\n");
     return 0;
 }

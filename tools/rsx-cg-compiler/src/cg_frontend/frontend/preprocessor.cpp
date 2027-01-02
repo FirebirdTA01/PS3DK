@@ -536,7 +536,8 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 	}
 	else
 	{
-		throw std::runtime_error("Unknown Preprocessor Directive: " + cmd);
+		if(conditionalStack.empty() || conditionalStack.top().active)
+			throw std::runtime_error("Unknown Preprocessor Directive: " + cmd);
 	}
 }
 

@@ -26,6 +26,18 @@
 #define HELLO_LIBM_SYSNAMES_INTERNAL_H
 
 #include <altivec.h>
+#include <stdint.h>
+#include <string.h>
+
+/* The bits of one 32-bit lane.  Copied with memcpy: reading a vector through
+ * a uint32_t pointer breaks the aliasing rule, and GCC -O3 then compares
+ * values that were never stored. */
+static inline uint32_t msys_lane(const void *vec, int lane)
+{
+    uint32_t bits;
+    memcpy(&bits, (const char *)vec + 4 * lane, sizeof bits);
+    return bits;
+}
 
 /* Counters owned by main.c. */
 extern int msys_failures;

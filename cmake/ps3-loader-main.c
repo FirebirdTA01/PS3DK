@@ -1,11 +1,5 @@
-/* Entry point that run-hook-inject.cmake adds to a sample: starts the
-   ps3dk-run hook, then runs the sample's own main with the arguments the
-   hook leaves: the process's argv with the hook's --ps3dk-run= marker
-   removed.  Built as C or C++ to match the sample, so the name links either
-   way.  The hook reports the sample's exit status.
-
-   The linker's --wrap=main gives this file the entry point; the sample's
-   object defines main. */
+/* The loader consumes its marker and forwards the remaining arguments
+   to the program through the linker's --wrap=main entry point. */
 #include <stdio.h>
 
 #include "ps3dk_run_hook.h"

@@ -517,10 +517,13 @@ jobs:
       # cut/ack and lifecycle controls, plain, ASan+UBSan and TSan, plus TSan mutants of the snapshot handoff.
       - name: Function-path runtime host test
         run: |
+          python3 tests/sdk/loader-hook-samples.py --suite inventory
+          python3 tests/host/loader-hook-option-test.py
           python3 tests/host/run-hook-inject-test.py
           python3 tests/host/run-hook-inject-argv-test.py
           python3 tests/host/ps3dk-run-crypto-test.py
           bash tests/host/prn-io-test.sh
+          bash tests/host/ps3dk-run-appfs-test.sh
           bash tests/host/ps3dk-run-loader-state-test.sh
           python3 samples/profiling/heterogeneous-workload/tests/test_func_verify.py
           python3 tests/host/ps3dk-prof-runtime/func-test.py --out "$RUNNER_TEMP/func-plain"
@@ -965,6 +968,12 @@ jobs:
 
       - name: Check unwritten output isReferenced against the established compiler
         run: bash tests/shader-compiler/unwritten-outputs-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Output semantic names DEPR, PSIZ and vertex TEX<N> reach the usual resource
+        run: bash tests/shader-compiler/output-semantic-names-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: The out parameters of a helper function are not shader outputs
+        run: bash tests/shader-compiler/helper-output-semantics-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
       - name: Varying matrix inputs lower to consecutive row slots on both profiles
         run: bash tests/shader-compiler/varying-matrix-input-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
@@ -1933,6 +1942,8 @@ jobs:
       # SDK install put there, never nested as cmake/cmake.
       - name: Test the packaged cmake/ layout and its release-tree check
         run: bash tests/host/release-tree-cmake-layout-test.sh
+      - name: Check Windows SDK zip order and timestamps
+        run: python3 tests/host/release-zip-times-test.py
       # The Windows release tree must ship ppu/bin/powerpc64-ps3-elf-gdb.exe
       # (a ppu_bin manifest row): the shipped PPU GDB is the top gap for engine
       # ports, and the manifest is the single source of truth both validators read.
@@ -3362,6 +3373,8 @@ jobs:
         run: bash tests/shader-compiler/preprocessor-integer-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "File and line after #line and other lines with #"
         run: bash tests/shader-compiler/line-directive-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "Unknown directives in a switched-off #if block are ignored"
+        run: bash tests/shader-compiler/inactive-directive-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Qualifiers in any order, and struct S as a type
         run: bash tests/shader-compiler/declaration-qualifier-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Functions that return a struct, their parameter or another result
@@ -3578,6 +3591,25 @@ jobs:
         env:
           PS3TC_ADVERSARY_VERBOSE: "1"
         run: bash tests/shader-compiler/refusal-status-adversary-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+  loader-hook-smoke:
+    name: Loader hook on the published SDK
+    timeout-minutes: 10
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the fixed sample set with this checkout's CMake files and hook
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Raise both pins when a smoke sample or the hook needs newer SDK symbols.
+          $zip = 'ps3-sdk-v0.40.0-windows-x86_64.zip'
+          gh release download v0.40.0 --pattern $zip
+          if ($LASTEXITCODE) { throw 'SDK download failed' }
+          ./tests/sdk/loader-hook-package.ps1 -Suite smoke -Zip $zip -Sha256 a3411d1ea0a080e37f722edd946eda24b29ad9795eb1310aeabd5ca024c95172
 
   host-tools-windows:
     name: Host tools build (windows mingw64)
