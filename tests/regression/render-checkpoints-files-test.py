@@ -73,8 +73,10 @@ def main():
           "expected only %s to fail, got %s"
           % (KNOWN_WITHOUT_CAPTURE, parse_failures))
 
-    shipped = [os.path.join(d, f) for d, _, names in os.walk(SAMPLES)
-               for f in names if "checkpoints" in f]
+    # The path below samples/, so that a copied folder counts as well.
+    shipped = [path for path in (os.path.relpath(os.path.join(d, f), SAMPLES)
+                                 for d, _, names in os.walk(SAMPLES) for f in names)
+               if "checkpoints" in path.casefold()]
     check("not-in-samples", not shipped, "would ship with the SDK: %s" % shipped)
 
     print("%d checks, %d failed" % (CHECKS, len(FAILURES)))
