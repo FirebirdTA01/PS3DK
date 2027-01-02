@@ -1,4 +1,5 @@
 #include "lexer.h"
+#include <cstring>
 #include <cctype>
 #include <algorithm>
 #include <sstream>
@@ -218,7 +219,9 @@ std::unordered_map<std::string, TokenType> Lexer::makeKeywords() {
 
 bool Lexer::parseLineMarker(const std::string& directive,
                             int& lineOut,
-                            std::string& fileOut)
+                            std::string& fileOut,
+                            bool* bareOut,
+                            std::string* reasonOut)
 {
     // Accepts `#line 12 "file"` and the bare `# 12 "file"` form.  Anything
     // else - #pragma above all - is rejected: a directive we do not
@@ -244,15 +247,62 @@ bool Lexer::parseLineMarker(const std::string& directive,
     if (i >= directive.size() || !std::isdigit(static_cast<unsigned char>(directive[i])))
         return false;
 
-    long value = 0;
-    while (i < directive.size() && std::isdigit(static_cast<unsigned char>(directive[i])))
+    const auto at = [&](size_t k) {
+        return k < directive.size() ? static_cast<unsigned char>(directive[k]) : 0;
+    };
+    const auto malformed = [&](const std::string& reason) {
+        if (reasonOut) *reasonOut = reason;
+        return false;
+    };
+
+    // The number is read as a whole, as on the established compiler.
+    int base = 10;
+    if (at(i) == '0' && (at(i + 1) == 'x' || at(i + 1) == 'X'))
     {
-        value = value * 10 + (directive[i] - '0');
-        if (value > 100000000L)  // absurd; refuse rather than wrap
-            return false;
-        i++;
+        base = 16;
+        i += 2;
+        if (!std::isxdigit(at(i)))
+            return malformed("error in hex constant");
     }
+    size_t end = i;
+    while (base == 16 ? std::isxdigit(at(end)) : std::isdigit(at(end)))
+        end++;
+
+    if (base == 10)
+    {
+        // `30.5`, `30f`, `30h`, `30x` and `30e0` are not integers: the line
+        // says nothing.  This comes before the octal check, `09.5` is fine.
+        const int next = at(end);
+        if (next != 0 && std::strchr(".fFhHxX", next))
+            return false;
+        if (next == 'e' || next == 'E')
+        {
+            const bool sign = at(end + 1) == '+' || at(end + 1) == '-';
+            return std::isdigit(at(end + (sign ? 2 : 1)))
+                ? false : malformed("error in floating point exponent");
+        }
+        if (at(i) == '0' && end > i + 1)
+            base = 8;
+    }
+
+    unsigned long long value = 0;
+    for (; i < end; i++)
+    {
+        const int c = at(i);
+        if (base == 8 && c > '7')
+            return malformed(std::string("invalid digit '") + static_cast<char>(c) + "' in octal constant");
+        value = value * base + (std::isdigit(c) ? c - '0' : std::tolower(c) - 'a' + 10);
+        if (value > 0xFFFFFFFFULL)
+            return malformed("integer constant overflow");
+    }
+    while (at(i) == 'u' || at(i) == 'U')
+        i++;
+    if (std::isalpha(at(i)))
+        return malformed(std::string("invalid char '") + static_cast<char>(at(i)) + "' in integer constant suffix");
+    if (value > 100000000ULL)  // absurd; refuse rather than wrap
+        return false;
     lineOut = static_cast<int>(value);
+    if (bareOut) *bareOut = i >= directive.size();
 
     // The optional file name follows, quoted.  A marker with no name leaves
     // the current file alone, which is the C rule.

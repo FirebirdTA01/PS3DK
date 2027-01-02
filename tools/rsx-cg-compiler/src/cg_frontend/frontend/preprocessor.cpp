@@ -177,8 +177,9 @@ std::string Preprocessor::process(const std::string& source, const std::string& 
 			// by one like any other.
 			int markerLine = 0;
 			std::string markerFile;
+			bool bare = false;
 			const bool isMarker =
-				Lexer::parseLineMarker(trimmedLine, markerLine, markerFile);
+				Lexer::parseLineMarker(trimmedLine, markerLine, markerFile, &bare);
 			processDirective(trimmedLine, output, logicalFile, logicalLine);
 			if (isMarker && active)
 			{
@@ -188,8 +189,6 @@ std::string Preprocessor::process(const std::string& source, const std::string& 
 				// next line is one less than the marker says - `#line 7` gives
 				// __LINE__ 6 on the next line.  Match it.
 				// Anything after the number counts like a file name there.
-				const size_t digits = trimmedLine.find_first_of("0123456789");
-				const bool bare = trimmedLine.find_first_not_of("0123456789", digits) == std::string::npos;
 				logicalLine = bare ? markerLine - 1 : markerLine;
 				if (!markerFile.empty())
 					logicalFile = markerFile;
@@ -513,8 +512,11 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 			// no name says nothing, as on the established compiler.
 			int markerLine = 0;
 			std::string markerFile;
-			if (Lexer::parseLineMarker(directive, markerLine, markerFile))
+			std::string reason;
+			if (Lexer::parseLineMarker(directive, markerLine, markerFile, nullptr, &reason))
 				output += directive + "\n";
+			else if (!reason.empty())
+				throw std::runtime_error(currentFile + ":" + std::to_string(lineNum) + ": " + reason);
 		}
 	}
 	else if (cmd == "error")

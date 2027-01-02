@@ -144,10 +144,16 @@ public:
 	// Parse `#line N "file"` or the bare `# N "file"`.  Public and static
 	// because the preprocessor has to recognise the same markers it passes
 	// through - two parsers for one syntax is two answers to one question.
+	// bareOut (if not null): true when nothing follows the number (a u
+	// suffix belongs to the number).  reasonOut (if not null): filled with
+	// a message when the marker is malformed (invalid suffix, bad octal,
+	// hex error, overflow).
 	static bool parseLineMarker(
 		const std::string& directive,
 		int& lineOut,
-		std::string& fileOut);
+		std::string& fileOut,
+		bool* bareOut = nullptr,
+		std::string* reasonOut = nullptr);
 
 private:
 	std::string source;
