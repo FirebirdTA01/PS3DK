@@ -35,6 +35,21 @@ The version stamped into builds is generated from the most recent
   The parameter list of the compiled shader said every `out` parameter was in
   use. Now a write that can never run, for example in `if (0)`, does not count,
   as in the established compiler. The shader code itself is unchanged.
+- **A helper function in a shader no longer overwrites a shader output.** When a
+  helper had an `out` or `inout` parameter with a semantic, for example
+  `out float a : DEPTH`, `rsx-cg-compiler` wrote that output for real. The
+  semantic of a helper parameter now has no effect. Shaders with such a helper
+  must be compiled again.
+- **`rsx-cg-compiler` accepts `DEPR` for `DEPTH` and `PSIZ` for `PSIZE`.** They were
+  refused before. A vertex output `TEX<N>` is now recorded as `TEXCOORD<N>`, so a
+  lookup by resource finds it.
+- **`rsx-cg-compiler` ignores unknown directives in a switched-off block.** A line
+  like `#frob` inside `#if 0` stopped the compiler with an error. In code that is
+  compiled, an unknown directive is still an error.
+- **The return value of a shader with `out` parameters is in its parameter list.**
+  A fragment program like `float4 main(..., out float d : DEPTH) : COLOR` listed
+  only `d`. Depth outputs also have the right type there, and the write of an
+  `inout` parameter is no longer listed as a second return value.
 - **RSX command buffers handle a missing or unsuccessful refill callback.**
   A full buffer could stop the program, write past the end or leave it
   waiting forever. Checked commands now skip a packet that does not fit.

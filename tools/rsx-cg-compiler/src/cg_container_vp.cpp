@@ -20,9 +20,7 @@
  *       POSITION  / HPOS      → CG_HPOS    = 0x8c3
  *       COLOR     / COL0      → CG_COL0    = 0x8c5
  *       COLOR1    / COL1      → CG_COL1    = 0x8c6
- *       TEXCOORDn / TEXn      → CG_TEX0+n  = 0x883+n  (note: VP's
- *                                                       TEX0 vs FP's
- *                                                       TEXCOORD0)
+ *       TEXCOORDn / TEXn      → CG_TEXCOORD0+n = 0xc94+n
  *       CLP0                 → CG_CLP0    = 0x906
  *
  *     Uniforms land in the const bank (C[0..511]):
@@ -49,6 +47,7 @@
 #include "compact_parameter_tree.h"
 #include "fp_sampler_bindings.h"
 #include "uniform_bindings.h"
+#include "output_semantic_names.h"
 
 #include "ir.h"
 
@@ -86,7 +85,6 @@ constexpr uint32_t kCgNoAttribute = 3256u;  // 0x0cb8 — an unread implicit inp
 constexpr uint32_t kCgAttr3       = 2116u;  // 0x0844 — VP COLOR input
 constexpr uint32_t kCgAttr8       = 2121u;  // 0x0848 — VP TEXCOORD0 input
 constexpr uint32_t kCgConst       = 2178u;  // 0x0882 — uniform const-bank slot
-constexpr uint32_t kCgTex0        = 2179u;  // 0x0883 — VP TEX/TEXCOORD output
 constexpr uint32_t kCgHpos        = 2243u;  // 0x08c3 — VP POSITION output
 constexpr uint32_t kCgCol0        = 2245u;  // 0x08c5 — VP COL0 output
 constexpr uint32_t kCgClp0        = 2310u;  // 0x0906 — VP CLP0 output
@@ -273,20 +271,13 @@ uint32_t vpInputResource(const std::string& semUpper, int semIndex)
     return indexed ? kCgNoAttribute : 0u;   // past the last slot (measured)
 }
 
-// CG_TEXCOORD0..7 — VP output binding code emitted when the source
-// uses the `TEXCOORD<N>` spelling (3220+N).  Distinct from CG_TEX0
-// (2179+N), which the established compiler picks when the source spells
-// the semantic as `TEX<N>`.  We honour the source spelling so the
-// container is byte-exact against the established compiler.
+// The resource of a TEXCOORD<N> output is 3220 + N.
 constexpr uint32_t kCgTexCoord0 = 3220u;  // 0x0c94
 
-// VP output semantic → CGresource.  `rawSpelling` carries the user's
-// original lexeme (e.g. "TEXCOORD0" vs "TEX0") so we can pick between
-// CG_TEXCOORD<N> (0x0c94) and CG_TEX<N> (0x0883) per the established compiler
-// compiler's encoding table.  `semUpper` is the digit-stripped form.
-uint32_t vpOutputResource(const std::string& semUpper, int semIndex,
-                          const std::string& rawSpelling = std::string{})
+// VP output semantic → CGresource.  `semUpperIn` is the digit-stripped form.
+uint32_t vpOutputResource(const std::string& semUpperIn, int semIndex)
 {
+    const std::string semUpper = rsx_cg::canonicalOutputSemanticName(semUpperIn);
     if (semUpper == "POSITION" || semUpper == "HPOS")
         return kCgHpos;
     if (semUpper == "COLOR" || semUpper == "COL")
@@ -296,19 +287,9 @@ uint32_t vpOutputResource(const std::string& semUpper, int semIndex,
         return kCgCol0 + 2 + (semIndex == 1 ? 1 : 0);
     if (semUpper == "TEXCOORD" || semUpper == "TEX")
     {
-        // Source spelling decides the bank: "TEXCOORD<N>" → CG_TEXCOORD0,
-        // "TEX<N>" → CG_TEX0.  Default to CG_TEX0 if the spelling is
-        // ambiguous (e.g. the IR didn't carry a raw name through).
-        const bool wroteTexCoord =
-            rawSpelling.size() >= 8 &&
-            (rawSpelling[0] == 'T' || rawSpelling[0] == 't') &&
-            std::equal(rawSpelling.begin(), rawSpelling.begin() + 8,
-                       "TEXCOORD",
-                       [](char a, char b) {
-                           return std::toupper(static_cast<unsigned char>(a))
-                                  == static_cast<unsigned char>(b);
-                       });
-        return (wroteTexCoord ? kCgTexCoord0 : kCgTex0) + semIndex;
+        // TEX<N> and TEXCOORD<N> are the same output resource, 3220 + N
+        // (measured); CG_TEX<N> is not used for an output.
+        return kCgTexCoord0 + semIndex;
     }
     if (semUpper == "CLP" && semIndex >= 0 && semIndex < 6)
         return kCgClp0 + semIndex;
@@ -611,7 +592,7 @@ VpContainerResult emitVertexContainerImpl(
     const auto appendVpVaryingMatrixOutputRows =
         [&](std::vector<ParamDesc>& dst, const ParamDesc& parent,
            const IRTypeInfo& matType, const std::string& semUpper,
-           int baseSemIdx, const std::string& rawSpelling) {
+           int baseSemIdx) {
             if (!matType.isMatrix() || matType.isArray()) return;
             const int rows = std::max(1, matType.matrixRows);
             const int cols = std::max(1, matType.matrixCols);
@@ -622,7 +603,7 @@ VpContainerResult emitVertexContainerImpl(
                 row.type = cgMatrixRowType(cols);
                 row.res  = (parent.res == kCgUnassignedRes)
                                ? kCgUnassignedRes
-                               : vpOutputResource(semUpper, baseSemIdx + r, rawSpelling);
+                               : vpOutputResource(semUpper, baseSemIdx + r);
                 dst.push_back(row);
             }
         };
@@ -866,8 +847,7 @@ VpContainerResult emitVertexContainerImpl(
                 const bool isOut = (p.storage == StorageQualifier::Out);
                 d.direction = isOut ? kCgOut : kCgIn;
                 const std::string semUpper = toUpper(p.semanticName);
-                d.res = isOut ? vpOutputResource(semUpper, p.semanticIndex,
-                                                 p.rawSemanticName)
+                d.res = isOut ? vpOutputResource(semUpper, p.semanticIndex)
                               : vpInputResource(semUpper, p.semanticIndex);
                 // An implicit input the program never reads binds nothing
                 // (bindImplicitAttributes cleared its ATTR): no resource.
@@ -899,7 +879,7 @@ VpContainerResult emitVertexContainerImpl(
                      p.type.isMatrix() && !p.type.isArray())
             {
                 appendVpVaryingMatrixOutputRows(params, d, p.type, toUpper(p.semanticName),
-                                                p.semanticIndex, p.rawSemanticName);
+                                                p.semanticIndex);
             }
         }
 
@@ -1052,12 +1032,10 @@ VpContainerResult emitVertexContainerImpl(
                     d.paramno   = kInvalidIndex;   // synthetic — no user param number
                     nameOutputMember(in, d.name, d.paramno);
                     d.res       = vpOutputResource(toUpper(in.semanticName),
-                                                   in.semanticIndex,
-                                                   "TEXCOORD");
+                                                   in.semanticIndex);
                     params.push_back(d);
                     appendVpVaryingMatrixOutputRows(params, d, in.resultType,
-                                                    toUpper(in.semanticName), in.semanticIndex,
-                                                    "TEXCOORD");
+                                                    toUpper(in.semanticName), in.semanticIndex);
                 }
             }
         }
@@ -1143,8 +1121,7 @@ VpContainerResult emitVertexContainerImpl(
             const bool isOut = (p.storage == StorageQualifier::Out);
             d.direction = isOut ? kCgOut : kCgIn;
             const std::string semUpper = toUpper(p.semanticName);
-            d.res = isOut ? vpOutputResource(semUpper, p.semanticIndex,
-                                             p.rawSemanticName)
+            d.res = isOut ? vpOutputResource(semUpper, p.semanticIndex)
                           : vpInputResource (semUpper, p.semanticIndex);
             if (!isOut && p.inferredSemantic && p.semanticName.empty())
                 d.res = kCgNoAttribute;
@@ -1176,7 +1153,7 @@ VpContainerResult emitVertexContainerImpl(
                  p.type.isMatrix() && !p.type.isArray())
         {
             appendVpVaryingMatrixOutputRows(params, d, p.type, toUpper(p.semanticName),
-                                            p.semanticIndex, p.rawSemanticName);
+                                            p.semanticIndex);
         }
     }
 
@@ -1339,13 +1316,11 @@ VpContainerResult emitVertexContainerImpl(
             d.direction = kCgOut;
             d.paramno   = kInvalidIndex;
             d.res       = vpOutputResource(toUpper(in.semanticName),
-                                           in.semanticIndex,
-                                           in.rawSemanticName);
+                                           in.semanticIndex);
             nameOutputMember(in, d.name, d.paramno);
             params.push_back(d);
             appendVpVaryingMatrixOutputRows(params, d, in.resultType,
-                                            toUpper(in.semanticName), in.semanticIndex,
-                                            in.rawSemanticName);
+                                            toUpper(in.semanticName), in.semanticIndex);
         }
     }
     }
@@ -1402,12 +1377,11 @@ VpContainerResult emitVertexContainerImpl(
                 d.var       = kCgVarying;
                 d.direction = kCgOut;
                 d.paramno   = kInvalidIndex;
-                d.res       = vpOutputResource(toUpper(declared.semanticName), declared.semanticIndex, declared.rawSemanticName);
+                d.res       = vpOutputResource(toUpper(declared.semanticName), declared.semanticIndex);
                 d.isReferenced = 0;
                 params.push_back(d);
                 appendVpVaryingMatrixOutputRows(params, d, declared.type,
-                                                toUpper(declared.semanticName), declared.semanticIndex,
-                                                declared.rawSemanticName);
+                                                toUpper(declared.semanticName), declared.semanticIndex);
             }
             for (const auto& unwritten : entry->unwrittenImplicitOutputs)
             {
@@ -1423,7 +1397,7 @@ VpContainerResult emitVertexContainerImpl(
                 d.isReferenced = 0;
                 params.push_back(d);
                 appendVpVaryingMatrixOutputRows(params, d, unwritten.type,
-                                                std::string{}, 0, std::string{});
+                                                std::string{}, 0);
             }
         }
         params.insert(params.end(), members.begin(), members.end());
@@ -1447,7 +1421,7 @@ VpContainerResult emitVertexContainerImpl(
         d.var = kCgVarying;
         d.direction = kCgOut;
         d.paramno = kInvalidIndex;
-        d.res = vpOutputResource(toUpper(output.semanticName), output.semanticIndex, output.rawSemanticName);
+        d.res = vpOutputResource(toUpper(output.semanticName), output.semanticIndex);
         d.isReferenced = 0;
         params.push_back(d);
     }
@@ -1462,10 +1436,13 @@ VpContainerResult emitVertexContainerImpl(
         {
             const auto& in = *instruction;
             if (in.op != IROp::StoreOutput || !in.fieldName.empty()) continue;
-            const auto sem = toUpper(in.semanticName);
+            if (rsx_cg::storesInOutParameter(*entry, in)) continue;
+            // The canonical name, so an abbreviation (PSIZ for PSIZE) takes the
+            // same return-value path as the usual spelling.
+            const auto sem = rsx_cg::canonicalOutputSemanticName(toUpper(in.semanticName));
             if (sem != "PSIZE" && sem != "CLP" && entry->returnType.baseType == IRType::Void)
                 continue;
-            const auto resource = vpOutputResource(sem, in.semanticIndex, in.rawSemanticName);
+            const auto resource = vpOutputResource(sem, in.semanticIndex);
             bool present = false;
             for (const auto& param : params)
                 if (param.direction == kCgOut && param.res == resource) present = true;
@@ -1480,8 +1457,7 @@ VpContainerResult emitVertexContainerImpl(
             d.res = resource;
             params.push_back(d);
             appendVpVaryingMatrixOutputRows(params, d, entry->returnType,
-                                            sem, in.semanticIndex,
-                                            in.rawSemanticName);
+                                            sem, in.semanticIndex);
         }
 
     // Unread uniforms (and a matrix's rows, named `m[k]`): declared, no
