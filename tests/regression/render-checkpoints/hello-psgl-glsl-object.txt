@@ -1,3 +1,4 @@
+# capture: 2560x1600 bars 0 80
 # x y R G B tolerance
 # clear region
 200 200 5 20 46 12

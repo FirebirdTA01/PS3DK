@@ -104,6 +104,63 @@ def run(bash, work):
          'target_link_libraries(probe PRIVATE local_prx_stub${_sfx})\n'})
     case('missing-literal', {'one': LINKS + STUB}, 1, 'ppu/lib/libbar.a',
          archives=['ppu/lib/libfoo.a', 'spu/lib/libbaz.a'])
+    # Leave another archive on each side so a zero-row floor cannot mask the diagnostic.
+    both = LINKS.replace('LIBS baz', 'LIBS baz foo')
+    case('spu-cannot-supply-ppu', {'one': LINKS}, 1, 'ppu/lib/libbar.a',
+         archives=['ppu/lib/libfoo.a', 'spu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    case('ppu-cannot-supply-spu', {'one': both}, 1, 'spu/lib/libfoo.a')
+    alias = ROWS.replace('ppu_stub ppu/lib/libfoo.a', 'alias ppu/lib/libfoo.a libbar.a')
+    case('ppu-alias-cannot-supply-spu', {'one': both}, 1, 'spu/lib/libfoo.a',
+         manifest=alias)
+    case('ppu-alias-cannot-hide-spu-row', {'one': both}, 1, 'spu_lib spu/lib/libfoo.a',
+         manifest=alias, archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a',
+                                   'spu/lib/libbaz.a', 'spu/lib/libfoo.a'])
+    job = 'ps3_add_spu_image(job\n    # fixed address (no -fpic)\n    LIBS spurs_job)\n'
+    case('comment-before-spu-libs', {'one': LINKS + job}, 1, 'spu_lib spu/lib/libspurs_job.a',
+         manifest=ROWS + 'optional spu/lib/libspurs_job.a shipped-for-user-code\n',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a',
+                   'spu/lib/libspurs_job.a'])
+    # A ")" inside a CMake comment must not end the PPU target_link_libraries
+    # call: the library after the comment is still a required link.
+    case('comment-before-ppu-libs', {'one': LINKS +
+         'target_link_libraries(probe PRIVATE\n'
+         '    # uses the ( maths ) library\n'
+         '    extra)\n'},
+         1, 'ppu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    # A "#" inside a double-quoted argument is not a comment: the library
+    # after it on the same line is still found.
+    case('hash-inside-quotes-ppu-libs', {'one': LINKS +
+         'target_link_libraries(probe PRIVATE "#not-a-comment" quoted)\n'},
+         1, 'ppu/lib/libquoted.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    # An escaped quote does not end the quoted argument, and a quoted argument
+    # may go on in the next line: the "#" in both is still not a comment.
+    case('hash-after-escaped-quote', {'one': LINKS +
+         'target_link_libraries(probe PRIVATE "${LIB}\\"#a" extra)\n'},
+         1, 'ppu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    case('hash-in-multiline-quotes', {'one': LINKS +
+         'target_link_libraries(probe PRIVATE "${LIB}\n#a" extra)\n'},
+         1, 'ppu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    # The SPU scan follows the same rules for quotes and comments.
+    case('hash-inside-quotes-spu-source', {'one': LINKS +
+         'ps3_add_spu_image(two NAME two SOURCES "file#part.c" LIBS extra)\n'},
+         1, 'spu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    # An open quote in one file must not reach into the next one.
+    case('open-quote-stays-in-its-file', {'a': 'message("open\n', 'b': LINKS +
+         'target_link_libraries(probe PRIVATE # a ) here\n    extra)\n'},
+         1, 'ppu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    case('ppu-portlib-cannot-supply-spu', {'one': LINKS.replace('LIBS baz', 'LIBS baz extra')},
+         1, 'spu/lib/libextra.a', archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a',
+                                           'spu/lib/libbaz.a', 'portlibs/ppu/lib/libextra.a'])
+    case('processor-specific-paths', {'one': LINKS.replace('foo "bar"', 'foo "bar" extra') +
+         'ps3_add_spu_image(other LIBS math)\n'},
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'portlibs/ppu/lib/libextra.a',
+                   'spu/lib/libbaz.a', 'spu/spu-elf/lib/libmath.a'])
     case('uncovered-literal', {'one': LINKS + STUB}, 1, 'MANIFEST INCOMPLETE',
          manifest=ROWS.replace('ppu_stub ppu/lib/libbar.a\n', ''))
     case('zero-ppu-floor', {'one': LINKS + STUB}, 1, 'PPU scanner produced 0 rows',
@@ -125,9 +182,9 @@ def run(bash, work):
             if item.is_absolute() or '..' in item.parts:
                 raise AssertionError('unsafe manifest path: ' + words[1])
             archives.append(words[1])
-    # libm comes from newlib, outside the SDK manifest. Keep it outside
-    # ppu/lib so it satisfies lookup without inventing a manifest row.
+    # Each processor has its own newlib sysroot outside the SDK manifest.
     archives.append('ppu/powerpc64-ps3-elf/lib/libm.a')
+    archives.append('spu/spu-elf/lib/libm.a')
     tree(repo, samples, manifest, archives)
     try:
         check(bash, repo, 0, 'manifest covers all ', env, timeout=600)

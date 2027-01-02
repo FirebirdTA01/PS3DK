@@ -1,0 +1,6 @@
+void main(float4 p : POSITION, float4 shade : ATTR1,
+          out float4 pos : POSITION, out float4 col : COLOR0)
+{
+    pos = p;
+    col = shade;
+}

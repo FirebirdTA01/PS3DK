@@ -98,4 +98,6 @@ Protection and granularity flags for the `flags` arguments come from
 ## Sample
 
 `samples/lv2/hello-ppu-lv2-vm/` — a PPU program exercising `sys_vm_*` and
-the `sys_mmapper_*` path.
+the `sys_mmapper_*` path. On a PS3, `sys_vm_lock` is refused with
+0x8001000a when the area has only 1 MB of physical memory; with 2 MB it
+works, so the sample's first part uses a 2 MB container.

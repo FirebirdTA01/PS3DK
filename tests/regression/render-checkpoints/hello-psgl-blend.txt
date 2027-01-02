@@ -1,3 +1,4 @@
+# capture: 2560x1600 bars 0 80
 # x y R G B tolerance
 # Coordinates are screenshot pixels from the RPCS3 render window capture.
 # clear background

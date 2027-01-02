@@ -29,3 +29,10 @@ image publication and all 600 submissions are required for PASS. Partial receipt
 have no authority; receipt=complete is required. Console output prints panel
 geometry and mismatches. Hardware acceptance requires the matching receipt
 and image, separately from host tests and builds.
+
+## Running it in RPCS3
+
+Enable **Write Color Buffers**. This sample reads the rendered framebuffer back
+to main memory and judges every source texel center against the source pattern.
+Measured in RPCS3 on 2027-01-01 with the same program: 3072 of 3072 pixels wrong
+with the setting off, 0 with it on. A PS3 needs no setting.
