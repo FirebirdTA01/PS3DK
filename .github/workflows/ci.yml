@@ -1612,6 +1612,10 @@ jobs:
         run: bash tests/sdk/vect-kept-vector-test.sh
 
       # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test -O3 loops over local bytes and 64-bit negation on the SPU
+        run: bash tests/sdk/spu-o3-loops-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
       # A narrow unsigned counter that steps down keeps its values at -O2 and
       # -O3 (GCC PR125291, repaired upstream in the pinned source).
       - name: Test a narrow counter that steps down keeps its values

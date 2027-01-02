@@ -1,0 +1,23 @@
+Subject: [PATCH] vect: unsigned mask for a vector operation done in one word
+
+Without an instruction for a vector operation the vectorizer can do it on the
+whole vector as one integer, here 128 bits.  It keeps the elements apart with
+masks made from max >> 1.  max was signed: for 64-bit elements it is -1, and
+-1 >> 1 is -1 again.  So the masks kept nothing apart, and in -x of two 64-bit
+integers the borrow of one element went into the other.  Wrong code at -O3.
+
+Only words wider than 64 bits are concerned, and of the two compilers only the
+SPU's has them.  GCC trunk of January 2027 has the same code.
+---
+diff --git a/gcc/tree-vect-stmts.cc b/gcc/tree-vect-stmts.cc
+--- a/gcc/tree-vect-stmts.cc
++++ b/gcc/tree-vect-stmts.cc
+@@ -7031,7 +7031,7 @@ vectorizable_operation (vec_info *vinfo,
+ 	    {
+ 	      unsigned int width = vector_element_bits (vectype);
+ 	      tree inner_type = TREE_TYPE (vectype);
+-	      HOST_WIDE_INT max = GET_MODE_MASK (TYPE_MODE (inner_type));
++	      unsigned HOST_WIDE_INT max = GET_MODE_MASK (TYPE_MODE (inner_type));
+ 	      tree low_bits
+ 		= build_replicated_int_cst (word_type, width, max >> 1);
+ 	      tree high_bits

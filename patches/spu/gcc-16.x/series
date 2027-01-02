@@ -57,3 +57,6 @@
 0059-sccvn-head-padding-of-partial-def-pr128322.patch
 0060-scev-overflowed-step-in-any-chrec-pr128482.patch
 0061-spu-atomic-op-result-in-its-own-operand.patch
+0062-reginfo-pointer-alignment-of-registers-set-once.patch
+0063-vect-unsigned-mask-for-operations-in-one-word.patch
+0064-spu-negate-two-64-bit-integers.patch
