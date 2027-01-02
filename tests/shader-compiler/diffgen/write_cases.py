@@ -1263,8 +1263,11 @@ def compile_src(cc_path, work_dir, name, profile, src):
         return ('CRASH', -999, 'timeout', None)
     if p.returncode != 0:
         msg = (p.stderr or p.stdout or '').strip().replace('\n', ' | ')
-        kind = 'CRASH' if (p.returncode < 0 or p.returncode > 127) else 'REFUSED'
-        return (kind, p.returncode, msg[:300], None)
+        if p.returncode == 1 and not bf.exists():
+            return ('REFUSED', 1, msg[:300], None)
+        if p.returncode == 1:
+            return ('CRASH', 1, 'refused but wrote a file', None)
+        return ('CRASH', p.returncode, msg[:300], None)
     if not bf.is_file() or bf.stat().st_size == 0:
         return ('CRASH', 0, 'empty output with rc=0', None)
     return ('OK', 0, '', bf.read_bytes())

@@ -231,9 +231,10 @@ expect_refusal() {
     if [[ "$rc" -eq 0 ]]; then
         fail "$name compiled; expected a named inline refusal"
     fi
+    [[ "$rc" -eq 1 ]] || fail "$name exited $rc; a refusal is exit 1"
     grep -q "$needle" "$log" \
         || fail "$name did not report expected refusal: $needle"
-    [[ ! -s "$out" ]] || fail "$name emitted a container after refusing"
+    [[ ! -e "$out" ]] || fail "$name emitted a container after refusing"
 }
 
 # A runtime return, out and inout parameters inline now (the established compiler

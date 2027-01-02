@@ -110,6 +110,7 @@ for item in "${invalid_cases[@]}"; do
     rc=0
     run_compile "$name" "$work/$name.fcg" "$out" "$log" || rc=$?
     [[ "$rc" -ne 0 ]] || fail "$name accepted an out-of-range vector subscript"
+    [[ "$rc" -eq 1 ]] || fail "$name exited $rc; a refusal is exit 1"
     [[ ! -e "$out" ]] || fail "$name left a container behind after refusing"
     grep -Eqi 'array index out of bounds|vector index out of bounds|subscript.*out of bounds' "$log" \
         || { tail -n 20 "$log" >&2; fail "$name refused without a bounds diagnostic"; }

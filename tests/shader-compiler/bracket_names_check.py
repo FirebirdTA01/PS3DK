@@ -3,8 +3,8 @@ of the container against a measured table (bracket-names.txt).
 
 A row is: profile | declaration | what is added to the input | records.  A
 declaration that begins with "in " is a parameter of main.  A record is
-name:resource,register,semantic,referenced and shared.  "refused" means an exit
-code that is not 0 and a message."""
+name:resource,register,semantic,referenced and shared.  "refused" means exit
+code 1, a message and no output file."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
@@ -44,8 +44,12 @@ def run(compiler, work, number, row):
                        capture_output=True, timeout=30)
     if p.returncode < 0 or p.returncode > 125:
         return f'crash {p.returncode}'
-    if p.returncode:
+    if p.returncode == 1:
+        if out.exists():
+            return 'refused with a file'
         return 'refused' if b"error" in p.stderr + p.stdout else 'no message'
+    if p.returncode:
+        return f'exit {p.returncode}'
     return records(out.read_bytes()) if out.exists() else 'no container'
 
 

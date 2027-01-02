@@ -81,6 +81,7 @@ for path_flag in ""; do
     rc=0
     run_compile "$label refusal" "$out" "$log" "$bad_src" ${extra[@]+"${extra[@]}"} || rc=$?
     [[ "$rc" -ne 0 ]] || fail "$label refusal exited 0 — a refused compile must fail the exit code"
+    [[ "$rc" -eq 1 ]] || fail "$label refusal exited $rc; a refusal is exit 1"
     [[ ! -e "$out" ]] || fail "$label refusal left a container behind — a refusal that emits is not a refusal"
     grep -Eqi 'unsupported|refus|emit failed' "$log" \
         || { tail -n 10 "$log" >&2; fail "$label refusal printed no recognizable refusal line"; }

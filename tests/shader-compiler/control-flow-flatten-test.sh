@@ -95,6 +95,7 @@ expect_refusal() {
     rm -f "$out"
     run_compile "$out" "$log" "$src" "$@" || rc=$?
     [[ "$rc" -ne 0 ]] || fail "$label exited 0 — this shape must refuse"
+    [[ "$rc" -eq 1 ]] || fail "$label exited $rc; a refusal is exit 1"
     [[ ! -e "$out" ]] || fail "$label left a container behind — a refusal that emits is not a refusal"
     grep -Eqi 'unsupported|refus|emit failed' "$log" \
         || { tail -n 10 "$log" >&2; fail "$label printed no recognizable refusal line"; }
