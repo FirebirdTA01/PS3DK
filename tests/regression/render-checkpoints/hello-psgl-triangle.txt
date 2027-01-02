@@ -1,3 +1,4 @@
+# capture: 2560x1600 bars 0 80
 # hello-psgl-triangle checkpoint file (2560x1600 capture resolution)
 # Clear color: glClearColor(0.02, 0.08, 0.18, 1.0) = rgb(5, 20, 46)
 # User uniform: cgGLSetParameter4fv(solidColor, (0.0, 1.0, 0.0, 1.0)) = rgb(0, 255, 0)
