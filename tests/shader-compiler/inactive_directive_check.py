@@ -67,9 +67,9 @@ def main():
                 code, text, data = compile_program(compiler, directory,
                                                    profile, semantic, directives)
                 if must_refuse:
-                    if code == 0:
+                    if code != 1 or data is not None:
                         failures += 1
-                        print("FAIL %s/%s: accepted, must be refused" % (name, prof_name))
+                        print("FAIL %s/%s: exit %d, must be refused with 1" % (name, prof_name, code))
                     elif "frob" not in text:
                         failures += 1
                         print("FAIL %s/%s: refused but message does not name frob: %s"
