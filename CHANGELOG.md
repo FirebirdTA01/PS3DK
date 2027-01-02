@@ -48,8 +48,8 @@ The version stamped into builds is generated from the most recent
   compiled, an unknown directive is still an error.
 - **`rsx-cg-compiler` reads every number form in `#line 30` and `# 30`.** `0x1e`,
   `030` (octal) and `30u` now count as the established compiler counts them. A
-  wrong number such as `08` or `30L` is now an error with file and line; before,
-  the compiler ignored or misread it. `30.5` and `30f` are still ignored.
+  wrong number such as `08` or `30L` is now an error with file and line, and
+  `30.5` or `30f` is ignored. Before, only the leading digits were read.
 - **The return value of a shader with `out` parameters is in its parameter list.**
   A fragment program like `float4 main(..., out float d : DEPTH) : COLOR` listed
   only `d`. Depth outputs also have the right type there, and the write of an
