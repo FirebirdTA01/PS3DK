@@ -1,0 +1,48 @@
+Subject: [PATCH] rs6000: vec_splat of a vector stays a permute without VSX
+
+vec_splat (v, 1) with a vector float went through memory:
+
+  stvx 2,8,10 ; lwz 10,-28(1) ; stw 10,-16(1) ; lvewx 2,8,9 ; vspltw 2,2,0
+
+instead of
+
+  vspltw 2,2,1
+
+rs6000_gimple_fold_builtin takes vec_splat apart into the extraction of one
+element and a vector made of it.  For integer vectors forwprop joins the two
+again.  vector float uses the built-in of vector int, so an int is taken out
+of a vector of floats there, forwprop does not see a permute in that, and
+without direct moves the element goes through the stack twice.  On the Cell
+PPU each of the two loads also waits for the store right before it.
+
+Make a VEC_PERM_EXPR instead when there is no VSX.  Constant vectors are
+folded as before, and targets with VSX do not change.  GCC trunk of January
+2027 has the same code.
+---
+diff --git a/gcc/config/rs6000/rs6000-builtin.cc b/gcc/config/rs6000/rs6000-builtin.cc
+--- a/gcc/config/rs6000/rs6000-builtin.cc
++++ b/gcc/config/rs6000/rs6000-builtin.cc
+@@ -2256,6 +2256,23 @@ rs6000_gimple_fold_builtin (gimple_stmt_iterator *gsi)
+ 	tree lhs_type = TREE_TYPE (lhs);
+ 	tree arg0_type = TREE_TYPE (arg0);
+ 	tree splat;
++	/* Without VSX an element gets from a scalar register back to a vector
++	   register only through memory, so do not extract it.  forwprop makes
++	   a permute of the two statements below for integer vectors, but not
++	   for a vector float, which has an int taken out of it here.  */
++	if (!TARGET_VSX
++	    && TREE_CODE (arg0) != VECTOR_CST
++	    && types_compatible_p (lhs_type, arg0_type))
++	  {
++	    tree sel_type = unsigned_type_for (arg0_type);
++	    tree sel = build_vector_from_val
++	      (sel_type, build_int_cst (TREE_TYPE (sel_type),
++					TREE_INT_CST_LOW (arg1)));
++	    g = gimple_build_assign (lhs, VEC_PERM_EXPR, arg0, arg0, sel);
++	    gimple_set_location (g, gimple_location (stmt));
++	    gsi_replace (gsi, g, true);
++	    return true;
++	  }
+ 	if (TREE_CODE (arg0) == VECTOR_CST)
+ 	  splat = VECTOR_CST_ELT (arg0, TREE_INT_CST_LOW (arg1));
+ 	else

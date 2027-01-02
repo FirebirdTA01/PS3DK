@@ -82,3 +82,4 @@
 0107-sccvn-head-padding-of-partial-def-pr128322.patch
 0108-scev-overflowed-step-in-any-chrec-pr128482.patch
 0109-rs6000-atomic-result-register-overlap.patch
+0110-rs6000-vec-splat-stays-a-permute.patch

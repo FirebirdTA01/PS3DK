@@ -15,6 +15,12 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`vec_splat` of a `vector float` is one instruction on the PPU.** The compiler
+  stored the vector, copied one element through an integer register and loaded
+  it again, which waits twice on the Cell. The PPU matrix and quaternion
+  functions of `vectormath` get shorter with it: a 4x4 matrix product has 57
+  instructions instead of 124. Rebuild code that uses them to get this.
+  gcc-16.x patch 0110. Test: `tests/host/cell-vec-splat-test.sh`.
 - **Two LV2 memory samples expect what a PS3 answers, not only what RPCS3 answers.**
   In `hello-ppu-lv2-mmapper`, four invalid calls accept the PS3 code or the RPCS3
   code and print which one came back. `hello-ppu-lv2-vm` uses a 2 MB memory
