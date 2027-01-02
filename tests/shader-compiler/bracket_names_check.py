@@ -3,8 +3,8 @@ of the container against a measured table (bracket-names.txt).
 
 A row is: profile | declaration | what is added to the input | records.  A
 declaration that begins with "in " is a parameter of main.  A record is
-name:resource,register,semantic,referenced and shared.  "refused" means an exit
-code that is not 0 and a message."""
+name:resource,register,semantic,referenced and shared.  "refused" means exit
+code 1, a message and no output file."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os

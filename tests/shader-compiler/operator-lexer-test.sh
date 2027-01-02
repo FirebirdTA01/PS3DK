@@ -136,7 +136,7 @@ run_case() {
         fail "$name failed in the parser; the '%' token may have been dropped"
     fi
 
-    # A nonzero exit is legitimate: this shader also uses conversions the
+    # Exit 1 without an output file is legitimate: this shader also uses conversions the
     # backend may not implement yet, and refusing is the house rule.  What
     # matters is that the refusal is NAMED rather than silent.
     #
