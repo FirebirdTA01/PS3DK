@@ -37,6 +37,9 @@ CASES = [
     # (z) control: an ACTIVE block with a statement compiles, and its bytes
     # differ from the plain program — the byte comparison can see a difference
     ("z-control", ["#if 1", "r=1;", "#endif"], False),
+    # Malformed line markers in an inactive block must stay silent.
+    ("if0-08", ["#if 0", "# 08", "#endif"], False),
+    ("if0-30L", ["#if 0", "#line 30L", "#endif"], False),
 ]
 
 PROFILES = [("vp", "sce_vp_rsx", "POSITION"), ("fp", "sce_fp_rsx", "COLOR")]

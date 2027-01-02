@@ -80,6 +80,12 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler` ignores unknown directives in a switched-off block.** A line
   like `#frob` inside `#if 0` stopped the compiler with an error. In code that is
   compiled, an unknown directive is still an error.
+- **`rsx-cg-compiler` reads every number form in `#line 30` and `# 30`.** `0x1e`,
+  `030` (octal) and `30u` now count as the established compiler counts them. A
+  wrong number such as `08` or `30L` is now an error with file and line, and
+  `30.5` or `30f` is ignored. Before, only the leading digits were read.
+  After a bare `# 0`, an error on the next line is reported at line 65535, and
+  the count goes on at 0.
 - **The return value of a shader with `out` parameters is in its parameter list.**
   A fragment program like `float4 main(..., out float d : DEPTH) : COLOR` listed
   only `d`. Depth outputs also have the right type there, and the write of an
