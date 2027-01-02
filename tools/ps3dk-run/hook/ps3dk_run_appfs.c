@@ -58,6 +58,7 @@ typedef struct {
 static struct {
     pthread_mutex_t lock;
     int state;              /* 0 not tried, 1 serving, -1 off (not a loader run, no --app-home, or the link broke) */
+    int lost;               /* a host was serving and the connection broke */
     int fd;
     uint8_t kr[32];
     uint32_t run, seq, req;
@@ -97,6 +98,7 @@ static void link_down(void)
 {
     if (A.fd >= 0) socketclose(A.fd);
     A.fd = -1;
+    if (A.state > 0) A.lost = 1;
     A.state = -1;
 }
 
@@ -408,6 +410,17 @@ static const char *staged_path(const char *path)
     return out;
 }
 
+/* The path for the host when this /app_home path is the host's, or NULL: then the real call gets the path as it
+ * is.  Without the loader, or with one whose host serves no app home, /app_home is the system's (RPCS3 and other
+ * loaders provide it).  After a broken connection it stays the host's and its files are missing, so that one run
+ * never mixes two sources.  In a staged run staged_path has taken every valid path; one that climbs out of
+ * /app_home or is too long is missing. */
+static const char *host_rel(const char *path)
+{
+    const char *rel = app_rel(path);
+    return rel && LOCKED(staged() || serving() || A.lost) ? rel : NULL;
+}
+
 /* ---- cellGame: the content and USRDIR paths ---- */
 int __real_cellGameContentPermit(char *contentInfoPath, char *usrdirPath);
 int __wrap_cellGameContentPermit(char *contentInfoPath, char *usrdirPath)
@@ -430,7 +443,7 @@ CellFsErrno __wrap_cellFsOpen(const char *path, int flags, int *fd, const void *
 {
     const char *sp = staged_path(path);
     if (sp) return __real_cellFsOpen(sp, flags, fd, arg, size);
-    const char *rel = app_rel(path);
+    const char *rel = host_rel(path);
     if (!rel) return __real_cellFsOpen(path, flags, fd, arg, size);
     pthread_mutex_lock(&A.lock);
     CellFsErrno r;
@@ -502,7 +515,7 @@ CellFsErrno __wrap_cellFsStat(const char *path, CellFsStat *sb)
 {
     const char *sp = staged_path(path);
     if (sp) return __real_cellFsStat(sp, sb);
-    const char *rel = app_rel(path);
+    const char *rel = host_rel(path);
     if (!rel) return __real_cellFsStat(path, sb);
     pthread_mutex_lock(&A.lock);
     int dir = 0, e = PRN_FSE_NOENT;
@@ -519,7 +532,7 @@ CellFsErrno __wrap_cellFsOpendir(const char *path, int *fd)
 {
     const char *sp = staged_path(path);
     if (sp) return __real_cellFsOpendir(sp, fd);
-    const char *rel = app_rel(path);
+    const char *rel = host_rel(path);
     if (!rel) return __real_cellFsOpendir(path, fd);
     pthread_mutex_lock(&A.lock);
     int s, e = serving() ? v_open(rel, 1, &s) : PRN_FSE_NOENT;
@@ -567,7 +580,7 @@ int __wrap___librt_open_r(struct _reent *r, const char *file, int flags, int mod
 {
     const char *sp = staged_path(file);
     if (sp) return __real___librt_open_r(r, sp, flags, mode);
-    const char *rel = app_rel(file);
+    const char *rel = host_rel(file);
     if (!rel) return __real___librt_open_r(r, file, flags, mode);
     pthread_mutex_lock(&A.lock);
     int s = -1, e;
@@ -666,7 +679,7 @@ int __wrap___librt_stat_r(struct _reent *r, const char *path, struct stat *st)
 {
     const char *sp = staged_path(path);
     if (sp) return __real___librt_stat_r(r, sp, st);
-    const char *rel = app_rel(path);
+    const char *rel = host_rel(path);
     return rel ? stat_v(r, rel, st) : __real___librt_stat_r(r, path, st);
 }
 
@@ -675,7 +688,7 @@ int __wrap___librt_stat64_r(struct _reent *r, const char *path, struct stat *st)
 {
     const char *sp = staged_path(path);
     if (sp) return __real___librt_stat64_r(r, sp, st);
-    const char *rel = app_rel(path);
+    const char *rel = host_rel(path);
     return rel ? stat_v(r, rel, st) : __real___librt_stat64_r(r, path, st);
 }
 
@@ -685,7 +698,7 @@ DIR *__wrap___librt_opendir_r(struct _reent *r, const char *path)
 {
     const char *sp = staged_path(path);
     if (sp) return __real___librt_opendir_r(r, sp);
-    const char *rel = app_rel(path);
+    const char *rel = host_rel(path);
     if (!rel) return __real___librt_opendir_r(r, path);
     DIR *d = calloc(1, sizeof *d + sizeof(struct dirent));
     if (!d) { r->_errno = ENOMEM; return NULL; }

@@ -51,6 +51,9 @@ The version stamped into builds is generated from the most recent
 - **`hello-spu` and `hello-spurs-getters` no longer write past their result.**
   The SPU wrote 16 bytes into a 4-byte variable and 64 bytes into a 56-byte one.
   Both now have the size of the transfer.
+- Loader hook: a program with the hook that runs without the PS3DK loader, for
+  example in RPCS3, finds its files under `/app_home`.  Until now the hook
+  reported every such file as missing when no host served the data.
 - **Debug text no longer mixes frames on the default command buffer.**
   Each draw carries its own vertices, and larger text buffers can hold more
   characters. A custom or recorded buffer with too little room for immediate
