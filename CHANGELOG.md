@@ -37,6 +37,17 @@ The version stamped into builds is generated from the most recent
 - **`hello-ppu-event-flag` waits for its workers before it ends.** It destroyed
   the event flags while a worker could still wait on them, which then printed
   error 80010005.
+- **Ten samples no longer hide errors.** Nine samples went on after a system module
+  failed to load; they now name the module and stop. `hello-ppu-adec`, `-celp8enc`,
+  `-celpenc` and `-pngenc` say "all tests passed" only when every call succeeded.
+  `hello-ppu-atrac3multi` and `-atrac3plus` get no sound data on purpose and now
+  check for the error codes a PS3 returns for that. `hello-event-port-spu` calls
+  0x8001000a by its right name, EBUSY.
+- **`hello-ppu-libm-sysnames` passes at `-O3`.** It compared vectors through
+  `uint32_t` pointers, which breaks the C aliasing rule; the compiler then left
+  zeros in the reference values and 113 of 822 checks failed. The library was
+  never wrong. Code of your own that does this needs `memcpy` or
+  `-fno-strict-aliasing`.
 - **`hello-spu` and `hello-spurs-getters` no longer write past their result.**
   The SPU wrote 16 bytes into a 4-byte variable and 64 bytes into a 56-byte one.
   Both now have the size of the transfer.

@@ -7,7 +7,7 @@
  * Coverage in order:
  *   sys_spu_thread_send_event       (a, f)
  *   sys_spu_thread_throw_event      (b)
- *   sys_spu_thread_tryreceive_event (c -- expect 0x8001000a EAGAIN)
+ *   sys_spu_thread_tryreceive_event (c -- expect 0x8001000a EBUSY)
  *   sys_spu_thread_group_yield      (d -- pass-through, must not crash)
  *   sys_spu_thread_receive_event    (e -- block until PPU sends)
  */
@@ -19,7 +19,7 @@
 
 #define SPU_PORT_SEND       1
 #define SPU_QUEUE_RECV      2
-#define EAGAIN_LV2          0x8001000a
+#define EBUSY_LV2           0x8001000a
 
 int main(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4)
 {
@@ -41,7 +41,7 @@ int main(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4)
     /* Probe: send the rc back to the PPU before deciding so we can
      * see exactly what the kernel returned. */
     sys_spu_thread_send_event(SPU_PORT_SEND, 0xCC0001, (uint32_t)rc);
-    if (rc != (int)EAGAIN_LV2) sys_spu_thread_group_exit(0xc03);
+    if (rc != (int)EBUSY_LV2) sys_spu_thread_group_exit(0xc03);
 
     /* (d) cooperative yield. */
     sys_spu_thread_group_yield();

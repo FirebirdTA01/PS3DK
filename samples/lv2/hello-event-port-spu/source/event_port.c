@@ -20,7 +20,7 @@
  *   5. Start the group; the SPU runs through a fixed test sequence:
  *        a. send_event(spup=SPU_PORT_SEND, data0=0xAAAA01, data1=0x1111)
  *        b. throw_event(spup=SPU_PORT_SEND, data0=0xAAAA02, data1=0x2222)
- *        c. tryreceive_event(spuq=SPU_QUEUE_RECV) -> expects EAGAIN
+ *        c. tryreceive_event(spuq=SPU_QUEUE_RECV) -> expects EBUSY
  *           (no event yet)
  *        d. group_yield (no-op for a single-thread group, but the
  *           syscall itself must not crash)

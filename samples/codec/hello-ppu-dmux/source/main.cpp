@@ -26,18 +26,22 @@ int main(void)
     printf("[hello-ppu-dmux] starting\n");
 
     /* Load sysmodules — the PAMF backend must be loaded for
-     * cellDmuxOpen to find its core-ops export.  Tolerate
-     * CELL_SYSMODULE_LOADED (0) and CELL_SYSMODULE_ERROR_FATAL
-     * (0x80012003) which mean the module was already present. */
+     * cellDmuxOpen to find its core-ops export.  A module that is
+     * already loaded returns CELL_SYSMODULE_LOADED (0); every other
+     * code is an error. */
     rc = cellSysmoduleLoadModule(CELL_SYSMODULE_DMUX);
     printf("[hello-ppu-dmux] cellSysmoduleLoadModule(DMUX) = %08x\n", (unsigned)rc);
-    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED && rc != CELL_SYSMODULE_ERROR_FATAL)
+    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED) {
+        printf("[hello-ppu-dmux] FAIL: load DMUX = %08x\n", (unsigned)rc);
         return 1;
+    }
 
     rc = cellSysmoduleLoadModule(CELL_SYSMODULE_DMUX_PAMF);
     printf("[hello-ppu-dmux] cellSysmoduleLoadModule(DMUX_PAMF) = %08x\n", (unsigned)rc);
-    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED && rc != CELL_SYSMODULE_ERROR_FATAL)
+    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED) {
+        printf("[hello-ppu-dmux] FAIL: load DMUX_PAMF = %08x\n", (unsigned)rc);
         return 1;
+    }
 
     /*
      * Test 1: QueryAttr — ask the SPRX how much memory it needs for

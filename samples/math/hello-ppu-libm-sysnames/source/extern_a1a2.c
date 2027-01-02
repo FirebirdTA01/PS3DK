@@ -110,10 +110,10 @@ static void cmp_vector(const char *name, vector float got, const vector float *w
         msys_checks++;
         /* Bit-pattern compare, never float !=: a NaN result must match a NaN
          * reference lane even though NaN != NaN. */
-        if (((uint32_t *)&got)[l] != ((const uint32_t *)want)[l]) {
+        if (msys_lane(&got, l) != msys_lane(want, l)) {
             msys_failures++;
             printf("extern %s lane %d: got %08x want %08x\n",
-                   name, l, ((uint32_t *)&got)[l], ((const uint32_t *)want)[l]);
+                   name, l, msys_lane(&got, l), msys_lane(want, l));
         }
     }
 }
@@ -122,10 +122,10 @@ static void cmp_int(const char *name, vector signed int got, const vector signed
 {
     for (int l = 0; l < 4; l++) {
         msys_checks++;
-        if (((int *)&got)[l] != ((int *)want)[l]) {
+        if ((int)msys_lane(&got, l) != (int)msys_lane(want, l)) {
             msys_failures++;
             printf("extern %s lane %d: got %d want %d\n",
-                   name, l, ((int *)&got)[l], ((int *)want)[l]);
+                   name, l, (int)msys_lane(&got, l), (int)msys_lane(want, l));
         }
     }
 }
