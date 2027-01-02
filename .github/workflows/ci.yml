@@ -1889,6 +1889,11 @@ jobs:
       - name: Test the vector-unit lane compare
         run: bash tests/host/cell-lane-compare-test.sh
 
+      # Skips without PS3DEV or on a compiler without gcc-16.x 0110; vec_splat
+      # is one instruction, also for vector float.
+      - name: Test that vec_splat stays in the vector unit
+        run: bash tests/host/cell-vec-splat-test.sh
+
       # Skips without PS3DEV or on headers without the PSL1GHT-mode change;
       # under __PS3DK_PSL1GHT__ the pthread types come only with <pthread.h>
       # (newlib 0022) and <sys/stat.h> keeps st_mtime and friends.

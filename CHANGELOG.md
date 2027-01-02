@@ -30,6 +30,13 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`vec_splat` of a `vector float` is one instruction on the PPU.** The compiler
+  stored the vector, copied one element through an integer register and loaded
+  it again, which waits twice on the Cell. The PPU matrix and quaternion
+  functions of `vectormath` get 1.8 to 5.7 times as fast with it on a PS3: a
+  4x4 matrix product takes 99 cycles instead of 564. Rebuild code that uses
+  them to get this.
+  gcc-16.x patch 0110. Test: `tests/host/cell-vec-splat-test.sh`.
 - **libPSGL keeps raw vertex and fragment programs active across draws and swaps.**
   The first draw could replace them with fixed-function shaders, turning the
   green triangle in `hello-psgl-shader-interface` white. Invalidate a stage's
