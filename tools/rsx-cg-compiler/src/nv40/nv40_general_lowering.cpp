@@ -35,6 +35,7 @@
 #include "fp_sampler_bindings.h"
 #include "fp_register_remap.h"
 #include "nv40_fp_reassign.h"
+#include "output_semantic_names.h"
 
 #include <algorithm>
 #include <array>
@@ -444,26 +445,27 @@ static int vertexInputIndex(const std::string& semanticUpper, int semanticIndex)
 
 static int vertexOutputIndex(const std::string& semanticUpper, int semanticIndex)
 {
-    if (semanticUpper == "POSITION" || semanticUpper == "HPOS")
+    const std::string sem = rsx_cg::canonicalOutputSemanticName(semanticUpper);
+    if (sem == "POSITION" || sem == "HPOS")
         return NV40_VP_INST_DEST_POS;
-    if (semanticUpper == "COLOR" || semanticUpper == "COL")
+    if (sem == "COLOR" || sem == "COL")
         return semanticIndex == 1 ? NV40_VP_INST_DEST_COL1
                                   : NV40_VP_INST_DEST_COL0;
     // The back-face colours (PSGL's fixed pipeline writes BCOL0 for two-sided
     // lighting; the established compiler records it $vout.BCOL0 on the BFC0 register).
-    if (semanticUpper == "BCOL" && (semanticIndex == 0 || semanticIndex == 1))
+    if (sem == "BCOL" && (semanticIndex == 0 || semanticIndex == 1))
         return semanticIndex == 1 ? NV40_VP_INST_DEST_BFC1 : NV40_VP_INST_DEST_BFC0;
-    if (semanticUpper == "DIFFUSE"  && semanticIndex == 0) return NV40_VP_INST_DEST_COL0;
-    if (semanticUpper == "SPECULAR" && semanticIndex == 0) return NV40_VP_INST_DEST_COL1;
-    if ((semanticUpper == "TEXCOORD" || semanticUpper == "TEX") &&
+    if (sem == "DIFFUSE"  && semanticIndex == 0) return NV40_VP_INST_DEST_COL0;
+    if (sem == "SPECULAR" && semanticIndex == 0) return NV40_VP_INST_DEST_COL1;
+    if ((sem == "TEXCOORD" || sem == "TEX") &&
         semanticIndex >= 0 && semanticIndex < 10)
         return NV40_VP_INST_DEST_TC(semanticIndex);
     // Six scalar clip distances share y/z/w of the FOGC and PSZ slots.
-    if (semanticUpper == "CLP" && semanticIndex >= 0 && semanticIndex < 6)
+    if (sem == "CLP" && semanticIndex >= 0 && semanticIndex < 6)
         return semanticIndex < 3 ? NV40_VP_INST_DEST_FOGC : NV40_VP_INST_DEST_PSZ;
-    if (semanticUpper == "PSIZE" && semanticIndex == 0)
+    if (sem == "PSIZE" && semanticIndex == 0)
         return NV40_VP_INST_DEST_PSZ;
-    if (semanticUpper == "FOG" || semanticUpper == "FOGC")
+    if (sem == "FOG" || sem == "FOGC")
         return NV40_VP_INST_DEST_FOGC;
     return -1;
 }
@@ -544,12 +546,13 @@ static uint32_t fpAttrMaskBitForInputSrc(int inputSrc)
 
 static int fragmentOutputIndex(const std::string& semanticUpper, int semanticIndex)
 {
+    const std::string sem = rsx_cg::canonicalOutputSemanticName(semanticUpper);
     // Fragment outputs share the temporary file. R1.z is depth, so the
     // four colour targets occupy R0, R2, R3, R4 (output-register-count).
-    if ((semanticUpper == "COLOR" || semanticUpper == "COL") &&
+    if ((sem == "COLOR" || sem == "COL") &&
         semanticIndex >= 0 && semanticIndex < 4)
         return semanticIndex == 0 ? 0 : semanticIndex + 1;
-    if ((semanticUpper == "DEPTH" || semanticUpper == "DEPTH0") &&
+    if ((sem == "DEPTH" || sem == "DEPTH0") &&
         semanticIndex == 0) return 1;
     return -1;
 }
@@ -11049,7 +11052,13 @@ private:
     void lowerStoreOutput(const IRInstruction& inst)
     {
         if (inst.operands.empty()) return;
-        const std::string sem = toUpper(inst.semanticName);
+        // The special-case decisions below (clip output, the PSIZE scalar
+        // export and its .125 lower bound, FOG, the matrix rows) key off the
+        // canonical name, so an abbreviation such as PSIZ or DEPR takes the
+        // same path as its usual spelling and lowers to identical microcode.
+        // The container's recorded semantic string still uses the written name
+        // (writtenSemantic reads rawName), so the compiled file keeps PSIZ/DEPR.
+        const std::string sem = rsx_cg::canonicalOutputSemanticName(toUpper(inst.semanticName));
         const IRValueID value = inst.operands[0];
         MatrixValue matVal;
         const bool isMatrixOut = inst.resultType.isMatrix() || matrixRows(value, matVal);

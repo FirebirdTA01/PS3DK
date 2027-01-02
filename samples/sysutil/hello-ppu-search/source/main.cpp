@@ -36,7 +36,7 @@ int main(void)
     /* Load base sysutil module. */
     rc = cellSysmoduleLoadModule(CELL_SYSMODULE_SYSUTIL);
     printf("[hello-ppu-search] cellSysmoduleLoadModule(SYSUTIL) = %08x\n", (unsigned)rc);
-    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED && rc != CELL_SYSMODULE_ERROR_FATAL) {
+    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED) {
         printf("[hello-ppu-search] FAIL: sysutil module load\n");
         return 1;
     }

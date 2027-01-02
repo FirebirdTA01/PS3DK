@@ -93,6 +93,8 @@ typedef struct PSGLsystemState {
     uint32_t fifo_size;
     uint32_t host_size;
     PSGLuint64 last_flip_time;
+    /* The shared FIFO still has a raw stage until a managed pair replaces it. */
+    uint32_t raw_installed;
     PSGLcontext *current_context;
     PSGLdevice *current_device;
     void (*flip_handler)(const GLuint head);
@@ -2565,6 +2567,13 @@ static int psgl_emit_gl_vertex_arrays(PSGLcontext *context, uint64_t vertices)
     return 1;
 }
 
+/* A raw VP consumes hardware slots directly. Keep the GLSL mapping for
+   the next managed draw, and retire old descriptors on either transition. */
+static int psgl_use_gl_attrib_routing(const PSGLcontext *context)
+{
+    return context->gl_attrib_routing && !(context->raw_programs & PSGL_VALIDATE_VERTEX_PROGRAM);
+}
+
 static void psgl_emit_vertex_arrays(PSGLcontext *context)
 {
     if (!context || !context->gcm) return;
@@ -2576,7 +2585,7 @@ static void psgl_emit_vertex_arrays(PSGLcontext *context)
                                       CELL_GCM_VERTEX_F, CELL_GCM_LOCATION_MAIN, 0);
         context->retire_vertex_arrays = GL_FALSE;
     }
-    if (context->gl_attrib_routing) {
+    if (psgl_use_gl_attrib_routing(context)) {
         for (uint32_t hw = 0; hw < PSGL_MAX_GENERIC_ATTRIBS; ++hw) {
             int location = context->gl_hw_to_location[hw];
             if (location < 0) continue;
@@ -2648,7 +2657,7 @@ static int psgl_emit_client_vertex_arrays(PSGLcontext *context,
     uint32_t scratch_offset = 0u;
     uint32_t cursor = 0u;
     if (!context || !context->gcm || first < 0 || count <= 0) return 0;
-    if (context->gl_attrib_routing)
+    if (psgl_use_gl_attrib_routing(context))
         return psgl_emit_gl_vertex_arrays(context, (uint64_t)(uint32_t)first + (uint32_t)count);
     for (uint32_t i = 0; i < PSGL_MAX_VERTEX_ATTRIBS; i++) {
         uint32_t element_size =
@@ -2716,7 +2725,7 @@ static int psgl_emit_client_vertex_arrays(PSGLcontext *context,
 static void psgl_emit_current_attribs(PSGLcontext *context)
 {
     if (!context || !context->gcm) return;
-    if (context->gl_attrib_routing) return;
+    if (psgl_use_gl_attrib_routing(context)) return;
     if (!context->attribs[PSGL_ATTRIB_COLOR].enabled) {
         cellGcmSetVertexData4f(context->gcm, GCM_VERTEX_ATTRIB_COLOR0,
                                context->current_color);
@@ -3012,7 +3021,10 @@ static int psgl_validate_draw_state(PSGLcontext *context)
     if ((context->dirty & PSGL_DIRTY_TEXTURES) && !psgl_emit_textures(context)) return 0;
     vp = psgl_cg_program(context->bound_vertex_program);
     fp = psgl_cg_program(context->bound_fragment_program);
-    ffp_mask = (!vp || !fp) ? psgl_ffp_state_mask(context) : 0u;
+    const int raw_vp = context->raw_programs & PSGL_VALIDATE_VERTEX_PROGRAM;
+    const int raw_fp = context->raw_programs & PSGL_VALIDATE_FRAGMENT_PROGRAM;
+    const int need_ffp = (!raw_vp && !vp) || (!raw_fp && !fp);
+    ffp_mask = need_ffp ? psgl_ffp_state_mask(context) : 0u;
     if ((ffp_mask & PSGL_FFP_TEXUNITS_MASK) != 0u) {
         PSGLffpTexProgram *entry =
             psgl_ffp_tex_program((ffp_mask & PSGL_FFP_TEXUNITS_MASK) >> PSGL_FFP_TEXUNIT_SHIFT);
@@ -3033,29 +3045,41 @@ static int psgl_validate_draw_state(PSGLcontext *context)
     if (ffp_mask != context->ffp_installed_mask) context->dirty |= PSGL_DIRTY_CG;
     if (context->dirty & PSGL_DIRTY_CG) {
         int ffp_selected = 0;
-        if ((!vp || !fp) && ffp_mask) {
+        if (ffp_mask) {
             PSGLcgProgram *ffp_vp = NULL;
             PSGLcgProgram *ffp_fp = NULL;
             if (!psgl_ffp_state_mask_to_programs(ffp_mask, &ffp_vp, &ffp_fp)) {
                 psgl_gl_error(GL_INVALID_OPERATION);
                 return 0;
             }
-            if (!vp) vp = ffp_vp;
-            if (!fp) fp = ffp_fp;
+            if (!raw_vp && !vp) {
+                vp = ffp_vp;
+                psgl_ffp_update_matrices(context, vp);
+            }
+            if (!raw_fp && !fp) {
+                fp = ffp_fp;
+                if (ffp_mask & PSGL_FFP_LIGHTING_MASK)
+                    psgl_ffp_update_lighting(context, fp);
+            }
             ffp_selected = 1;
-            psgl_ffp_update_matrices(context, ffp_vp);
-            if ((ffp_mask & PSGL_FFP_LIGHTING_MASK) != 0u)
-                psgl_ffp_update_lighting(context, ffp_fp);
+        }
+        /* The emitters normally ignore missing programs. Never let that
+           silently reuse a raw stage after invalidation or a context switch. */
+        if (g_psgl.raw_installed && ((!raw_vp && (!vp || !vp->loaded)) ||
+                                     (!raw_fp && (!fp || !fp->loaded)))) {
+            psgl_gl_error(GL_INVALID_OPERATION);
+            return 0;
         }
         /* A program that cannot be installed (its RSX ucode copy failed)
            refuses the draw and keeps DIRTY_CG and the installed mask as they
            were, so the next draw installs again instead of drawing with the
            programs left by an earlier state. */
-        if (!psgl_emit_vertex_program(context, vp) ||
-            !psgl_emit_fragment_program(context, fp)) {
+        if ((!raw_vp && !psgl_emit_vertex_program(context, vp)) ||
+            (!raw_fp && !psgl_emit_fragment_program(context, fp))) {
             psgl_gl_error(GL_OUT_OF_MEMORY);
             return 0;
         }
+        g_psgl.raw_installed = context->raw_programs;
         if (ffp_selected) psgl_ffp_program_installs++;
         psgl_emit_vertex_arrays(context);
         context->ffp_installed_mask = ffp_mask;
@@ -3145,6 +3169,7 @@ int psgl_context_shutdown_system(void)
     g_psgl.current_context = NULL;
     g_psgl.current_device = NULL;
     g_psgl.host_memory = NULL;
+    g_psgl.raw_installed = 0u;
     g_psgl.initialized = 0u;
     ++psgl_teardown_shutdowns;
     return 1;
@@ -3435,6 +3460,11 @@ void psgl_context_make_current(PSGLcontext *context, PSGLdevice *device)
         psgl_context_unbind_current();
         return;
     }
+    /* Raw uploads have no retained copy to replay after another context. */
+    if (context != g_psgl.current_context) {
+        context->raw_programs = 0u;
+        context->dirty |= PSGL_DIRTY_CG;
+    }
     context->device = device;
     context->gcm = CELL_GCM_CURRENT;
     g_psgl.current_context = context;
@@ -3466,6 +3496,7 @@ void psgl_context_reset_current(void)
 {
     PSGLcontext *context = g_psgl.current_context;
     if (!context) return;
+    context->raw_programs = 0u;
     context->dirty |= PSGL_DIRTY_ALL;
 }
 
@@ -3488,6 +3519,13 @@ int psgl_context_add_ffp_tex(uint32_t units,
                              vp, vp_size, fp, fp_size);
 }
 
+void psgl_context_select_raw_program(PSGLcontext *context, uint32_t stage)
+{
+    context->raw_programs |= stage;
+    g_psgl.raw_installed |= stage;
+    context->dirty |= PSGL_DIRTY_CG;
+}
+
 void psgl_context_set_cg_dirty(void)
 {
     if (g_psgl.current_context)
@@ -3506,7 +3544,6 @@ void psgl_context_bind_cg_program(CGprogram program, CGprofile profile)
         profile == CG_PROFILE_VP20) {
         psgl_context_set_gl_attrib_routing(NULL);
         context->bound_vertex_program = program;
-        context->dirty |= PSGL_DIRTY_CG;
     } else if (profile == CG_PROFILE_SCE_FP_RSX ||
                profile == CG_PROFILE_FPRSX ||
                profile == CG_PROFILE_FP40 ||
@@ -3515,8 +3552,11 @@ void psgl_context_bind_cg_program(CGprogram program, CGprofile profile)
                profile == CG_PROFILE_FP20) {
         psgl_context_set_gl_sampler_routing(NULL, 0u, 0u);
         context->bound_fragment_program = program;
-        context->dirty |= PSGL_DIRTY_CG;
+    } else {
+        return;
     }
+    context->raw_programs = 0u;
+    context->dirty |= PSGL_DIRTY_CG;
 }
 
 void psgl_context_set_gl_sampler_routing(const uint8_t *units, uint32_t mask, uint32_t cube_mask)
@@ -5866,7 +5906,7 @@ void psgl_context_draw_elements(GLenum mode, GLsizei count, GLenum type,
     if (index_type == 0xffu) return;
     if (!psgl_validate_draw_state(context)) return;
     buffer = psgl_find_buffer(context->bound_element_array_buffer);
-    if (context->gl_attrib_routing) {
+    if (psgl_use_gl_attrib_routing(context)) {
         uintptr_t begin = (uintptr_t)indices;
         uint32_t width = type == GL_UNSIGNED_SHORT ? 2u : 4u;
         uint64_t bytes = (uint64_t)(uint32_t)count * width;

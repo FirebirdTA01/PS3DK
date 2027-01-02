@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """The injected main hands the sample the arguments the host passed.
 
-tests/hardware/psgl-sample-boot/run-hook-inject.cmake renames a sample's main
-to ps3dk_sample_main and adds hook_main.c, which starts the ps3dk-run hook and
-then calls the sample.  It used to call ps3dk_sample_main() with no arguments,
-so on a console every hooked sample saw argc 0 and no argv: the arguments given
-after "--" to ps3dk-run never arrived.
+The compatibility include selects the same --wrap=main entry as the PPU
+toolchain. It must pass the remaining arguments to the original main.
 
 Builds five host samples through the real injection (C and C++, each with a
 main taking argc/argv and one taking none, plus a C++ main(int, const char *[])) against a stand-in hook that, like
@@ -196,6 +193,19 @@ int main(int argc, char **argv) {
         if not ok:
             print(r.stdout + r.stderr)
         fails += not ok
+    # Hold the hooked binary constant while changing only the cache evidence.
+    cache = build / 'CMakeCache.txt'
+    plain = ''.join(line for line in cache.read_text().splitlines(True)
+                    if not line.startswith('CMAKE_PROJECT_INCLUDE:'))
+    for setting, want in (('ON', 0), ('OFF', 1), (None, 1)):
+        cache.write_text(plain + (f'PS3_LOADER_HOOK:BOOL={setting}\n' if setting else ''))
+        result = subprocess.run([sys.executable, str(hc), str(build), 'c_args', '--nm', 'nm'],
+                                capture_output=True, text=True)
+        ok = result.returncode == want
+        print(f'{"PASS" if ok else "FAIL"} hook-check, cache switch {setting}: rc {result.returncode}, want {want}')
+        if not ok:
+            print(result.stdout + result.stderr)
+        fails += not ok
     fails += check_shared_source_filter(root, out, hook)
     fails += check_hook_check_subdirectory(root, out, hook)
     print('run-hook-inject-argv: ' + ('FAIL' if fails else 'PASS'))
@@ -260,6 +270,8 @@ def check_hook_check_subdirectory(root, out, hook):
     (src / 'app_build' / 'CMakeLists.txt').write_text(
         'add_executable(Game_aux ../app/aux.c)\n'
         'add_executable(Game ../app/main.c)\n'
+        'add_executable(c++17 ../app/main.c)\n'
+        'add_executable(app.de ../app/main.c)\n'
         'set_target_properties(Game PROPERTIES SUFFIX ".elf"\n'
         '    RUNTIME_OUTPUT_DIRECTORY "${GAME_ELF_DIR}/Release/Game")\n')
     hc = root / 'tools' / 'ps3dk-run' / 'hook-check.py'
@@ -270,7 +282,7 @@ def check_hook_check_subdirectory(root, out, hook):
             build = out / f'subdir_build_{gen.split()[0].lower()}_{"hooked" if hooked else "plain"}'
             game_elf_dir = elf_dir / build.name
             args = ['cmake', '-S', str(src), '-B', str(build), '-G', gen, f'-DPS3DK_RUN_HOOK_DIR={hook}',
-                    f'-DGAME_ELF_DIR={game_elf_dir}', '-DPS3DK_RUN_HOOK_TARGETS=Game']
+                    f'-DGAME_ELF_DIR={game_elf_dir}', '-DPS3DK_RUN_HOOK_TARGETS=Game;c++17;app.de']
             if hooked:
                 args.append(f'-DCMAKE_PROJECT_INCLUDE={root}/tests/hardware/psgl-sample-boot/run-hook-inject.cmake')
             run(args)
@@ -286,6 +298,15 @@ def check_hook_check_subdirectory(root, out, hook):
             if not ok:
                 print(r.stdout + r.stderr)
             fails += not ok
+            if hooked and gen == 'Ninja':
+                for name in ('c++17', 'app.de'):
+                    r = subprocess.run([sys.executable, str(hc), str(build), name, '--nm', 'nm',
+                                        '--self', str(build / 'app_build' / name)], capture_output=True, text=True)
+                    ok = r.returncode == 0 and 'HOOK PRESENT' in r.stdout
+                    print(f'{"PASS" if ok else "FAIL"} hook-check, Ninja rule for {name}')
+                    if not ok:
+                        print(r.stdout + r.stderr)
+                    fails += not ok
     return fails
 
 

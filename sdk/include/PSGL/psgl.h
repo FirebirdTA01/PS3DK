@@ -239,6 +239,10 @@ PSGL_EXPORT int psglDrawCommandBufferHole(GLenum mode, GLsizei count, GLenum typ
                                           uint32_t *holeEA, uint32_t *holeSizeInWord);
 PSGL_EXPORT int psglGenerateCommandBufferHole(uint32_t holeSizeInWord, uint32_t *holeEA);
 PSGL_EXPORT GLuint psglValidateStates(GLuint mask);
+/* A raw program upload overrides that stage across draws and swaps until
+ * its PROGRAM or FFX program bit is invalidated (PSGL_VALIDATE_ALL ends both).
+ * A Cg bind or unbind, context reset or context switch ends both overrides.
+ * A lone raw stage needs a managed counterpart or the draw raises GL_INVALID_OPERATION. */
 PSGL_EXPORT void psglInvalidateStates(GLuint mask);
 PSGL_EXPORT GLuint psglValidateAttributes(const GLvoid *indices, GLboolean *isMain);
 PSGL_EXPORT void psglInvalidateAttributes(void);

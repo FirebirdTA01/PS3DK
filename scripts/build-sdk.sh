@@ -96,6 +96,30 @@ fi
 [[ "$prof_source_commit" =~ ^[0-9a-f]{40}$ ]] \
     || die "profiler source commit is not a full commit id: $prof_source_commit"
 
+# Keep the loader sources at the same path relative to cmake/ in the
+# checkout and the installed SDK. Windows packaging copies this tree.
+run_src="$PS3_TOOLCHAIN_ROOT/tools/ps3dk-run"
+run_dst="$PS3DK/tools/ps3dk-run"
+install -d "$run_dst"/{hook,common} "$PS3DK/cmake"
+for part in hook common; do
+    install -m 0644 "$run_src/$part/"*.{c,h} "$run_dst/$part/"
+done
+install -m 0755 "$run_src"/hook-check.{py,ps1} "$run_dst/"
+cp -a "$PS3_TOOLCHAIN_ROOT/cmake/." "$PS3DK/cmake/"
+# The installed toolchain's freshness check reads the version and source header.
+install -D -m 0755 "$PS3_TOOLCHAIN_ROOT/scripts/version.sh" "$PS3DK/scripts/version.sh"
+install -m 0755 "$PS3_TOOLCHAIN_ROOT"/scripts/ps3dk-debug-rpcs3.{ps1,sh} "$PS3DK/scripts/"
+install -D -m 0644 "$PS3_TOOLCHAIN_ROOT/sdk/include/sysutil/video.h" "$PS3DK/sdk/include/sysutil/video.h"
+printf 'version=%s\ncommit=%s\n' "$(cat "$PS3DK/VERSION")" "$prof_source_commit" > "$PS3DK/.ps3sdk-version"
+
+# The Makefile rules link a prebuilt archive, including on Windows.
+# These sources use the just-installed headers as a PPU application does.
+hook_out="$PS3_BUILD_ROOT/sdk/loader-hook"
+env -u PS3DK_NO_DEFAULT_INCLUDE bash "$run_src/build-make-hook.sh" "$hook_out"
+for abi in . lp64; do
+    install -D -m 0644 "$hook_out/$abi/libps3dk_run_hook.a" "$run_dst/lib/$abi/libps3dk_run_hook.a"
+done
+
 # Debug-checked GCM commands (CELL_GCM_DEBUG): libgcm_cmddbg.a, its own
 # objects, next to libgcm_cmd.a.
 say "building + installing libgcm_cmddbg.a (ILP32 + LP64)"

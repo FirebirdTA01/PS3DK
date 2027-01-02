@@ -327,6 +327,7 @@ private:
     // it (implicit-colour-output).  Consulted wherever a parameter's semantic decides
     // whether a store is emitted.
     bool isDefaultedFragmentOutput(const ParamDecl* param) const;
+    bool isCurrentFunctionParameter(const ParamDecl* param) const;
     void bindImplicitOutputs(FunctionDecl* decl);
     void checkEntryOutputSemantics(const FunctionDecl* decl);
 

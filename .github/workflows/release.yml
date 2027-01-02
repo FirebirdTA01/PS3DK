@@ -976,6 +976,11 @@ jobs:
           source scripts/env.sh
           ./scripts/build-sdk.sh
 
+      - name: Test the installed loader archives with Linux Makefile builds
+        run: |
+          source scripts/env.sh
+          python3 tests/sdk/loader-hook-make-test.py
+
       # Every target archive installed so far (toolchain, PSL1GHT, stubs,
       # portlibs, SDK) must be deterministic, so a rebuild of the same
       # commit ships byte-identical .a files.
@@ -1200,6 +1205,36 @@ jobs:
             stage/release/ps3-sdk-*-windows-x86_64.zip
             stage/release/ps3-sdk-*-windows-x86_64.zip.sha256
 
+  loader-hook-samples:
+    timeout-minutes: 20
+    name: Loader hook (${{ matrix.suite }} ${{ matrix.shard }})
+    needs: build-toolchain-windows
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [package]
+        shard: [0, 1, 2, 3, 4, 5]
+        include:
+          - suite: source
+            shard: 0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: toolchain-windows-x86_64
+          path: sdk-artifact
+      - name: Check this run's SDK with the loader hook off and on
+        shell: pwsh
+        run: |
+          $zip = @(Get-ChildItem sdk-artifact/*.zip)
+          if ($zip.Count -ne 1) { throw 'Expected one SDK zip' }
+          $sha = (Get-Content "$($zip[0].FullName).sha256" -Raw).Split(' ')[0]
+          $shards = if ('${{ matrix.suite }}' -eq 'package') { 6 } else { 1 }
+          ./tests/sdk/loader-hook-package.ps1 -Suite ${{ matrix.suite }} -Shard ${{ matrix.shard }} -Shards $shards -Zip $zip[0].FullName -Sha256 $sha
+
   # ---------------------------------------------------------------------
   # CI gate — publishing requires CI green on the tagged commit
   # ---------------------------------------------------------------------
@@ -1309,6 +1344,7 @@ jobs:
       - build-native-ppu
       - build-native-spu
       - build-toolchain-windows
+      - loader-hook-samples
       - build-source-bundle
     runs-on: ubuntu-26.04
     steps:

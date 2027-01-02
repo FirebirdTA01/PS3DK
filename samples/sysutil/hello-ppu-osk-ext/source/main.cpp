@@ -43,17 +43,18 @@ int main(void)
 
     /* Load dependencies.  CELL_SYSMODULE_SYSUTIL is the base sysutil
      * framework; CELL_SYSMODULE_SYSUTIL_OSK_EXT is the ext backend.
-     * Tolerate CELL_SYSMODULE_LOADED / CELL_SYSMODULE_ERROR_FATAL. */
+     * A module that is already loaded returns CELL_SYSMODULE_LOADED
+     * (0); every other code is an error. */
     rc = cellSysmoduleLoadModule(CELL_SYSMODULE_SYSUTIL);
     printf("[hello-ppu-osk-ext] cellSysmoduleLoadModule(SYSUTIL) = %08x\n", (unsigned)rc);
-    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED && rc != CELL_SYSMODULE_ERROR_FATAL) {
+    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED) {
         printf("[hello-ppu-osk-ext] FAIL: sysutil module load\n");
         return 1;
     }
 
     rc = cellSysmoduleLoadModule(CELL_SYSMODULE_SYSUTIL_OSK_EXT);
     printf("[hello-ppu-osk-ext] cellSysmoduleLoadModule(OSK_EXT) = %08x\n", (unsigned)rc);
-    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED && rc != CELL_SYSMODULE_ERROR_FATAL) {
+    if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED) {
         printf("[hello-ppu-osk-ext] FAIL: osk_ext module load\n");
         return 1;
     }

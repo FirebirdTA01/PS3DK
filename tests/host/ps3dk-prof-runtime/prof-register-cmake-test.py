@@ -134,6 +134,23 @@ want_fail = VERSION < (3, 29)
 check(f'control: a two-file CMAKE_PROJECT_INCLUDE {"fails" if want_fail else "configures"} on this CMake',
       (rc != 0) == want_fail, log)
 
-total = 6
+# AUTO deliberately rejects a waits archive at link selection. Exercise the
+# registration order independently, with a probe in place of each module.
+chain = OUT/'order'
+chain.mkdir()
+for file in ('ps3-prof-register.cmake', 'ps3-prof-project-include.cmake'):
+    shutil.copyfile(ROOT/'cmake'/file, chain/file)
+names = ['ps3-loader-hook', 'ps3-prof-waits', 'ps3-prof-live', 'ps3-prof-auto']
+for name in names:
+    (chain/f'{name}.cmake').write_text(f'message(STATUS "ORDER {name}")\n', encoding='utf-8')
+probe_register = (chain/'ps3-prof-register.cmake').as_posix()
+rc, log, _ = configure('all-options', ['-DPS3_LOADER_HOOK=ON', '-DPS3_PROF_WAITS=MANUAL',
+                                       '-DPS3_PROF_LIVE_AUTOSTART=ON', '-DPS3_PROF_AUTO=ON'],
+                       TWICE.replace(REGISTER, probe_register))
+events = re.findall(r'-- (USER-PROJECT-INCLUDE ran|ORDER [a-z0-9-]+)', log)
+check('project include order: user, hook, waits, live, AUTO',
+      rc == 0 and events == ['USER-PROJECT-INCLUDE ran'] + ['ORDER ' + name for name in names], log)
+
+total = 7
 print(f'prof-register cmake: {total - failed}/{total} passed')
 raise SystemExit(1 if failed else 0)

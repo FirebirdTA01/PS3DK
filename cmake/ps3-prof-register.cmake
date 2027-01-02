@@ -1,4 +1,4 @@
-# Profiler opt-in options of the PPU toolchain files, and their project-include registration.  Included by
+# Loader and profiler opt-in options of the PPU toolchain files, and their project-include registration.  Included by
 # ps3-ppu-toolchain.cmake and ps3-ppu-toolchain-lp64.cmake before project() runs; each module it selects runs from
 # ps3-prof-project-include.cmake once project() has measured the actual pointer width.
 #
@@ -14,7 +14,12 @@ option(PS3_PROF_LIVE_AUTOSTART "Profiler live viewer auto-start (opt-in)" OFF)
 # keep the existing library selection.
 option(PS3_PROF_AUTO "Automatic RSX observation" OFF)
 
+# User includes run first, then the hook, then profiler registration.
+option(PS3_LOADER_HOOK "Link PPU programs for runs through the PS3DK loader" OFF)
 set(_ps3_prof_modules "")
+if(PS3_LOADER_HOOK)
+    list(APPEND _ps3_prof_modules "${CMAKE_CURRENT_LIST_DIR}/ps3-loader-hook.cmake")
+endif()
 if(NOT PS3_PROF_WAITS STREQUAL "OFF" AND NOT PS3_PROF_WAITS STREQUAL "")
     list(APPEND _ps3_prof_modules "${CMAKE_CURRENT_LIST_DIR}/ps3-prof-waits.cmake")
 endif()
