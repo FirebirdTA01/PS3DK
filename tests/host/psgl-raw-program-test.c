@@ -38,6 +38,9 @@ typedef struct {
     void *gcm;
     PSGLdevice *device;
     int viewport[4], scissor[4];
+    unsigned drawable_initialized;
+    unsigned blend_enabled, depth_test_enabled, stencil_test_enabled, alpha_test_enabled;
+    unsigned cull_face_enabled, color_mask[4], depth_mask;
     unsigned raw_programs, gl_attrib_routing, bound_element_array_buffer;
     int gl_hw_to_location[16], retire_vertex_arrays;
     Slot gl_attribs[16], generic_attribs[16];
@@ -189,11 +192,43 @@ static unsigned slots[16];
 #define cellGcmSetVertexDataArray(c, hw, f, stride, size, type, loc, offset) (slots[hw] = (offset))
 #define psgl_emit_viewport(c) ((void)0)
 #define psgl_emit_scissor(c) ((void)0)
-#define psgl_emit_blend(c) ((void)0)
-#define psgl_emit_depth(c) ((void)0)
-#define psgl_emit_stencil(c) ((void)0)
-#define psgl_emit_alpha(c) ((void)0)
-#define psgl_emit_raster(c) ((void)0)
+/* Record the state emitted by draw validation on the shared FIFO. The
+ * numeric enum translations and unrelated methods are outside this test. */
+static unsigned blend_sends, blend, depth, stencil, alpha, emitted_cull, color_mask;
+enum {
+    CELL_GCM_COLOR_MASK_R = 1, CELL_GCM_COLOR_MASK_G = 2,
+    CELL_GCM_COLOR_MASK_B = 4, CELL_GCM_COLOR_MASK_A = 8
+};
+#define psgl_bool(x) (!!(x))
+#define psgl_translate_blend_factor(x, out) (*(out) = 0, 1)
+#define psgl_translate_blend_equation(x, out) (*(out) = 0, 1)
+#define psgl_translate_compare(x, out) (*(out) = 0, 1)
+#define psgl_translate_stencil_op(x, out) (*(out) = 0, 1)
+#define psgl_translate_cull_face(x, out) (*(out) = 0, 1)
+#define psgl_translate_front_face(x, out) (*(out) = 0, 1)
+#define psgl_translate_logic_op(x, out) (*(out) = 0, 1)
+#define psgl_float_to_unorm8(x) 0
+#define cellGcmSetBlendEnable(c, x) (++blend_sends, blend = (x))
+#define cellGcmSetDepthTestEnable(c, x) (depth = (x))
+#define cellGcmSetStencilTestEnable(c, x) (stencil = (x))
+#define cellGcmSetAlphaTestEnable(c, x) (alpha = (x))
+#define cellGcmSetCullFaceEnable(c, x) (emitted_cull = (x))
+#define cellGcmSetColorMask(c, x) (color_mask = (x))
+#define cellGcmSetBlendFunc(...) ((void)0)
+#define cellGcmSetBlendEquation(...) ((void)0)
+#define cellGcmSetDepthFunc(...) ((void)0)
+#define cellGcmSetDepthMask(...) ((void)0)
+#define cellGcmSetStencilFunc(...) ((void)0)
+#define cellGcmSetStencilMask(...) ((void)0)
+#define cellGcmSetStencilOp(...) ((void)0)
+#define cellGcmSetAlphaFunc(...) ((void)0)
+#define cellGcmSetCullFace(...) ((void)0)
+#define cellGcmSetFrontFace(...) ((void)0)
+#define cellGcmSetDitherEnable(...) ((void)0)
+#define cellGcmSetLogicOpEnable(...) ((void)0)
+#define cellGcmSetLogicOp(...) ((void)0)
+#define cellGcmSetPolygonOffsetFillEnable(...) ((void)0)
+#define cellGcmSetPolygonOffset(...) ((void)0)
 #define psgl_bind_render_target(c) ((void)0)
 #define psgl_resolve_frame_for_display(c) ((void)0)
 #define cellGcmSetFlip(c, i) 0
@@ -259,6 +294,32 @@ static void draw(const char *name, const char *want)
                : draws == prior && error == GL_INVALID_OPERATION,
           name);
 }
+static void check_switches(void)
+{
+    fresh();
+    PSGLcontext other = context;
+    context.blend_enabled = context.depth_test_enabled = context.stencil_test_enabled = 1;
+    context.alpha_test_enabled = context.cull_face_enabled = 1;
+    for (int i = 0; i < 4; ++i)
+        other.color_mask[i] = 1;
+    PSGLcontext *sequence[] = {&context, &other, &context, &other};
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned enabled = sequence[i] == &context;
+        psgl_context_make_current(sequence[i], &device);
+        draw(enabled ? "draw A" : "draw B", "FF");
+        check(blend == enabled, "context blend");
+        check(depth == enabled, "context depth");
+        check(stencil == enabled, "context stencil");
+        check(alpha == enabled, "context alpha");
+        check(emitted_cull == enabled, "context cull");
+        check(color_mask == (enabled ? 0u : 15u), "context color mask");
+    }
+    unsigned prior = blend_sends;
+    psgl_context_make_current(&other, &device);
+    draw("repeat B", "FF");
+    check(blend_sends == prior, "repeat B skips redundant blend commands");
+}
+
 int main(void)
 {
     PSGLcgProgram cg = {3};
@@ -379,6 +440,7 @@ int main(void)
     psgl_context_unbind_current();
     psgl_context_make_current(&context, &device);
     draw("return after unbind", "FF");
+    check_switches();
     printf("%u tests, %u passed, %u failed\n", checks, checks - failed, failed);
     return failed != 0;
 }

@@ -27,6 +27,7 @@ parts.extend(production('psgl_bootstrap.c','psglSetVertexProgramConfiguration',
     'psglSetFragmentProgramConfigurationMemoryLocation','psglInvalidateStates'))
 parts.extend(production('psgl_context.c','psgl_ffp_state_mask','psgl_ffp_state_mask_to_programs',
     'psgl_context_set_gl_attrib_routing', 'psgl_use_gl_attrib_routing', 'psgl_emit_vertex_arrays',
+    'psgl_emit_blend', 'psgl_emit_depth', 'psgl_emit_stencil', 'psgl_emit_alpha', 'psgl_emit_raster',
     'psgl_validate_draw_state','psgl_context_swap','psgl_context_bind_cg_program','psgl_context_draw_arrays',
     'psgl_context_draw_elements','psgl_context_unbind_current','psgl_context_make_current',
     'psgl_context_reset_current'))
