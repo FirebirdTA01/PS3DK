@@ -47,6 +47,7 @@ static void cellGcmSetInvalidateVertexCache(void *gcm) { (void)gcm; wrote('I'); 
 static void cellGcmSetDrawArrays(void *gcm, uint32_t p, uint32_t f, uint32_t n) { (void)gcm; (void)p; (void)f; (void)n; wrote('D'); }
 static void cellGcmSetDrawIndexArray(void *gcm, uint8_t p, uint32_t n, uint8_t t, uint8_t l, uint32_t o) { (void)gcm; (void)p; (void)n; (void)t; (void)l; (void)o; wrote('D'); }
 
+#define psgl_use_gl_attrib_routing(c) ((c)->gl_attrib_routing)
 #include "draw.h"
 
 static int failures;

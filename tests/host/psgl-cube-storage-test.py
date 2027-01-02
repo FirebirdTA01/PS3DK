@@ -64,6 +64,8 @@ types.append('#define CELL_GCM_CURRENT NULL')
 context_header = (ROOT / 'sdk/libPSGL/src/psgl_context.h').read_text()
 types.append('enum {\n' + '\n'.join(line for line in context_header.splitlines() if re.match(r'\s+PSGL_DIRTY_\w+ =', line)) + '\n};')
 types.append('#define PSGL_MAX_TEXTURE_UNITS 8')
+types.extend(line for line in (ROOT / 'sdk/include/PSGL/psgl.h').read_text().splitlines()
+             if re.match(r'#define PSGL_VALIDATE_(VERTEX|FRAGMENT)_PROGRAM\b', line))
 types.extend(line for line in (ROOT / 'sdk/libPSGL/src/ffp_emit.h').read_text().splitlines()
              if re.match(r'#define PSGL_FFP_(LIGHTING_MASK|TEXUNIT_SHIFT|TEXUNITS_MASK)\b', line))
 with tempfile.TemporaryDirectory(prefix='psgl-cube-') as directory:

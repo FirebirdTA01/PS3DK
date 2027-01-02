@@ -212,6 +212,8 @@ struct PSGLcontext {
     PSGLmaterialState back_material;
     CGprogram bound_vertex_program;
     CGprogram bound_fragment_program;
+    /* PSGL_VALIDATE_*_PROGRAM bits for stages uploaded directly to the RSX. */
+    uint32_t raw_programs;
     GLuint bound_framebuffer;
     struct {
         GLuint name;
@@ -259,6 +261,7 @@ PSGLdevice *psgl_context_current_device(void);
 int psgl_context_add_ffp_tex(uint32_t units,
                              unsigned char *vp, uint32_t vp_size,
                              unsigned char *fp, uint32_t fp_size);
+void psgl_context_select_raw_program(PSGLcontext *context, uint32_t stage);
 void psgl_context_set_cg_dirty(void);
 void psgl_context_bind_cg_program(CGprogram program, CGprofile profile);
 void psgl_context_set_gl_attrib_routing(const int8_t *hw_to_location);

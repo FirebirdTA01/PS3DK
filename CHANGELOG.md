@@ -30,6 +30,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **libPSGL keeps raw vertex and fragment programs active across draws and swaps.**
+  The first draw could replace them with fixed-function shaders, turning the
+  green triangle in `hello-psgl-shader-interface` white. Invalidate a stage's
+  program state to restore it, or use `psglInvalidateStates(PSGL_VALIDATE_ALL)`
+  to restore both stages.
 - **Two LV2 memory samples expect what a PS3 answers, not only what RPCS3 answers.**
   In `hello-ppu-lv2-mmapper`, four invalid calls accept the PS3 code or the RPCS3
   code and print which one came back. `hello-ppu-lv2-vm` uses a 2 MB memory
