@@ -13,8 +13,8 @@
 #     wrong key case, malformed syntax, duplicate key, invalid boolean/integer
 #     value, and missing base config/config.yml.
 #  4. Legacy 6-column manifest without config/config.yml runs unchanged.
-#  5. Checked-in tests/regression/manifest.txt has the expected 12 configured
-#     rows (10 psgl-teardown + 2 psgl-readpixels-fullsize).
+#  5. Checked-in tests/regression/manifest.txt has the expected 14 configured
+#     rows (10 psgl-teardown + 2 psgl-readpixels-fullsize + 2 dbgfont-scene).
 
 $ErrorActionPreference = "Continue"
 
@@ -68,7 +68,9 @@ public class FakeRpcs3 {
 
         string logDir = Path.Combine(exeDir, "log");
         Directory.CreateDirectory(logDir);
-        File.WriteAllText(Path.Combine(logDir, "RPCS3.log"), "fake rpcs3 boot ok\n");
+        string fixture = args[args.Length - 1] + ".log";
+        File.WriteAllText(Path.Combine(logDir, "RPCS3.log"),
+            File.Exists(fixture) ? File.ReadAllText(fixture) : "fake rpcs3 boot ok\n");
         File.WriteAllText(Path.Combine(logDir, "TTY.log"), "FAKE_ROW_OK\n");
         return 0;
     }
@@ -323,16 +325,60 @@ row_legacy,selfs/plain1.self,10,RAN-CLEAN,FAKE_ROW_OK,ENOSYS
     Write-Host "PASS [5] legacy 6-column manifest runs unchanged without config/config.yml"
 
     # =========================================================================
-    # TEST 6: Checked-in tests/regression/manifest.txt pins the 12 rows
+    # TEST 6: Checked-in tests/regression/manifest.txt pins the 14 rows
     # =========================================================================
     $realRows = @(Get-Content -LiteralPath $RealManifest | Where-Object { $_ -notmatch '^\s*(#|$)' } | ConvertFrom-Csv)
     $withSettings = @($realRows | Where-Object { $_.PSObject.Properties['rpcs3_settings'] -and -not [string]::IsNullOrWhiteSpace($_.rpcs3_settings) })
-    Assert-Equal $withSettings.Count 12 "Test 6: checked-in manifest must have exactly 12 rows with rpcs3_settings"
+    Assert-Equal $withSettings.Count 14 "Test 6: checked-in manifest must have exactly 14 rows with rpcs3_settings"
     $teardownRows = @($withSettings | Where-Object { $_.name -like "psgl-teardown-*" -and $_.rpcs3_settings -ceq "Video.Driver Recovery Timeout=5000000" })
     $readpixRows = @($withSettings | Where-Object { $_.name -like "psgl-readpixels-fullsize-*" -and $_.rpcs3_settings -ceq "Video.Write Color Buffers=true" })
     Assert-Equal $teardownRows.Count 10 "Test 6: expected 10 psgl-teardown rows with Driver Recovery Timeout=5000000"
     Assert-Equal $readpixRows.Count 2 "Test 6: expected 2 psgl-readpixels-fullsize rows with Write Color Buffers=true"
-    Write-Host "PASS [6] checked-in manifest pins the 12 rows (10 psgl-teardown + 2 psgl-readpixels-fullsize)"
+    $sceneSettings = "Video.Write Color Buffers=true;Video.Shader Mode=Legacy Recompiler (single-threaded)"
+    foreach ($sceneName in "dbgfont-scene-ilp32", "dbgfont-scene-lp64") {
+        $sceneRows = @($withSettings | Where-Object { $_.name -ceq $sceneName -and $_.rpcs3_settings -ceq $sceneSettings })
+        Assert-Equal $sceneRows.Count 1 "Test 6: expected exactly one $sceneName row with $sceneSettings"
+    }
+    Write-Host "PASS [6] checked-in manifest pins the 14 rows (10 psgl-teardown + 2 psgl-readpixels-fullsize + 2 dbgfont-scene)"
+
+    # Log fixtures beside the dummy SELF exercise the runner and its CSV verdict.
+    $fixture = Join-Path $mockRepo "selfs\plain1.self.log"
+    $cases = @(
+        @{ Name = "callback"; Hit = 0; Line = "cellDmuxPamf: _CellDmuxCoreOpOpen(notifyFatalErr=*0xd0010b30)" }
+        @{ Name = "codec"; Hit = 0; Line = "SYS: 'cellAdecOpen' failed with 0x80610001 : CELL_ADEC_ERROR_FATAL [1]" }
+        @{ Name = "spu"; Hit = 1; Line = "$([char]0xb7)F 0:00:03.259155 {SPU[0x0003600] Thread (g16) [0x3fa50]} SIG: Thread terminated due to fatal error: Unknown STOP code: 0x2100 (op=0x2100, Out_MBox=empty)" }
+        @{ Name = "message"; Hit = 1; Line = "Fatal error: Emulation stopped" }
+    )
+    # Read the boot sweep's literal pattern without starting its desktop sweep.
+    $boot = Join-Path $RepoRoot "scripts\boot-sweep.ps1"
+    $ast = [Management.Automation.Language.Parser]::ParseFile($boot, [ref]$null, [ref]$null)
+    $assignment = $ast.Find({
+        param($node)
+        $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$pat'
+    }, $true)
+    $pattern = $assignment.Right.Expression.Value
+    Assert-True ($pattern -is [string] -and $pattern.Length -gt 0) "Test 7: boot sweep log pattern"
+    $badLogs = @()
+    foreach ($case in $cases) {
+        $hits = @($case.Line | Select-String -Pattern $pattern)
+        Write-Host "Boot $($case.Name): expected $($case.Hit), got $($hits.Count)"
+        if ($hits.Count -ne $case.Hit) { $badLogs += "boot-$($case.Name)" }
+    }
+    Assert-Equal $badLogs.Count 0 "Test 7: wrong boot sweep verdict for $($badLogs -join ', ')"
+    foreach ($case in $cases) {
+        [IO.File]::WriteAllText($fixture, $case.Line)
+        $run = Run-Harness $mLegacy "log-$($case.Name)"
+        $result = @(Import-Csv -LiteralPath (Join-Path $run.ResultsDir "regression-rpcs3.csv"))
+        Assert-Equal $result.Count 1 "Test 7: $($case.Name) result count"
+        $row = $result[0]
+        Write-Host "Log $($case.Name): expected $($case.Hit), got $($row.fatal_hits), exit $($run.ExitCode)"
+        if ($row.guest -ne "PASS" -or $row.fatal_hits -ne "$($case.Hit)" -or $run.ExitCode -ne $case.Hit -or
+            ($case.Hit -and -not $row.first_fatal.EndsWith($case.Line.TrimStart([char]0xb7)))) {
+            $badLogs += $case.Name
+        }
+    }
+    Assert-Equal $badLogs.Count 0 "Test 7: wrong fatal log verdict for $($badLogs -join ', ')"
+    Write-Host "PASS [7] callback names and error codes are not fatal log messages"
 
     Write-Host "rpcs3-row-settings-test: PASS"
     exit 0

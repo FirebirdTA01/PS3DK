@@ -29,6 +29,29 @@ MANIFEST="$ROOT/cmake/ps3-required-artifacts.txt"
     exit 2
 }
 
+# awk rules that remove CMake comments, used by the PPU and the SPU scan.
+# shellcheck disable=SC2016
+strip_comments='
+    # A comment runs from an unquoted "#" to the end of the line; a ")"
+    # inside it must not end the call. A "#" inside double quotes is not
+    # a comment, so look for the first "#" outside quotes. A quoted
+    # argument can go on in the next line, but not in the next file.
+    FNR == 1 { inq = 0 }
+    {
+        line = $0
+        out = ""
+        for (i = 1; i <= length(line); i++) {
+            c = substr(line, i, 1)
+            # A backslash takes the next character with it: \" ends nothing.
+            if (c == "\\") { out = out c substr(line, ++i, 1); continue }
+            if (c == "\"") { inq = !inq; out = out c; continue }
+            if (c == "#" && !inq) break
+            out = out c
+        }
+        $0 = out
+    }
+'
+
 # Every token inside a target_link_libraries(...) call across the bundled
 # samples.  Tokens may be bare (rsx) or literal linker flags (-lspurs appears in
 # samples/PSL1GHT/spu/spurs), so strip a leading -l.  The target name is swept
@@ -45,7 +68,7 @@ MANIFEST="$ROOT/cmake/ps3-required-artifacts.txt"
 # out of the SDK-install scan.
 ppu_names="$(
     find "$ROOT/samples" -name CMakeLists.txt -not -path '*/host-tests/*' -print0 |
-    xargs -0 awk '
+    xargs -0 awk "$strip_comments"'
         # The FIRST token after the paren is the TARGET, not a library --
         # dropping it is what keeps sample names (libhttptest.a, libsputest.a)
         # out of the missing-library report.
@@ -108,7 +131,7 @@ fi
 # library — the manifest had zero SPU coverage for exactly that reason.
 spu_names="$(
     find "$ROOT/samples" -name CMakeLists.txt -not -path '*/host-tests/*' -print0 |
-    xargs -0 awk '
+    xargs -0 awk "$strip_comments"'
         /ps3_add_spu_image[[:space:]]*\(/ { inblk = 1; want = 0 }
         inblk {
             line = $0
@@ -129,7 +152,7 @@ spu_names="$(
 # Stub aliases (libsysutil.a -> libsysutil_stub.a etc.) are asserted by the
 # manifest's alias rows, which also check byte-identity with the target.
 # Emitting them here would duplicate that with a weaker existence-only check.
-alias_libs="$(awk '$1 == "alias" { n = split($2, p, "/"); print p[n] }' "$MANIFEST" | sort -u)"
+alias_paths="$(awk '$1 == "alias" { print $2 }' "$MANIFEST" | sort -u)"
 
 emit() {
     local subdir="$1" category="$2" n lib
@@ -139,7 +162,7 @@ emit() {
         # Explicit ifs, not "test && cmd": under set -e a false test is a
         # failing statement and silently kills the loop (it produced an empty
         # manifest once already).
-        if grep -qxF "$lib" <<< "$alias_libs"; then
+        if grep -qxF "$subdir/$lib" <<< "$alias_paths"; then
             continue
         fi
         if [[ -f "$INSTALL/$subdir/$lib" ]]; then
@@ -164,19 +187,20 @@ derived="$( { emit ppu/lib ppu_stub "$ppu_names"; emit spu/lib spu_lib "$spu_nam
 missing_libs=""
 scan_missing() {
     local subdir="$1" names="$2" n lib
+    local processor="${subdir%%/*}"
     while read -r n; do
         [[ -n "$n" ]] || continue
         lib="lib${n}.a"
-        if grep -qxF "$lib" <<< "$alias_libs"; then continue; fi
-        # Search every directory the link line actually reaches, not just one:
-        # libm.a lives in the gcc sysroot, portlibs live under portlibs/.
-        # Flagging a lib that exists elsewhere would make this check cry wolf
-        # on every run, which is how a real finding gets ignored.
-        local found=""
-        for d in "$INSTALL/$subdir" "$INSTALL/ppu/lib" "$INSTALL/ppu/lib/lp64"                  "$INSTALL/spu/lib" "$INSTALL/portlibs/ppu/lib"; do
-            if [[ -f "$d/$lib" ]]; then found=1; break; fi
-        done
-        if [[ -z "$found" ]] &&            ! find "$INSTALL/ppu" "$INSTALL/spu" -name "$lib" -print -quit 2>/dev/null | grep -q .; then
+        if grep -qxF "$subdir/$lib" <<< "$alias_paths"; then continue; fi
+        # Each processor has its own sysroot (including libm). Only the
+        # PPU link also searches the bundled PPU portlibs.
+        if [[ -f "$INSTALL/$subdir/$lib" || -f "$INSTALL/$subdir/lp64/$lib" ]]; then
+            continue
+        fi
+        if [[ "$processor" == ppu && -f "$INSTALL/portlibs/ppu/lib/$lib" ]]; then
+            continue
+        fi
+        if ! find "$INSTALL/$processor" -name "$lib" -print -quit 2>/dev/null | grep -q .; then
             missing_libs="${missing_libs}  ${subdir}/${lib}
 "
         fi

@@ -13,6 +13,7 @@
 void cellGcmDebugFinish(gcmContextData *context);
 #endif
 
+#define RSX_BUFFER_INTERNAL 1
 #define RSX_INTERNAL	0
 
 #define RSX_UNSAFE	1

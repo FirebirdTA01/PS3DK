@@ -15,6 +15,11 @@
  * Imports lv2 syscalls only — no SPRX modules, no nidgen-built stub
  * archives.  Each sys_event_flag_* call goes straight into the lv2
  * kernel via the lv2syscallN macro.
+ *
+ * main joins the master and all workers before it destroys the event
+ * flags, because a worker may still wait on them.  How many workers
+ * print 'succeeded my job' changes from run to run, because the values
+ * are random.
  */
 
 #include <stdio.h>
@@ -33,6 +38,7 @@ SYS_PROCESS_PARAM(1001, 0x10000);
 #define PPU_THREAD_PRIO          1500
 
 static int                table[NUM_OF_WORKERS];
+static sys_ppu_thread_t   workers[NUM_OF_WORKERS];
 static sys_event_flag_t   eflag_m;
 static sys_event_flag_t   eflag_w;
 
@@ -90,8 +96,7 @@ static void master_func(uint64_t arg)
 	sys_ppu_thread_get_priority(me, &my_prio);
 
 	for (uint64_t n = 0; n < NUM_OF_WORKERS; n++) {
-		sys_ppu_thread_t tmp;
-		ret = sys_ppu_thread_create(&tmp, worker_func,
+		ret = sys_ppu_thread_create(&workers[n], worker_func,
 		                            n, (my_prio + (int)n),
 		                            PPU_THREAD_STACK_SIZE,
 		                            SYS_PPU_THREAD_CREATE_JOINABLE,
@@ -172,10 +177,31 @@ int main(int argc, char **argv)
 		exit(ret);
 	}
 
-	sys_ppu_thread_join(master, &val);
+	ret = sys_ppu_thread_join(master, &val);
+	if (ret != CELL_OK) {
+		printf("sys_ppu_thread_join (master) failed %x\n", ret);
+		return 1;
+	}
 
-	sys_event_flag_destroy(eflag_m);
-	sys_event_flag_destroy(eflag_w);
+	for (int n = 0; n < NUM_OF_WORKERS; n++) {
+		ret = sys_ppu_thread_join(workers[n], &val);
+		if (ret != CELL_OK) {
+			printf("sys_ppu_thread_join (worker %d) failed %x\n", n, ret);
+			return 1;
+		}
+	}
+
+	ret = sys_event_flag_destroy(eflag_m);
+	if (ret != CELL_OK) {
+		printf("sys_event_flag_destroy (master) failed %x\n", ret);
+		return 1;
+	}
+
+	ret = sys_event_flag_destroy(eflag_w);
+	if (ret != CELL_OK) {
+		printf("sys_event_flag_destroy (worker) failed %x\n", ret);
+		return 1;
+	}
 
 	printf("hello-ppu-event-flag: done\n");
 	return 0;
