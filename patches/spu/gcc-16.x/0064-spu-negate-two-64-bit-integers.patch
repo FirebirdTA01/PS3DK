@@ -1,0 +1,30 @@
+Subject: [PATCH] spu: negate vectors of two 64-bit integers
+
+There was subv2di3 but no negv2di2, so -x of a vector was taken apart into two
+scalar halves (15 instructions, now 6), and the vectorizer did it in 128 bits
+(patch 0063).
+---
+diff --git a/gcc/config/spu/spu.md b/gcc/config/spu/spu.md
+--- a/gcc/config/spu/spu.md
++++ b/gcc/config/spu/spu.md
+@@ -1284,14 +1284,14 @@
+   ""
+   "sf<bh>i\t%0,%1,0")
+ 
+-(define_expand "negdi2"
+-  [(set (match_operand:DI 0 "spu_reg_operand" "")
+-	(neg:DI (match_operand:DI 1 "spu_reg_operand" "")))]
++(define_expand "neg<mode>2"
++  [(set (match_operand:VDI 0 "spu_reg_operand" "")
++	(neg:VDI (match_operand:VDI 1 "spu_reg_operand" "")))]
+   ""
+   {
+-    rtx zero = gen_reg_rtx(DImode);
+-    emit_move_insn(zero, GEN_INT(0));
+-    emit_insn (gen_subdi3(operands[0], zero, operands[1]));
++    rtx zero = gen_reg_rtx (<MODE>mode);
++    emit_move_insn (zero, CONST0_RTX (<MODE>mode));
++    emit_insn (gen_sub<mode>3 (operands[0], zero, operands[1]));
+     DONE;
+   })
+ 

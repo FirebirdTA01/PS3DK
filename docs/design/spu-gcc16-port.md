@@ -156,7 +156,7 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 
 ## 6. The project patch series on GCC 16
 
-`patches/spu/gcc-16.x/` holds 55 patches:
+`patches/spu/gcc-16.x/` holds 62 patches:
 
 | Patches | Contents |
 |---|---|
@@ -189,6 +189,9 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 | 0059 | Backport of GCC PR128322 from the main line: a read after stores that cover a bit-field only in part took padding bits for the value (wrong code at `-O1` and above). PPU patch 0107. Drop it when the branch commit has it |
 | 0060 | Backport of GCC PR128482 from the main line: the value after a loop was computed from a step that had overflowed (wrong code at `-O1` and above). PPU patch 0108. Drop it when the branch commit has it |
 | 0061 | `spu_expand_atomic_op`: when the result register is the value operand or addresses the memory, the old value is loaded into a fresh register. `x = __atomic_fetch_add(&m, x, ...)` computed old + old (wrong code at `-O1` and above). The PPU counterpart is patch 0109 |
+| 0062 | `reg_scan` marks a register as an aligned pointer only when it is set once. A byte stored at the start of the frame + i could go to offset 0 (wrong code at `-O3`). GCC's main line has the same code |
+| 0063 | The vectorizer's masks for an operation done in one 128-bit word are unsigned. In `-x` of two 64-bit integers the borrow went from one into the other (wrong code at `-O3`). GCC's main line has the same code |
+| 0064 | `negv2di2`: `-x` of two 64-bit integers takes 6 instructions instead of 15, and the vectorizer no longer needs 128-bit words for it |
 
 The restored 9.5 backend itself is not in the series: the build script copies
 `gcc/config/spu`, `gcc/common/config/spu` and `libgcc/config/spu` from

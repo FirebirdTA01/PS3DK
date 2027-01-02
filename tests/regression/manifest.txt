@@ -451,6 +451,9 @@ vect-realign-splat-lp64,tests/regression/vect-realign-splat/vect-realign-splat-l
 # (GCC patches ppu 0103 and spu 0056; the repair of GCC PR127407 is in the pinned branch commit).
 vect-kept-vector-ilp32,tests/regression/vect-kept-vector/vect-kept-vector-ilp32.fake.self,30,RAN-CLEAN,(?m)^VECT_KEPT_OK checks=16\r?$,VECT_KEPT_FAIL|WRONG
 vect-kept-vector-lp64,tests/regression/vect-kept-vector/vect-kept-vector-lp64.fake.self,30,RAN-CLEAN,(?m)^VECT_KEPT_OK checks=16\r?$,VECT_KEPT_FAIL|WRONG
+# spu-o3-loops: -O3 loops over the bytes of a local array and -x of two 64-bit integers in an SPU thread
+# (GCC patches spu 0062 to 0064).
+spu-o3-loops,tests/regression/spu-o3-loops/spu-o3-loops.fake.self,30,RAN-CLEAN,(?m)^SPU_O3_LOOPS_OK checks=4\r?$,SPU_O3_LOOPS_FAIL|WRONG
 psgl-fp-uniform-order-ilp32,tests/regression/psgl-fp-uniform-order/psgl-fp-uniform-order-ilp32.fake.self,90,RAN-CLEAN,(?m)^PSGL_FP_ORDER_OK checks=33 failures=0\r?$,PSGL_FP_ORDER_FAIL
 psgl-fp-uniform-order-lp64,tests/regression/psgl-fp-uniform-order/psgl-fp-uniform-order-lp64.fake.self,90,RAN-CLEAN,(?m)^PSGL_FP_ORDER_OK checks=33 failures=0\r?$,PSGL_FP_ORDER_FAIL
 psgl-flush-finish-ilp32,tests/regression/psgl-flush-finish/psgl-flush-finish-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_FLUSH_OK checks=5 failures=0\r?$,PSGL_FLUSH_FAIL

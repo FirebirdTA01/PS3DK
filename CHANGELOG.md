@@ -102,6 +102,15 @@ The version stamped into builds is generated from the most recent
   waiting forever. Checked commands now skip a packet that does not fit.
   If the reference packet cannot be written, `rsxFinish` returns without
   waiting and the GPU may still be busy.
+- **SPU: two kinds of `-O3` loops no longer give wrong results.**
+  A byte stored in a local array at an index only known at run time could go to
+  the start of the array. Negating 64-bit integers two at a time took a borrow
+  from one into the other. Both are faults of GCC itself that show on the SPU,
+  seen at `-O3` only. Negating two 64-bit integers also takes 6 instructions
+  instead of 15. No library or sample of this SDK changes. Rebuild SPU code
+  that is compiled with `-O3`.
+  gcc-16.x patches spu 0062 to 0064. Tests: `tests/sdk/spu-o3-loops-test.sh`
+  and `tests/regression/spu-o3-loops`.
 - Packaging the same Windows SDK files from the same commit now produces a byte-identical zip regardless of access times or file creation order.
 
 ## [v0.40.0] — 2026-12-31

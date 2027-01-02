@@ -1,0 +1,32 @@
+Subject: [PATCH] reginfo: pointer alignment only for registers that are set once
+
+reg_scan marks a register as a pointer only if it is set once.  Right after
+that it copies REG_EXPR from the source of a move, and with it REG_POINTER and
+the alignment, without the same condition.  After PRE one register was the
+frame pointer on one path and frame + i on the other, and counted as 16-byte
+aligned on both.
+
+The SPU stores a byte by inserting it into its quadword.  With the alignment
+known the place is a constant, so the byte went to byte 0 of the quadword
+instead of byte i.  Wrong code at -O3.
+
+Copy them only to a register that is set once.  GCC 9.5 to trunk (January
+2027) have the same code.
+---
+diff --git a/gcc/reginfo.cc b/gcc/reginfo.cc
+--- a/gcc/reginfo.cc
++++ b/gcc/reginfo.cc
+@@ -1123,8 +1123,11 @@ reg_scan_mark_refs (rtx x, rtx_insn *insn)
+ 	REG_POINTER (SET_DEST (x)) = 1;
+ 
+       /* If this is setting a register from a register or from a simple
+-	 conversion of a register, propagate REG_EXPR.  */
+-      if (REG_P (dest) && !REG_ATTRS (dest))
++	 conversion of a register, propagate REG_EXPR.  This also copies
++	 REG_POINTER and the alignment of the pointer, so as above the
++	 register must not be set anywhere else.  */
++      if (REG_P (dest) && !REG_ATTRS (dest)
++	  && DF_REG_DEF_COUNT (REGNO (dest)) == 1)
+ 	set_reg_attrs_from_value (dest, SET_SRC (x));
+ 
+       /* fall through */
