@@ -1,3 +1,4 @@
+# capture: 1920x1080 bars 0 0
 # hello-psgl-ffp-quad checkpoint file (1920x1080 capture resolution)
 # x y expected_R expected_G expected_B tolerance
 100 300 5 20 46 10

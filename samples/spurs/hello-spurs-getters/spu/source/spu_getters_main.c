@@ -43,7 +43,10 @@ void cellSpursMain(qword argTask, uint64_t argTaskset)
         uint32_t modulePollResult;
         uint32_t cellSpursPoll_b;
         uint32_t sentinel;
+        uint32_t pad1[2];
     } result;
+
+    _Static_assert(sizeof result == 64, "one 64-byte DMA");
 
     result.spursAddress     = cellSpursGetSpursAddress();
     result.currentSpuId     = cellSpursGetCurrentSpuId();
@@ -56,8 +59,9 @@ void cellSpursMain(qword argTask, uint64_t argTaskset)
     result.modulePollResult = (uint32_t)cellSpursModulePoll();
     result.cellSpursPoll_b  = cellSpursPoll() ? 1u : 0u;
     result.sentinel         = 0xc0ffee99u;
+    result.pad1[0] = result.pad1[1] = 0;
 
-    mfc_put(&result, result_ea, 64, /*tag*/0, 0, 0);
+    mfc_put(&result, result_ea, sizeof result, /*tag*/0, 0, 0);
     mfc_write_tag_mask(1u << 0);
     mfc_read_tag_status_all();
 

@@ -1,6 +1,7 @@
 void RSX_FUNC(ResetCommandBuffer)(gcmContextData *context)
 {
 	u32 offset = 0x1000;			// init state offset;
+	RSX_CONTEXT_CURRENT_BEGIN(1);
 	RSX_FUNC(SetJumpCommand)(context,offset);
 
 	__sync();
@@ -26,6 +27,7 @@ void RSX_FUNC(FlushBuffer)(gcmContextData *context)
 
 void RSX_FUNC(Finish)(gcmContextData *context,u32 ref_value)
 {
+	RSX_CONTEXT_CURRENT_BEGIN(2);
 	RSX_FUNC(SetReferenceCommand)(context,ref_value);
 	RSX_FUNC(FlushBuffer)(context);
 
