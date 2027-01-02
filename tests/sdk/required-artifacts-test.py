@@ -120,6 +120,40 @@ def run(bash, work):
          manifest=ROWS + 'optional spu/lib/libspurs_job.a shipped-for-user-code\n',
          archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a',
                    'spu/lib/libspurs_job.a'])
+    # A ")" inside a CMake comment must not end the PPU target_link_libraries
+    # call: the library after the comment is still a required link.
+    case('comment-before-ppu-libs', {'one': LINKS +
+         'target_link_libraries(probe PRIVATE\n'
+         '    # uses the ( maths ) library\n'
+         '    extra)\n'},
+         1, 'ppu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    # A "#" inside a double-quoted argument is not a comment: the library
+    # after it on the same line is still found.
+    case('hash-inside-quotes-ppu-libs', {'one': LINKS +
+         'target_link_libraries(probe PRIVATE "#not-a-comment" quoted)\n'},
+         1, 'ppu/lib/libquoted.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    # An escaped quote does not end the quoted argument, and a quoted argument
+    # may go on in the next line: the "#" in both is still not a comment.
+    case('hash-after-escaped-quote', {'one': LINKS +
+         'target_link_libraries(probe PRIVATE "${LIB}\\"#a" extra)\n'},
+         1, 'ppu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    case('hash-in-multiline-quotes', {'one': LINKS +
+         'target_link_libraries(probe PRIVATE "${LIB}\n#a" extra)\n'},
+         1, 'ppu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    # The SPU scan follows the same rules for quotes and comments.
+    case('hash-inside-quotes-spu-source', {'one': LINKS +
+         'ps3_add_spu_image(two NAME two SOURCES "file#part.c" LIBS extra)\n'},
+         1, 'spu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
+    # An open quote in one file must not reach into the next one.
+    case('open-quote-stays-in-its-file', {'a': 'message("open\n', 'b': LINKS +
+         'target_link_libraries(probe PRIVATE # a ) here\n    extra)\n'},
+         1, 'ppu/lib/libextra.a',
+         archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a', 'spu/lib/libbaz.a'])
     case('ppu-portlib-cannot-supply-spu', {'one': LINKS.replace('LIBS baz', 'LIBS baz extra')},
          1, 'spu/lib/libextra.a', archives=['ppu/lib/libfoo.a', 'ppu/lib/libbar.a',
                                            'spu/lib/libbaz.a', 'portlibs/ppu/lib/libextra.a'])
