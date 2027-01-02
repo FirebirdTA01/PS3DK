@@ -44,8 +44,12 @@ def run(compiler, work, number, row):
                        capture_output=True, timeout=30)
     if p.returncode < 0 or p.returncode > 125:
         return f'crash {p.returncode}'
-    if p.returncode:
+    if p.returncode == 1:
+        if out.exists():
+            return 'refused with a file'
         return 'refused' if b"error" in p.stderr + p.stdout else 'no message'
+    if p.returncode:
+        return f'exit {p.returncode}'
     return records(out.read_bytes()) if out.exists() else 'no container'
 
 

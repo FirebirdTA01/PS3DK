@@ -146,8 +146,16 @@ run_case() {
     # itof, and this test turned CI red for a compiler that was behaving
     # exactly as intended.  Pinning the frontier op means every feature that
     # lands breaks the test that guards the layer beneath it.
-    if [[ "$rc" -ne 0 ]] && ! grep -Eq 'nv40-(fp|vp|general):' "$log"; then
-        fail "$name failed without a named diagnostic"
+    if [[ "$rc" -ne 0 ]]; then
+        if [[ "$rc" -ne 1 ]]; then
+            fail "$name exited $rc; a refusal is exit 1"
+        fi
+        if [[ -e "$out" ]]; then
+            fail "$name refused but left an output file behind"
+        fi
+        if ! grep -Eq 'nv40-(fp|vp|general):' "$log"; then
+            fail "$name failed without a named diagnostic"
+        fi
     fi
 }
 
@@ -261,6 +269,12 @@ SHADER
             fi
             if grep -Eq 'std::bad_alloc|terminate called|Aborted|Killed' "$log"; then
                 fail "$name reported an allocation abort on $profile/$mode"
+            fi
+            if [[ "$rc" -ne 1 ]]; then
+                fail "$name exited $rc; a refusal is exit 1"
+            fi
+            if [[ -e "$out" ]]; then
+                fail "$name refused but left an output file behind on $profile/$mode"
             fi
             # The BASENAME, not the whole path: the spelling the compiler
             # prints is the one the SHELL handed it.  Git Bash rewrites a
